@@ -582,7 +582,13 @@ export async function staffActiveThreads(
       entities: true,
     },
   });
-  const typed = rows.filter((r) => staffTypedReply(r));
+  const typed: Array<{ from: string; at: Date; byId: string }> = rows
+    .filter((r) => staffTypedReply(r))
+    .map((r) => ({ from: r.from, at: r.answeredAt!, byId: r.answeredById! }));
+  // A reply a colleague sent from the SHOP'S PHONE (coexistence, 2026-11-30)
+  // holds the bot exactly as one typed in the POS: the webhook records it as
+  // an already-SENT outbox row with `payload.source = "phone"`.
+  for (const p of await phoneRepliesSince(db, since, froms)) typed.push(p);
   if (typed.length === 0) return new Map();
   const cleared = new Map(
     (
@@ -597,12 +603,43 @@ export async function staffActiveThreads(
   );
   const out = new Map<string, { at: Date; byId: string }>();
   for (const r of typed) {
-    const at = r.answeredAt!;
+    const at = r.at;
     // A Clear chat after the reply: the colleague is done here.
     const c = cleared.get(r.from);
     if (c && c >= at) continue;
     const prev = out.get(r.from);
-    if (!prev || prev.at < at) out.set(r.from, { at, byId: r.answeredById! });
+    if (!prev || prev.at < at) out.set(r.from, { at, byId: r.byId });
+  }
+  return out;
+}
+
+/** What stands in for a staff id when the reply came from the phone app. */
+export const PHONE_REPLY_BY = "phone";
+
+/**
+ * Replies sent from the shop's phone since `since` (echoes.ts in the
+ * webhook), one per message, keyed by the customer's thread.
+ */
+export async function phoneRepliesSince(
+  db: PrismaClient,
+  since: Date,
+  froms?: readonly string[],
+): Promise<Array<{ from: string; at: Date; byId: string }>> {
+  const rows = await db.outbox.findMany({
+    where: {
+      status: "SENT",
+      sentAt: { gt: since },
+      payload: { path: ["source"], equals: "phone" },
+    },
+    select: { payload: true, sentAt: true },
+  });
+  const only = froms ? new Set(froms) : null;
+  const out: Array<{ from: string; at: Date; byId: string }> = [];
+  for (const r of rows) {
+    const to = (r.payload as { to?: unknown } | null)?.to;
+    if (typeof to !== "string" || !r.sentAt) continue;
+    if (only && !only.has(to)) continue;
+    out.push({ from: to, at: r.sentAt, byId: PHONE_REPLY_BY });
   }
   return out;
 }

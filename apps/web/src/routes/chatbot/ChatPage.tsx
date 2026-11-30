@@ -190,6 +190,12 @@ function waitCaption(
         "Needs your reply · AI switched off for this chat",
       );
     case "staff_active":
+      if (why.viaPhone)
+        return t(
+          "chat.wait.staffActivePhone",
+          "Bot paused — replied from the shop's phone {{minutes}} min ago",
+          { minutes: why.minutes },
+        );
       return why.by
         ? t(
             "chat.wait.staffActive",
@@ -1254,7 +1260,9 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
                             <RobotOutlined /> {t("chat.bot", "Bot")}
                           </>
                         ) : b.key.endsWith(":sent") ? (
-                          b.sent?.sentBy ? (
+                          b.sent?.fromPhone ? (
+                            t("chat.sentFromPhone", "Sent from the phone")
+                          ) : b.sent?.sentBy ? (
                             t("chat.sentByName", "Sent by {{name}}", {
                               name: b.sent.sentBy,
                             })

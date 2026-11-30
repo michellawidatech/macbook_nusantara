@@ -289,7 +289,10 @@ describe("POST /webhook", () => {
 
   it("routes an Instagram envelope to IgRawEvent, not to WaMessage", async () => {
     const before = await db.igRawEvent.count();
-    const waBefore = await db.waMessage.count();
+    // Scoped to the comment's author: other files write messages concurrently.
+    const waBefore = await db.waMessage.count({
+      where: { from: { in: ["u1", "ig:u1"] } },
+    });
     await post({
       object: "instagram",
       entry: [
@@ -312,7 +315,9 @@ describe("POST /webhook", () => {
     expect(
       await waitFor(async () => (await db.igRawEvent.count()) > before),
     ).toBe(true);
-    expect(await db.waMessage.count()).toBe(waBefore);
+    expect(
+      await db.waMessage.count({ where: { from: { in: ["u1", "ig:u1"] } } }),
+    ).toBe(waBefore);
   });
 
   it("writes nothing at all when the signature is wrong", async () => {

@@ -33,7 +33,9 @@ import {
   type WaitProfile,
 } from "@nusantara/agent";
 import {
+  chakraFetch,
   gatewayFetch,
+  type ChakraTarget,
   type GatewayTarget,
   type WhatsAppCredentials,
 } from "@nusantara/whatsapp";
@@ -59,10 +61,23 @@ import { LEASE_MS } from "./lease.js";
  * left in the file, which is not what anybody chose.
  */
 export type WhatsAppTransport =
-  { readonly kind: "cloud" } | ({ readonly kind: "baileys" } & GatewayTarget);
+  | { readonly kind: "cloud" }
+  | ({ readonly kind: "baileys" } & GatewayTarget)
+  | ({ readonly kind: "chakra" } & ChakraTarget);
 
 /** What stands in for a token in Baileys mode. Never sent anywhere. */
 export const BAILEYS_TOKEN_PLACEHOLDER = "wa-gateway";
+
+/**
+ * What stands in for a token in Chakra mode (2026-11-30). `chakraFetch`
+ * replaces the Authorization header with Chakra's key, so it never leaves the
+ * process either. Chakra mode is the OFFICIAL Cloud API through a Meta
+ * partner, with the shop's phone app still on the number (coexistence,
+ * docs/whatsapp-chakra.md): `CHAKRA_PLUGIN_ID`, `CHAKRA_API_KEY` and the
+ * real `PHONE_NUMBER_ID` are all required, and a missing one is the same
+ * DORMANT as half-configured Baileys — never a fall-back to Meta's token.
+ */
+export const CHAKRA_TOKEN_PLACEHOLDER = "chakra";
 
 /**
  * The fetch the send pass is handed (`TickDeps.fetchImpl`): none for the
@@ -73,15 +88,29 @@ export function sendFetchFor(
   transport: WhatsAppTransport,
   baseFetch: typeof fetch = fetch,
 ): typeof fetch | undefined {
-  return transport.kind === "baileys" && transport.url && transport.secret
-    ? gatewayFetch(transport, baseFetch)
-    : undefined;
+  if (transport.kind === "baileys")
+    return transport.url && transport.secret
+      ? gatewayFetch(transport, baseFetch)
+      : undefined;
+  if (transport.kind === "chakra")
+    return transport.pluginId && transport.apiKey
+      ? chakraFetch(transport, baseFetch)
+      : undefined;
+  return undefined;
 }
 
 export function transportOf(
   env: Record<string, string | undefined>,
 ): WhatsAppTransport {
-  if (env["WHATSAPP_TRANSPORT"]?.trim().toLowerCase() !== "baileys") {
+  const kind = env["WHATSAPP_TRANSPORT"]?.trim().toLowerCase();
+  if (kind === "chakra") {
+    return {
+      kind: "chakra",
+      pluginId: env["CHAKRA_PLUGIN_ID"]?.trim() ?? "",
+      apiKey: env["CHAKRA_API_KEY"]?.trim() ?? "",
+    };
+  }
+  if (kind !== "baileys") {
     return { kind: "cloud" };
   }
   return {
@@ -139,6 +168,8 @@ export const WORKER_ENV_KEYS = [
   "WHATSAPP_TRANSPORT",
   "WA_GATEWAY_URL",
   "WA_GATEWAY_SECRET",
+  "CHAKRA_PLUGIN_ID",
+  "CHAKRA_API_KEY",
   "CHATBOT_CALL_TIMEOUT_MS",
   "CHATBOT_CALL_RETRIES",
   "WORKER_TURN_DEADLINE_MS",
@@ -315,16 +346,27 @@ export function loadWorkerConfig(
             phoneNumberId: env["PHONE_NUMBER_ID"]?.trim() ?? "",
             graphVersion,
           }
-        : {
-            // Never WHATSAPP_TOKEN, even if the file still holds one.
-            whatsappToken:
-              transport.url && transport.secret
-                ? BAILEYS_TOKEN_PLACEHOLDER
-                : "",
-            // A path segment the gateway ignores; the number is the device's.
-            phoneNumberId: env["PHONE_NUMBER_ID"]?.trim() || "baileys",
-            graphVersion,
-          },
+        : transport.kind === "chakra"
+          ? {
+              // Never WHATSAPP_TOKEN: Chakra holds Meta's token, not us.
+              whatsappToken:
+                transport.pluginId && transport.apiKey
+                  ? CHAKRA_TOKEN_PLACEHOLDER
+                  : "",
+              // Chakra's URL names the REAL Meta number id; no fallback.
+              phoneNumberId: env["PHONE_NUMBER_ID"]?.trim() ?? "",
+              graphVersion,
+            }
+          : {
+              // Never WHATSAPP_TOKEN, even if the file still holds one.
+              whatsappToken:
+                transport.url && transport.secret
+                  ? BAILEYS_TOKEN_PLACEHOLDER
+                  : "",
+              // A path segment the gateway ignores; the number is the device's.
+              phoneNumberId: env["PHONE_NUMBER_ID"]?.trim() || "baileys",
+              graphVersion,
+            },
     transport,
     instagram: {
       credentials: {

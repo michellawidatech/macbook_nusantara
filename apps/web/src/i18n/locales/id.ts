@@ -4203,6 +4203,9 @@ export const id: Record<string, string> = {
   "chat.photoGone": "Foto sudah tidak tersimpan",
   "chat.sentPhoto": "Foto terkirim",
   "chat.sentByShop": "Terkirim",
+  "chat.sentFromPhone": "Dikirim dari HP",
+  "chat.wait.staffActivePhone":
+    "Bot berhenti sejenak — dibalas dari HP toko {{minutes}} menit lalu",
   // A picture from staff's own device (2026-10-27).
   "chat.sentByName": "Dikirim oleh {{name}}",
   "chat.attach": "Lampirkan",

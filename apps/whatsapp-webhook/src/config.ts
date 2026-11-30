@@ -40,6 +40,7 @@ export const WEBHOOK_ENV_KEYS = [
   "PHONE_NUMBER_ID",
   "GRAPH_API_VERSION",
   "IG_APP_SECRET",
+  "CHAKRA_WEBHOOK_SECRET",
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
 ] as const;
@@ -62,6 +63,14 @@ export interface WebhookConfig {
    * accepted only when its body is `object: "instagram"`. Empty = not used.
    */
   readonly igAppSecret: string;
+  /**
+   * Chakra Chat's HMAC secret (2026-11-30, docs/whatsapp-chakra.md) — the one
+   * set under Chakra's Admin → Team → Secrets. With the number on the Cloud
+   * API through Chakra, Meta's events reach us through Chakra's pass-through,
+   * signed `X-Chakra-Signature-256` with THIS key instead of Meta's
+   * `X-Hub-Signature-256` with `APP_SECRET`. Empty = not used.
+   */
+  readonly chakraSecret: string;
 }
 
 /** CLAUDE.md pins the Graph version for both channels. */
@@ -83,6 +92,7 @@ export function loadConfig(
     phoneNumberId: env["PHONE_NUMBER_ID"]?.trim() ?? "",
     graphVersion: env["GRAPH_API_VERSION"]?.trim() || DEFAULT_GRAPH_VERSION,
     igAppSecret: env["IG_APP_SECRET"]?.trim() ?? "",
+    chakraSecret: env["CHAKRA_WEBHOOK_SECRET"]?.trim() ?? "",
   };
 }
 

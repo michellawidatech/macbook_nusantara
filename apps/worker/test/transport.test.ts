@@ -19,6 +19,7 @@ import { createLogger } from "@nusantara/logging";
 import { sendPass } from "../src/send.js";
 import {
   BAILEYS_TOKEN_PLACEHOLDER,
+  CHAKRA_TOKEN_PLACEHOLDER,
   loadWorkerConfig,
   sendFetchFor,
 } from "../src/config.js";
@@ -98,6 +99,75 @@ describe("the transport setting", () => {
     expect(config.transport.kind).toBe("baileys");
     expect(config.whatsapp.whatsappToken).toBe("");
     expect(sendFetchFor(config.transport)).toBeUndefined();
+  });
+});
+
+describe("the chakra transport (2026-11-30)", () => {
+  const PLUGIN = "0b7d6f0e-3f4a-4c55-9a1e-2d3c4b5a6f70";
+
+  it("needs the plugin, the key and the real number id, and never Meta's token", () => {
+    const config = loadWorkerConfig({
+      WHATSAPP_TRANSPORT: "chakra",
+      CHAKRA_PLUGIN_ID: PLUGIN,
+      CHAKRA_API_KEY: "chakra-key-123",
+      PHONE_NUMBER_ID: "1200651716467039",
+      WHATSAPP_TOKEN: "an-old-meta-token",
+    });
+    expect(config.transport).toEqual({
+      kind: "chakra",
+      pluginId: PLUGIN,
+      apiKey: "chakra-key-123",
+    });
+    expect(config.whatsapp.whatsappToken).toBe(CHAKRA_TOKEN_PLACEHOLDER);
+    expect(config.whatsapp.phoneNumberId).toBe("1200651716467039");
+    expect(sendFetchFor(config.transport)).toBeDefined();
+  });
+
+  it("stays chakra — and dormant — without its key", () => {
+    const config = loadWorkerConfig({
+      WHATSAPP_TRANSPORT: "chakra",
+      CHAKRA_PLUGIN_ID: PLUGIN,
+      PHONE_NUMBER_ID: "1200651716467039",
+      WHATSAPP_TOKEN: "meta-token",
+    });
+    expect(config.transport.kind).toBe("chakra");
+    expect(config.whatsapp.whatsappToken).toBe("");
+    expect(sendFetchFor(config.transport)).toBeUndefined();
+  });
+
+  it("sends the outbox through Chakra's pass-through with Chakra's key", async () => {
+    await queueReply();
+    const config = loadWorkerConfig({
+      WHATSAPP_TRANSPORT: "chakra",
+      CHAKRA_PLUGIN_ID: PLUGIN,
+      CHAKRA_API_KEY: "chakra-key-123",
+      PHONE_NUMBER_ID: "1200651716467039",
+      GRAPH_API_VERSION: "v22.0",
+    });
+    const chakra = recorder();
+    const result = await sendPass({
+      db,
+      logger,
+      credentials: config.whatsapp,
+      maxSendsPerTick: 5,
+      fetchImpl: sendFetchFor(
+        config.transport,
+        chakra as unknown as typeof fetch,
+      )!,
+    });
+    expect(result).toMatchObject({ sent: 1, dormant: false });
+    const [url, init] = chakra.mock.calls[0]!;
+    expect(url).toBe(
+      `https://api.chakrahq.com/v1/ext/plugin/whatsapp/${PLUGIN}/api/v22.0/1200651716467039/messages`,
+    );
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      "Bearer chakra-key-123",
+    );
+    const row = await db.outbox.findFirstOrThrow({});
+    expect(row).toMatchObject({
+      status: "SENT",
+      providerMessageId: "wamid.OUT",
+    });
   });
 });
 

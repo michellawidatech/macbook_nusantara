@@ -12,7 +12,13 @@ import type { Handoff, InboxMessage } from "./inboxApi.js";
 /** GET /api/inbox/:phone `botWait`. */
 export interface BotWait {
   /** A colleague TYPED a reply here; the bot stays out until `until`. */
-  staffActive: { by: string | null; at: string; until: string } | null;
+  staffActive: {
+    by: string | null;
+    /** The reply was sent from the shop's phone app (2026-11-30). */
+    viaPhone?: boolean;
+    at: string;
+    until: string;
+  } | null;
   /** A turn holds the thread right now. */
   writing: boolean;
   /** Past this a message the bot could answer is late. */
@@ -27,7 +33,12 @@ export type WaitReason =
   /** Staff switched the bot off for this chat. */
   | { kind: "bot_off" }
   /** A colleague typed a reply a few minutes ago; the bot is holding off. */
-  | { kind: "staff_active"; by: string | null; minutes: number }
+  | {
+      kind: "staff_active";
+      by: string | null;
+      viaPhone?: boolean;
+      minutes: number;
+    }
   /** The bot should have answered by now and has not. */
   | { kind: "bot_late"; minutes: number };
 
@@ -66,6 +77,7 @@ export function waitReason(
     return {
       kind: "staff_active",
       by: wait.staffActive.by,
+      ...(wait.staffActive.viaPhone ? { viaPhone: true } : {}),
       minutes: minutesSince(wait.staffActive.at),
     };
   const late = wait?.staleAfterMs ?? DEFAULT_STALE_MS;

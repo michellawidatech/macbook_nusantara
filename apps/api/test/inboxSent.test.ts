@@ -543,3 +543,39 @@ describe("edit", () => {
     expect(fake.seen).toEqual([]);
   });
 });
+
+describe("a reply sent from the shop's phone (Chakra coexistence, 2026-11-30)", () => {
+  it("is drawn as from the phone, never the Bot, and pauses the bot", async () => {
+    const at = new Date(Date.now() - 3 * MIN);
+    await db.outbox.create({
+      data: {
+        kind: "WA_REPLY",
+        payload: { to: PHONE, body: "bisa kak, 11jt ya", source: "phone" },
+        status: "SENT",
+        attempts: 0,
+        nextAttemptAt: at,
+        createdAt: at,
+        sentAt: at,
+        providerMessageId: "wamid.PHONE1",
+      },
+    });
+    const res = await request(cloudApp)
+      .get(`/api/inbox/${PHONE}`)
+      .set("Cookie", cookie);
+    expect(res.status).toBe(200);
+    const item = (res.body.sent as Array<Record<string, unknown>>).find(
+      (x) => x["body"] === "bisa kak, 11jt ya",
+    );
+    expect(item).toMatchObject({
+      fromPhone: true,
+      fromBot: false,
+      canEdit: false,
+      canUnsend: false,
+    });
+    expect(res.body.botWait.staffActive).toMatchObject({
+      by: null,
+      viaPhone: true,
+      at: at.toISOString(),
+    });
+  });
+});

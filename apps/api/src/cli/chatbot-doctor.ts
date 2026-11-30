@@ -94,10 +94,22 @@ export async function runDoctor(
   }
 
   // --- 2. the endpoint's own fail-closed configuration ----------------------
-  for (const [key, why] of [
-    ["APP_SECRET", "every inbound event is rejected with 401 without it"],
-    ["VERIFY_TOKEN", "the Meta handshake answers 503 without it"],
-  ] as const) {
+  // Through Chakra (2026-11-30) deliveries are signed with Chakra's secret and
+  // there is no Meta handshake, so that secret is the one that must be set.
+  const transport = env["WHATSAPP_TRANSPORT"]?.trim().toLowerCase();
+  const secrets: ReadonlyArray<readonly [string, string]> =
+    transport === "chakra"
+      ? [
+          [
+            "CHAKRA_WEBHOOK_SECRET",
+            "every delivery from Chakra is rejected with 401 without it",
+          ],
+        ]
+      : [
+          ["APP_SECRET", "every inbound event is rejected with 401 without it"],
+          ["VERIFY_TOKEN", "the Meta handshake answers 503 without it"],
+        ];
+  for (const [key, why] of secrets) {
     out.push(
       isSet(env[key])
         ? { level: "ok", title: `${key} is set` }
@@ -310,29 +322,44 @@ export async function runDoctor(
   // --- 7. can the bot speak ------------------------------------------------
   // Baileys mode (2026-10-22) sends through apps/wa-gateway and has no token;
   // whether the device is LINKED is on /chat → Settings, not in this file.
-  const baileys = env["WHATSAPP_TRANSPORT"]?.trim().toLowerCase() === "baileys";
+  const baileys = transport === "baileys";
   out.push(
-    baileys
-      ? isSet(env["WA_GATEWAY_URL"]) && isSet(env["WA_GATEWAY_SECRET"])
+    transport === "chakra"
+      ? isSet(env["CHAKRA_PLUGIN_ID"]) &&
+        isSet(env["CHAKRA_API_KEY"]) &&
+        isSet(env["PHONE_NUMBER_ID"])
         ? {
             level: "ok",
             title:
-              "WHATSAPP_TRANSPORT=baileys — replies go through the WhatsApp gateway",
-            fix: "Check the device is linked: Chatbot → Settings → WhatsApp connection.",
+              "WHATSAPP_TRANSPORT=chakra — replies go through Chakra to the official WhatsApp API",
           }
         : {
             level: "fail",
             title:
-              "WHATSAPP_TRANSPORT=baileys without the gateway's URL and secret — replies queue and never send",
-            fix: "Set WA_GATEWAY_URL and WA_GATEWAY_SECRET in /opt/nusantara/etc/worker.env (docs/whatsapp-baileys.md).",
+              "WHATSAPP_TRANSPORT=chakra without CHAKRA_PLUGIN_ID, CHAKRA_API_KEY and PHONE_NUMBER_ID — replies queue and never send",
+            fix: "Set all three in /opt/nusantara/etc/worker.env (docs/whatsapp-chakra.md).",
           }
-      : isSet(env["WHATSAPP_TOKEN"]) && isSet(env["PHONE_NUMBER_ID"])
-        ? { level: "ok", title: "A WhatsApp send credential is set" }
-        : {
-            level: "fail",
-            title: "No WhatsApp credential — replies queue and never send",
-            fix: "Set WHATSAPP_TOKEN and PHONE_NUMBER_ID in /opt/nusantara/etc/worker.env.",
-          },
+      : baileys
+        ? isSet(env["WA_GATEWAY_URL"]) && isSet(env["WA_GATEWAY_SECRET"])
+          ? {
+              level: "ok",
+              title:
+                "WHATSAPP_TRANSPORT=baileys — replies go through the WhatsApp gateway",
+              fix: "Check the device is linked: Chatbot → Settings → WhatsApp connection.",
+            }
+          : {
+              level: "fail",
+              title:
+                "WHATSAPP_TRANSPORT=baileys without the gateway's URL and secret — replies queue and never send",
+              fix: "Set WA_GATEWAY_URL and WA_GATEWAY_SECRET in /opt/nusantara/etc/worker.env (docs/whatsapp-baileys.md).",
+            }
+        : isSet(env["WHATSAPP_TOKEN"]) && isSet(env["PHONE_NUMBER_ID"])
+          ? { level: "ok", title: "A WhatsApp send credential is set" }
+          : {
+              level: "fail",
+              title: "No WhatsApp credential — replies queue and never send",
+              fix: "Set WHATSAPP_TOKEN and PHONE_NUMBER_ID in /opt/nusantara/etc/worker.env.",
+            },
   );
 
   const pending = await prisma.outbox.count({ where: { status: "PENDING" } });

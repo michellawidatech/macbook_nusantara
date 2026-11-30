@@ -82,7 +82,7 @@ export interface FollowUpDeps {
   readonly db: PrismaClient;
   readonly logger: Logger;
   /** How the worker sends: only the linked device may go past the window. */
-  readonly transport: "cloud" | "baileys";
+  readonly transport: "cloud" | "baileys" | "chakra";
   readonly now?: () => Date;
   /** Messages one pass may queue, of each kind. */
   readonly maxPerTick?: number;

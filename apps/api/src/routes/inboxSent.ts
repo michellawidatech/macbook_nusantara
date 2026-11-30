@@ -211,6 +211,8 @@ function payloadOf(p: unknown): {
   caption: string | null;
   inReplyTo: string | null;
   followUp: "visit_reminder" | "visit_reminder_hour" | "lead_nudge" | null;
+  /** "phone": sent from the shop's phone app, seen as an echo (2026-11-30). */
+  source: string | null;
 } {
   const r = p && typeof p === "object" ? (p as Record<string, unknown>) : {};
   const str = (k: string) => (typeof r[k] === "string" ? r[k] : null);
@@ -227,6 +229,7 @@ function payloadOf(p: unknown): {
       r["followUp"] === "lead_nudge"
         ? r["followUp"]
         : null,
+    source: str("source"),
   };
 }
 
@@ -286,6 +289,12 @@ export interface SentItemJson {
   sentBy?: string | null;
   /** Queued by the worker (no staff, no request) — drawn as the Bot. */
   fromBot: boolean;
+  /**
+   * Sent from the shop's phone app, not the POS (coexistence, 2026-11-30):
+   * the webhook recorded WhatsApp's echo of it. Drawn as "Sent from the
+   * phone"; never the Bot, and never editable or unsendable from here.
+   */
+  fromPhone?: boolean;
   /** The `WaMessage.id` it answered, when the writer recorded one. */
   inReplyTo: string | null;
   /**
@@ -441,7 +450,8 @@ function sentJson(
     // Every bubble names its sender (2026-10-28). A row nobody signed for
     // and that no request queued is the worker's — the bot's.
     sentBy: who?.sentBy ?? null,
-    fromBot: !who?.sentBy && row.requestId === null,
+    fromBot: !who?.sentBy && row.requestId === null && p.source !== "phone",
+    ...(p.source === "phone" ? { fromPhone: true } : {}),
     ...(asImage(row.kind) && p.caption ? { caption: p.caption } : {}),
     inReplyTo: p.inReplyTo,
     ...(p.followUp ? { followUp: p.followUp } : {}),

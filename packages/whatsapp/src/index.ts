@@ -26,3 +26,9 @@ export {
   gatewayUrlFor,
   type GatewayTarget,
 } from "./gateway.js";
+export {
+  CHAKRA_ORIGIN,
+  chakraFetch,
+  chakraUrlFor,
+  type ChakraTarget,
+} from "./chakra.js";

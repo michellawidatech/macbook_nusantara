@@ -159,6 +159,8 @@ export interface SentItem {
   sentBy?: string | null;
   /** Queued by the worker, not by a person: drawn as the Bot. */
   fromBot?: boolean;
+  /** Sent from the shop's phone app, seen as an echo (2026-11-30). */
+  fromPhone?: boolean;
   /** The message it answered. */
   inReplyTo: string | null;
   /**

@@ -4751,6 +4751,35 @@ Decisions that outlived those documents:
   discount that wipes out the goods. Labels: the shop's thermal printer lands
   ~2 mm left of the page and the serial line began 1 mm in, so its first
   characters fell off; the layout now starts 4 mm in (`LABEL_LEFT_MM`).
+- **WhatsApp goes official through Chakra, phone app kept — 2026-11-30**
+  (owner: *"use chakra"*; Meta business verified 2026-11-29 by domain).
+  `docs/whatsapp-chakra.md` is the go-live runbook. This SUPERSEDES the
+  2026-10-22 Baileys transport for production; Baileys must be unlinked first
+  and never linked again (two senders on one number).
+  - **Send**: `WHATSAPP_TRANSPORT=chakra` + `CHAKRA_PLUGIN_ID`,
+    `CHAKRA_API_KEY`, the real `PHONE_NUMBER_ID`. `chakraFetch`
+    (packages/whatsapp) moves the same Graph request to Chakra's Meta
+    pass-through (`api.chakrahq.com/v1/ext/plugin/whatsapp/{plugin}/api/{v}/…`)
+    with Chakra's key — the `gatewayFetch` seam, nothing forked. Half
+    configured is DORMANT, never another transport. Follow-ups obey the
+    24-hour window (only Baileys could pass it).
+  - **Receive**: `X-Chakra-Signature-256` (bare hex, a `sha256=` prefix also
+    taken) with `CHAKRA_WEBHOOK_SECRET`, beside Meta's header/`APP_SECRET`;
+    either key, never neither. Not for Instagram bodies.
+  - **A reply typed on the shop's phone** (`smb_message_echoes`, owner
+    answer: show it and pause the bot) becomes, in one transaction
+    (`apps/whatsapp-webhook/src/echoes.ts`): a SENT `Outbox` row with
+    `payload.source = "phone"` and the echo id as `providerMessageId` (the
+    dedup, under an advisory lock), the chat's BARU/PERLU_STAF rows up to it
+    marked DIJAWAB_STAF, its OPEN tasks DONE. /chat draws it "Sent from the
+    phone" (`fromPhone`); `phoneRepliesSince` puts it in the worker's 15-min
+    staff hold and `botWait.staffActive.viaPhone` captions it. No migration.
+  - ⚠️ Lost with Baileys: Edit/Unsend, and the chatbot-health WhatsApp alerts
+    (`chatHealth.ts` sends through the gateway and starts only with one).
+  - ⚠️ Unconfirmed in Chakra's docs, checked live in the runbook's step 6:
+    media upload through the pass-through, which Graph versions it takes
+    (`GRAPH_API_VERSION='v22.0'` if v25 is refused), and that the
+    pass-through webhook is signed. Chakra never retries a webhook.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

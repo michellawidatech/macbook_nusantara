@@ -57,7 +57,9 @@ export function main(): void {
       { evt: "worker.config.no_whatsapp" },
       config.transport.kind === "baileys"
         ? "WHATSAPP_TRANSPORT=baileys without WA_GATEWAY_URL and WA_GATEWAY_SECRET — replies will be queued in the outbox but not sent"
-        : "no WhatsApp token — replies will be queued in the outbox but not sent",
+        : config.transport.kind === "chakra"
+          ? "WHATSAPP_TRANSPORT=chakra without CHAKRA_PLUGIN_ID, CHAKRA_API_KEY and PHONE_NUMBER_ID — replies will be queued in the outbox but not sent"
+          : "no WhatsApp token — replies will be queued in the outbox but not sent",
     );
   }
   logger.info(
@@ -100,7 +102,8 @@ export function main(): void {
         return;
       }
       logger.info({ evt: "worker.started" }, "worker started");
-      // Baileys mode: the same Graph requests, to the gateway on loopback.
+      // Baileys / Chakra: the same Graph requests, to the gateway on loopback
+      // or to Chakra's Meta pass-through.
       const fetchImpl = sendFetchFor(config.transport);
       await run({
         db,

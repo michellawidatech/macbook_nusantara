@@ -782,6 +782,27 @@ export function inboxRouter(
           null,
         );
 
+      // A reply a colleague sent from the SHOP'S PHONE holds the bot the
+      // same way (coexistence, 2026-11-30): the webhook recorded its echo as
+      // a SENT outbox row with `payload.source = "phone"`.
+      const phoneReply = await db.outbox.findFirst({
+        where: {
+          status: "SENT",
+          sentAt: { gt: new Date(nowMs - STAFF_ACTIVE_MS) },
+          AND: [
+            { payload: { path: ["source"], equals: "phone" } },
+            { payload: { path: ["to"], equals: phone.data } },
+          ],
+        },
+        orderBy: { sentAt: "desc" },
+        select: { sentAt: true },
+      });
+      const phoneAt =
+        phoneReply?.sentAt &&
+        (!staffReply || phoneReply.sentAt > staffReply.answeredAt!)
+          ? phoneReply.sentAt
+          : null;
+
       const lastInboundAt = messages.reduce<Date | null>(
         (acc, m) => (m.direction === "IN" && (!acc || m.ts > acc) ? m.ts : acc),
         null,
@@ -859,15 +880,24 @@ export function inboxRouter(
          * the holding line at that point, so the page says the bot is late.
          */
         botWait: {
-          staffActive: staffReply
+          staffActive: phoneAt
             ? {
-                by: staffReply.answeredBy?.name ?? null,
-                at: staffReply.answeredAt!.toISOString(),
+                by: null,
+                viaPhone: true,
+                at: phoneAt.toISOString(),
                 until: new Date(
-                  staffReply.answeredAt!.getTime() + STAFF_ACTIVE_MS,
+                  phoneAt.getTime() + STAFF_ACTIVE_MS,
                 ).toISOString(),
               }
-            : null,
+            : staffReply
+              ? {
+                  by: staffReply.answeredBy?.name ?? null,
+                  at: staffReply.answeredAt!.toISOString(),
+                  until: new Date(
+                    staffReply.answeredAt!.getTime() + STAFF_ACTIVE_MS,
+                  ).toISOString(),
+                }
+              : null,
           writing: Boolean(
             memory?.leaseUntil && memory.leaseUntil.getTime() > nowMs,
           ),
