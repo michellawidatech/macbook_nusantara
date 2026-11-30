@@ -4824,6 +4824,18 @@ Decisions that outlived those documents:
   longer sent when it still announces a list (`promisesMissingList`: a line
   ending ":" with no item, price or figure after it) — it stays refused; the
   retry note now orders a `search_stock` first when nothing was looked up.
+  Later the same day: "penampakan" / "wujud" ask for photos outright, and a
+  SEE word with NO unit named counts when a unit was just shown
+  (`asksForPhotos(text, { unitInFocus })`, fed `lastShown.length > 0` by the
+  worker and the rules bot) — "boleh liat unitnya?" after a quote now sends
+  its photos, REVERSING 2026-11-16's maybe-a-visit reading.
+- **Apple silicon by nickname and by year — 2026-11-30.** No Apple-silicon
+  name carries a year (`MacBook Air 13" M1`), so "macbook 2020 m series" went
+  to a person. `appleSiliconWords` (tools.ts) turns "M"/"m series"/"chip M"/
+  "apple silicon" into `@apple` (any M chip, matched on the model NAME — a
+  Core m3's chip is in its label), and a year beside them into that year's
+  chip (2020/2021→M1 … 2025→M5). "khusus", "series", "chip", "yg", "aja"
+  are stopwords. "macbook 2020" alone still means the Intel 2020.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

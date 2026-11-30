@@ -801,7 +801,7 @@ const PAST_PURCHASE =
  * video — that is a call for a person — and not "lihat langsung", a visit.
  */
 const ASKS_PHOTOS =
-  /\b(foto|fotonya|poto|potonya|photo|photos|gambar|gambarnya|pic|pics|pict|picture|pictures|real\s*pic)\b/i;
+  /\b(foto|fotonya|poto|potonya|photo|photos|gambar|gambarnya|pic|pics|pict|picture|pictures|real\s*pic|penampakan|penampakannya|wujud|wujudnya)\b/i;
 
 /**
  * "Boleh liat MacBook Pro 16" M1 Pro?" (owner's test, 2026-11-30): to SEE a
@@ -815,9 +815,23 @@ const NAMES_UNIT =
 const NOT_PHOTOS =
   /\b(langsung|ke\s+toko|di\s+toko|datang|dateng|mampir|visit|pl|pricelist|price\s*list|list|daftar|katalog|harga|stok|stock|khusus|semua|yang\s+ada|yg\s+ada|apa\s+aja|apa\s+saja)\b/i;
 
-export function asksForPhotos(text: string): boolean {
+export function asksForPhotos(
+  text: string,
+  opts: {
+    /**
+     * A unit was just shown in this chat (2026-11-30: "Coba om liat
+     * penampakan nya" right after the Air 2018 was quoted). "Liat dong" then
+     * means THAT unit's photos, though the words name none.
+     */
+    readonly unitInFocus?: boolean;
+  } = {},
+): boolean {
   if (ASKS_PHOTOS.test(text)) return true;
-  return SEE_WORD.test(text) && NAMES_UNIT.test(text) && !NOT_PHOTOS.test(text);
+  return (
+    SEE_WORD.test(text) &&
+    (NAMES_UNIT.test(text) || opts.unitInFocus === true) &&
+    !NOT_PHOTOS.test(text)
+  );
 }
 
 /**

@@ -25,6 +25,20 @@ describe("asksForPhotos: seeing a named unit is asking for its photos", () => {
   ])("no: %s", (t) => expect(asksForPhotos(t)).toBe(false));
 });
 
+describe("asksForPhotos with a unit just shown", () => {
+  it("'liat penampakan nya' and 'liat dong' ask for the shown unit's photos", () => {
+    expect(asksForPhotos("Coba om liat penampakan. Nya")).toBe(true);
+    expect(asksForPhotos("liat dong kak", { unitInFocus: true })).toBe(true);
+    expect(asksForPhotos("boleh liat?", { unitInFocus: true })).toBe(true);
+  });
+  it("but not with nothing shown, nor a visit", () => {
+    expect(asksForPhotos("liat dong kak")).toBe(false);
+    expect(asksForPhotos("mau liat langsung", { unitInFocus: true })).toBe(
+      false,
+    );
+  });
+});
+
 describe("promisesMissingList", () => {
   it("catches a lead-in whose list was trimmed away", () => {
     expect(

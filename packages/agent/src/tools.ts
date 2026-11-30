@@ -1159,8 +1159,17 @@ const STOPWORDS = new Set([
   "dan",
   "atau",
   "yang",
+  "yg",
   "gb",
   "grade",
+  // How a customer narrows a list ("yg M aja", "khusus M"): no name says it.
+  "khusus",
+  "aja",
+  "saja",
+  "series",
+  "seri",
+  "chip",
+  "silicon",
 ]);
 
 /**
@@ -1196,8 +1205,7 @@ function gradeIn(query: string | undefined): "A" | "B" | "C" | undefined {
  */
 function tokens(query: string): string[] {
   return (
-    query
-      .toLowerCase()
+    appleSiliconWords(query.toLowerCase())
       .split(/[\s,/|·]+/)
       // `%` and `_` are LIKE wildcards, and Prisma's `contains` does not escape
       // them. Without this a customer typing "%" matches every row in the table.
@@ -1205,6 +1213,40 @@ function tokens(query: string): string[] {
       .filter((t) => t.length >= 2 && !STOPWORDS.has(t))
       .slice(0, 6)
   );
+}
+
+/**
+ * How customers name Apple silicon (owner, 2026-11-30): "khusus M", "m
+ * series", "chip M", "apple silicon" — and by YEAR, "macbook 2020 m series",
+ * which is the M1 (no Apple-silicon product here carries a year in its name:
+ * `MacBook Air 13" M1`). The words become `@apple` (any M chip, matched on
+ * the model NAME, never an Intel Core m3 whose chip is in the label), and a
+ * year beside them becomes the chip of that year.
+ */
+const CHIP_OF_YEAR: Record<string, string> = {
+  "2020": "m1",
+  "2021": "m1",
+  "2022": "m2",
+  "2023": "m3",
+  "2024": "m4",
+  "2025": "m5",
+};
+export function appleSiliconWords(q: string): string {
+  let out = q
+    .replace(
+      /\b(apple\s*silicon|m\s*-?\s*series|seri(?:es)?\s*m|chip\s*m|prosesor\s*m)\b/g,
+      " @apple ",
+    )
+    // A bare "M" (or "yg M"): the letter alone is the chip family.
+    .replace(/(^|\s)m(?=\s|$|[?!.,])/g, " @apple ");
+  if (!out.includes("@apple") || /\bm[1-5]\b/.test(out)) return out;
+  const year = /\b(202[0-5])\b/.exec(out)?.[1];
+  if (year) {
+    out = out
+      .replace(new RegExp(`\\b${year}\\b`), " ")
+      .replace(/@apple/g, ` ${CHIP_OF_YEAR[year]} `);
+  }
+  return out;
 }
 
 /**
@@ -1218,6 +1260,11 @@ function tokens(query: string): string[] {
  */
 const INTEL_LABEL_PREFIXES = ["i3", "i5", "i7", "i9", "m3 ", "m5 ", "m7 "];
 export function skuTermOr(t: string) {
+  if (t === "@apple") {
+    return ["m1", "m2", "m3", "m4", "m5"].map((c) => ({
+      model: { name: { contains: ` ${c}`, mode: "insensitive" as const } },
+    }));
+  }
   if (t === "intel") {
     return INTEL_LABEL_PREFIXES.map((p) => ({
       variantLabel: { startsWith: p, mode: "insensitive" as const },

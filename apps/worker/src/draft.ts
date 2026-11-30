@@ -1320,6 +1320,7 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
                     // One question of a list: that question is the turn,
                     // the whole list is in the note.
                     turns: focus ? toTurns(history, focus.text) : turns,
+                    unitInFocus: lastShown.length > 0,
                     knowledge,
                     storeFacts,
                     dp,
@@ -1421,6 +1422,7 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
               ctx,
               prompt,
               turns: toTurns(history, item.text),
+              unitInFocus: lastShown.length > 0,
               knowledge,
               storeFacts,
               dp,
@@ -1468,6 +1470,7 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
           alreadyTold,
           selfAnswer,
           lastReply,
+          unitInFocus: lastShown.length > 0,
           onError: (err) => {
             failure = err;
           },
@@ -1805,7 +1808,7 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
               )
             : new Set<string | undefined>();
         const wanted =
-          asksForPhotos(current) ||
+          asksForPhotos(current, { unitInFocus: lastShown.length > 0 }) ||
           (asksForAnotherUnit(current) && sentBefore.size > 0)
             ? offered
             : [];

@@ -350,6 +350,8 @@ export interface ConverseInput {
   readonly selfAnswer?: boolean;
   /** The bot's previous reply, so a short answer to "buat apa?" is kept as the use case. */
   readonly lastReply?: string | null;
+  /** A unit was shown in this chat just before: "liat dong" means its photos. */
+  readonly unitInFocus?: boolean;
 }
 
 export interface ConverseHandoff {
@@ -923,6 +925,7 @@ export async function converse(
   const last = turns.length - 1;
   // The customer's newest words, for the one-line task a hand-over leaves.
   const customerText = turns[last]?.role === "user" ? turns[last]!.text : "";
+  const photoOpts = { unitInFocus: input.unitInFocus === true };
   const routedNote = route
     ? `This message must go to a colleague (${route.topic.replace("_", " ")}). ` +
       "Do not answer it with reply. Use handoff_to_staff: first answer anything an approved " +
@@ -1416,7 +1419,7 @@ export async function converse(
         ) || ruleReply.deliveryInfo(lang);
     }
     // Photos only when the customer asked for them (owner, 2026-11-16).
-    const photosAsked = asksForPhotos(customerText);
+    const photosAsked = asksForPhotos(customerText, photoOpts);
     const wantsPhotos =
       String(args["photos"] ?? "").trim() !== "" ||
       photoLineHandles(raw).length > 0;
@@ -1570,7 +1573,7 @@ export async function converse(
       // Pro buat editing?" and "boleh difotokan iPad-nya?" name a model and
       // were told "Untuk stok unitnya …" (round 6).
       const topic =
-        task.topic === "stock" && asksForPhotos(customerText)
+        task.topic === "stock" && asksForPhotos(customerText, photoOpts)
           ? "photos"
           : task.topic === "stock" && !SHELF_WORDS.test(customerText)
             ? "other"
@@ -1720,7 +1723,7 @@ export async function converse(
           h["topic"] === "unit_details" &&
           effectiveCapabilities(capabilities).stock &&
           asksBattery(customerText) &&
-          !asksForPhotos(customerText);
+          !asksForPhotos(customerText, photoOpts);
         // "human" is a person only when they asked for one (MR01 re-test,
         // 2026-11-23: "Windows ke Mac, bedanya apa?" went to an admin).
         const topic = String(h["topic"]);

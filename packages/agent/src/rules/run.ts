@@ -1558,7 +1558,15 @@ async function runOne(input: RulesInput): Promise<RulesResult> {
       // unitnya" may be a visit, and the worker sends no photo otherwise.
       // "Ada yang lain?" right after a unit was shown is a photo ask too —
       // `understand` makes it one only then.
-      if (!caps.photos || !(asksForPhotos(input.text) || u.another)) break;
+      if (
+        !caps.photos ||
+        !(
+          asksForPhotos(input.text, {
+            unitInFocus: input.lastShown.length > 0,
+          }) || u.another
+        )
+      )
+        break;
       const serial = pickSerial();
       // "Ada yang lain?" (owner, 2026-11-12): a different unit of the model
       // they named, or of the one just shown — never the same pictures.

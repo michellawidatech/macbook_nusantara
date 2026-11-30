@@ -472,14 +472,29 @@ describe("the rules bot", () => {
   });
 
   it("sends no photos for words that do not ask for photos", async () => {
+    // A visit is not a photo ask.
     const p = pos({
       unit_photos: { found: true, ...AIR, photoIds: ["p1", "p2"] },
     });
     const out = await runRules(
-      rulesInput("boleh liat unitnya kak?", p, { lastShown: [AIR.serial] }),
+      rulesInput("boleh liat unitnya langsung ke toko kak?", p, {
+        lastShown: [AIR.serial],
+      }),
     );
     expect(out.photos).toBeUndefined();
     expect(p.asked.map((a) => a.name)).not.toContain("unit_photos");
+  });
+
+  it("sends photos for 'boleh liat unitnya?' right after a unit was shown (2026-11-30)", async () => {
+    // REVERSES 2026-11-16's reading of this as maybe-a-visit: the owner
+    // reported customers asking to see a unit and getting no photo.
+    const p = pos({
+      unit_photos: { found: true, ...AIR, photoIds: ["p1", "p2"] },
+    });
+    await runRules(
+      rulesInput("boleh liat unitnya kak?", p, { lastShown: [AIR.serial] }),
+    );
+    expect(p.asked.map((a) => a.name)).toContain("unit_photos");
   });
 
   it("hands a warranty question to a person instead of the approved answer", async () => {

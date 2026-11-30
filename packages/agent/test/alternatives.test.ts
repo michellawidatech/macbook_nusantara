@@ -620,3 +620,53 @@ describe("'Intel' finds the Intel units (2026-11-30)", () => {
     ]);
   });
 });
+
+describe("Apple silicon by its nicknames and its year (2026-11-30)", () => {
+  // Owner: "macbook 2020 m series adanya apa" went to a colleague — no
+  // Apple-silicon name here carries a year; the 2020 M-series is the M1.
+  async function shelf() {
+    await sku({
+      id: "air_2020_i3",
+      categoryId: "cat_air",
+      model: 'MacBook Air 13" 2020',
+      name: 'MacBook Air 13" 2020',
+      variant: "i3 / 8GB / 256GB",
+      price: 6_200_000n,
+    });
+    return {
+      m1: await unit("air_m1"),
+      m2: await unit("air_m2_8"),
+      intel2020: await unit("air_2020_i3"),
+    };
+  }
+
+  it("'macbook 2020 m series' is the M1, not the Intel 2020", async () => {
+    const s = await shelf();
+    const shown = serials(
+      (await search({ query: "macbook 2020 m series" }))["units"],
+    );
+    expect(shown).toContain(s.m1);
+    expect(shown).not.toContain(s.intel2020);
+    expect(shown).not.toContain(s.m2);
+  });
+
+  it("'khusus M' and 'apple silicon' are every M chip and no Intel", async () => {
+    const s = await shelf();
+    for (const query of [
+      "macbook air khusus M",
+      "air apple silicon",
+      "air yg M aja",
+    ]) {
+      const shown = serials((await search({ query }))["units"]);
+      expect(shown).toEqual(expect.arrayContaining([s.m1, s.m2]));
+      expect(shown).not.toContain(s.intel2020);
+    }
+  });
+
+  it("'macbook 2020' alone still finds the Intel 2020", async () => {
+    const s = await shelf();
+    expect(
+      serials((await search({ query: "macbook air 2020" }))["units"]),
+    ).toContain(s.intel2020);
+  });
+});
