@@ -155,6 +155,55 @@ describe("chakraFetch", () => {
     });
   });
 
+  it("never treats an accepted send as failed, whatever shape Chakra answers in", async () => {
+    // The 2026-11-30 incident: a 2xx without Meta's messages[0].id was
+    // retried six times — six copies to one customer.
+    const shapes: Array<[unknown, string | RegExp]> = [
+      // Chakra's documented shape (apidocs api-22547477).
+      [{ _data: { whatsappMessageId: "wamid.CHAKRA" } }, "wamid.CHAKRA"],
+      [{ _data: { messages: [{ id: "wamid.A" }] } }, "wamid.A"],
+      [{ data: { messages: [{ id: "wamid.B" }] } }, "wamid.B"],
+      [{ _data: { messageId: "wamid.C" } }, "wamid.C"],
+      [{ messages: [{ id: "wamid.D" }] }, "wamid.D"],
+      [{ _data: { status: "accepted" } }, /^chakra-unconfirmed:/],
+      ["not json at all", /^chakra-unconfirmed:/],
+    ];
+    for (const [body, want] of shapes) {
+      const base = vi.fn(
+        async (_url: string | URL | Request, _init?: RequestInit) =>
+          new Response(typeof body === "string" ? body : JSON.stringify(body), {
+            status: 200,
+          }),
+      );
+      const r = await sendText({
+        credentials: CREDS,
+        to: "6281234567890",
+        body: "Halo kak",
+        fetchImpl: chakraFetch(TARGET, base as unknown as typeof fetch),
+      });
+      expect(r.waMessageId).toMatch(want);
+      expect(base).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("still reports a refused send, so it is retried with its reason", async () => {
+    const base = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({ error: { message: "bad token", code: 190 } }),
+          { status: 401 },
+        ),
+    );
+    await expect(
+      sendText({
+        credentials: CREDS,
+        to: "6281234567890",
+        body: "Halo kak",
+        fetchImpl: chakraFetch(TARGET, base as unknown as typeof fetch),
+      }),
+    ).rejects.toThrow(/bad token|401/);
+  });
+
   it("refuses any other URL rather than letting it reach the network", async () => {
     const base = vi.fn();
     await expect(

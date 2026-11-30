@@ -29,6 +29,8 @@ export {
 export {
   CHAKRA_LINK_PREFIX,
   CHAKRA_ORIGIN,
+  CHAKRA_UNCONFIRMED_PREFIX,
+  findMessageId,
   chakraFetch,
   chakraUrlFor,
   type ChakraTarget,

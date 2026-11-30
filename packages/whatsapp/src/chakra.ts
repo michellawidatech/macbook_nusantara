@@ -77,8 +77,73 @@ export function chakraFetch(
     // replaces it, never sits beside it.
     headers.set("authorization", `Bearer ${target.apiKey}`);
     if (to.endsWith("/media")) return uploadPublic(target, init, baseFetch);
-    return baseFetch(to, { ...init, body: linkedBody(init?.body), headers });
+    const res = await baseFetch(to, {
+      ...init,
+      body: linkedBody(init?.body),
+      headers,
+    });
+    return acceptedSend(res);
   };
+}
+
+/** What stands in for WhatsApp's id when Chakra accepted a send without one. */
+export const CHAKRA_UNCONFIRMED_PREFIX = "chakra-unconfirmed:";
+
+/**
+ * A send Chakra ACCEPTED is never sent again (2026-11-30, the go-live
+ * incident: one reply reached a customer six times).
+ *
+ * Chakra's success body is not Meta's: the `wamid` is not at
+ * `messages[0].id`, so `sendText` read a 2xx as "Graph returned no message
+ * id", threw, and the outbox retried a message that HAD gone out — six
+ * times. So a 2xx is reshaped into Meta's `{ messages: [{ id }] }` here: the
+ * id from wherever Chakra put it (`_data`, `data`, `result`, or Meta's own
+ * place), and when none can be found, a stand-in id. A missing id costs
+ * nothing (Edit/Unsend is not offered on the Cloud API); a second copy to a
+ * customer is the bug. A non-2xx passes through untouched, so a real refusal
+ * is still retried and still names its error.
+ */
+async function acceptedSend(res: Response): Promise<Response> {
+  if (!res.ok) return res;
+  const text = await res.text();
+  let parsed: unknown = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = null;
+  }
+  const id = findMessageId(parsed);
+  return Response.json(
+    {
+      messages: [
+        { id: id ?? `${CHAKRA_UNCONFIRMED_PREFIX}${crypto.randomUUID()}` },
+      ],
+    },
+    { status: 200 },
+  );
+}
+
+/** The first WhatsApp message id in a body of whatever shape Chakra uses. */
+export function findMessageId(body: unknown, depth = 0): string | null {
+  if (!body || typeof body !== "object" || depth > 4) return null;
+  const o = body as Record<string, unknown>;
+  const messages = o["messages"];
+  if (Array.isArray(messages)) {
+    const first = messages[0] as { id?: unknown } | undefined;
+    if (first && typeof first.id === "string" && first.id) return first.id;
+  }
+  // Chakra's documented answer: `{ "_data": { "whatsappMessageId": "wamid…" } }`.
+  for (const k of ["whatsappMessageId", "messageId", "message_id", "wamid"]) {
+    if (typeof o[k] === "string" && o[k]) return o[k] as string;
+  }
+  if (typeof o["id"] === "string" && /^wamid\./.test(o["id"])) {
+    return o["id"];
+  }
+  for (const k of ["_data", "data", "result", "response"]) {
+    const inner = findMessageId(o[k], depth + 1);
+    if (inner) return inner;
+  }
+  return null;
 }
 
 const EXTENSION: Record<string, string> = {

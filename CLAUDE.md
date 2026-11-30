@@ -4782,6 +4782,13 @@ Decisions that outlived those documents:
     which the `/messages` body becomes `image.link`. Chakra confirmed HMAC
     signing and coexistence echoes. Prod sets `GRAPH_API_VERSION='v24.0'`
     (Chakra's examples; v25 unconfirmed). Chakra never retries a webhook.
+  - ⚠️ **An accepted send is never resent** (go-live incident 2026-11-30: one
+    reply reached a customer SIX times). Chakra answers a send with
+    `{ "_data": { "whatsappMessageId": "wamid…" } }`, not Meta's
+    `messages[0].id`; `sendText` read the 2xx as a failure and the outbox
+    retried it. `chakraFetch` now reshapes every 2xx into Meta's shape
+    (`findMessageId`), with a `chakra-unconfirmed:` stand-in when no id can
+    be found — a missing id is harmless, a second copy is not.
   - **Only a `messages` change makes a customer message** (`extractMessages`):
     the coexistence history sync (`history`, up to 180 days) and
     `smb_app_state_sync` must never reach the bot.
