@@ -25,6 +25,7 @@
 import { z } from "zod";
 import {
   claimOutbox,
+  enqueueOutbox,
   INSTAGRAM_OUTBOX_KINDS,
   markOutboxFailed,
   markOutboxSent,
@@ -36,6 +37,7 @@ import {
   canSend,
   sendImage,
   sendText,
+  splitForWhatsApp,
   uploadMedia,
   WINDOW_MS,
   type WhatsAppCredentials,
@@ -216,12 +218,47 @@ export async function sendPass(deps: SendDeps): Promise<SendPassResult> {
         continue;
       }
 
+      // Over WhatsApp's 4,096-character limit (2026-11-30): send it in parts.
+      // A failure on the FIRST part retries the row as always. Once a part
+      // has gone, the row is never retried — that would send the customer
+      // the first part again — so the parts still to go become a new row of
+      // their own, with its own retries.
+      const [first, ...more] = splitForWhatsApp(parsed.data.body);
       const result = await sendText({
         credentials,
         to: parsed.data.to,
-        body: parsed.data.body,
+        body: first ?? parsed.data.body,
         ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
       });
+      for (let i = 0; i < more.length; i += 1) {
+        try {
+          await sendText({
+            credentials,
+            to: parsed.data.to,
+            body: more[i]!,
+            ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+          });
+        } catch (err) {
+          const rest = more.slice(i).join("\n\n");
+          await db.$transaction(async (tx) => {
+            await enqueueOutbox(tx, {
+              kind: "WA_REPLY",
+              payload: { to: parsed.data.to, body: rest },
+            });
+          });
+          logger.warn(
+            {
+              evt: "worker.send.part_requeued",
+              ctx: { outboxId: row.id, part: i + 2, of: more.length + 1 },
+              err: {
+                message: err instanceof Error ? err.message : String(err),
+              },
+            },
+            "part of a long reply failed; the rest was queued on its own",
+          );
+          break;
+        }
+      }
 
       // The id is what an edit or an unsend from the inbox names later.
       await markOutboxSent(db, row.id, now(), result.waMessageId);

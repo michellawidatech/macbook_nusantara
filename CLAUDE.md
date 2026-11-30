@@ -4789,6 +4789,13 @@ Decisions that outlived those documents:
     retried it. `chakraFetch` now reshapes every 2xx into Meta's shape
     (`findMessageId`), with a `chakra-unconfirmed:` stand-in when no id can
     be found — a missing id is harmless, a second copy is not.
+  - **A reply over 4,096 characters goes out in parts** (`splitForWhatsApp`,
+    packages/whatsapp; the bot's whole-shop price list was 4,251 and the
+    Cloud API refused it with a 400 — Baileys never had the limit). Split at
+    a blank line, then a line break, then a space, at 4,000. Only the FIRST
+    part's failure retries the row; once a part has gone, the rest is
+    enqueued as a new row so nothing is sent twice. A Chakra refusal now
+    carries Chakra's own words into `lastError`.
   - **Only a `messages` change makes a customer message** (`extractMessages`):
     the coexistence history sync (`history`, up to 180 days) and
     `smb_app_state_sync` must never reach the bot.

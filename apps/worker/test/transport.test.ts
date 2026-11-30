@@ -171,6 +171,100 @@ describe("the chakra transport (2026-11-30)", () => {
   });
 });
 
+describe("a reply over WhatsApp's 4,096-character limit (2026-11-30)", () => {
+  const PLUGIN = "0b7d6f0e-3f4a-4c55-9a1e-2d3c4b5a6f70";
+  const long = Array.from(
+    { length: 160 },
+    (_, i) =>
+      `MacBook Air M${i}\n• 8GB · 256GB: Rp 12.000.000 (tinggal 1 unit)`,
+  ).join("\n\n");
+  const config = () =>
+    loadWorkerConfig({
+      WHATSAPP_TRANSPORT: "chakra",
+      CHAKRA_PLUGIN_ID: PLUGIN,
+      CHAKRA_API_KEY: "chakra-key-123",
+      PHONE_NUMBER_ID: "1200651716467039",
+    });
+
+  it("goes out in parts, each under the limit, and the row is SENT once", async () => {
+    await db.$transaction((tx) =>
+      enqueueOutbox(tx, {
+        kind: "WA_REPLY",
+        payload: { to: "628111000777", body: long },
+      }),
+    );
+    const chakra = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) =>
+        new Response(
+          JSON.stringify({ _data: { whatsappMessageId: "wamid.P" } }),
+          {
+            status: 200,
+          },
+        ),
+    );
+    const c = config();
+    const r = await sendPass({
+      db,
+      logger,
+      credentials: c.whatsapp,
+      maxSendsPerTick: 5,
+      fetchImpl: sendFetchFor(c.transport, chakra as unknown as typeof fetch)!,
+    });
+    expect(r.sent).toBe(1);
+    expect(chakra.mock.calls.length).toBeGreaterThan(1);
+    for (const [, init] of chakra.mock.calls) {
+      const body = JSON.parse(String(init?.body)).text.body as string;
+      expect([...body].length).toBeLessThanOrEqual(4000);
+    }
+    const rows = await db.outbox.findMany({});
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      status: "SENT",
+      providerMessageId: "wamid.P",
+    });
+  });
+
+  it("never resends a part that went: the rest is queued on its own", async () => {
+    await db.$transaction((tx) =>
+      enqueueOutbox(tx, {
+        kind: "WA_REPLY",
+        payload: { to: "628111000777", body: long },
+      }),
+    );
+    let n = 0;
+    const chakra = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) => {
+        n += 1;
+        return n === 1
+          ? new Response(
+              JSON.stringify({ _data: { whatsappMessageId: "wamid.1" } }),
+              {
+                status: 200,
+              },
+            )
+          : new Response("rate limited", { status: 429 });
+      },
+    );
+    const c = config();
+    await sendPass({
+      db,
+      logger,
+      credentials: c.whatsapp,
+      maxSendsPerTick: 1,
+      fetchImpl: sendFetchFor(c.transport, chakra as unknown as typeof fetch)!,
+    });
+    const rows = await db.outbox.findMany({ orderBy: { createdAt: "asc" } });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.status).toBe("SENT");
+    expect(rows[1]!.status).toBe("PENDING");
+    const first = JSON.parse(String(chakra.mock.calls[0]![1]?.body)).text
+      .body as string;
+    const rest = (rows[1]!.payload as { body: string }).body;
+    expect(rest.startsWith(first)).toBe(false);
+    expect(`${first}\n\n${rest}`).toBe(long);
+  });
+});
+
 describe("sendPass, per transport", () => {
   it("cloud: Graph at graph.facebook.com with the bearer token", async () => {
     await queueReply();

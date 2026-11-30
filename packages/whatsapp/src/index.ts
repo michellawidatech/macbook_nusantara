@@ -35,3 +35,4 @@ export {
   chakraUrlFor,
   type ChakraTarget,
 } from "./chakra.js";
+export { WHATSAPP_TEXT_LIMIT, splitForWhatsApp } from "./split.js";

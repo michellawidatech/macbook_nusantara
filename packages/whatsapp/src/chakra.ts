@@ -104,8 +104,29 @@ export const CHAKRA_UNCONFIRMED_PREFIX = "chakra-unconfirmed:";
  * is still retried and still names its error.
  */
 async function acceptedSend(res: Response): Promise<Response> {
-  if (!res.ok) return res;
   const text = await res.text();
+  if (!res.ok) {
+    // Chakra's refusal is not Meta's `{ error: { message } }`, so the client
+    // could only say "HTTP 400". Carry Chakra's own words into lastError.
+    let meta = false;
+    try {
+      meta = Boolean((JSON.parse(text) as { error?: unknown }).error);
+    } catch {
+      meta = false;
+    }
+    return meta
+      ? new Response(text, { status: res.status })
+      : Response.json(
+          {
+            error: {
+              message: `Chakra refused the send: HTTP ${res.status}${
+                text ? ` ${text.slice(0, 300)}` : ""
+              }`,
+            },
+          },
+          { status: res.status },
+        );
+  }
   let parsed: unknown = null;
   try {
     parsed = text ? JSON.parse(text) : null;
