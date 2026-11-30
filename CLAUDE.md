@@ -4808,6 +4808,14 @@ Decisions that outlived those documents:
   - **Only a `messages` change makes a customer message** (`extractMessages`):
     the coexistence history sync (`history`, up to 180 days) and
     `smb_app_state_sync` must never reach the bot.
+- **"Intel" finds the Intel units — 2026-11-30.** *"Why does it say don't
+  have intel? We have intel units, i3 i5 i7."* No product is NAMED Intel: an
+  Intel unit has its year in the name and its processor leading the variant
+  label (`i5 · 8GB · 512GB`, `m3 · 8GB · 256GB · RETINA` for a Core m), and
+  Apple silicon carries its chip in the NAME. So the word "intel" in a stock
+  search matches a label starting `i3`/`i5`/`i7`/`i9`/`m3 `/`m5 `/`m7 `, and
+  "core" is a stopword ("core i5" = "i5"). `skuTermOr` (packages/agent
+  tools.ts) is the one per-word filter for all three catalogue searches.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

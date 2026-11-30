@@ -575,3 +575,48 @@ describe("tell me when it's in stock (2026-10-27)", () => {
     expect(await db.stockWatch.count()).toBe(0);
   });
 });
+
+describe("'Intel' finds the Intel units (2026-11-30)", () => {
+  // Owner: "why does it say don't have intel? we have intel units, i3 i5 i7".
+  // No product is NAMED Intel; the processor leads the variant label.
+  async function intelShelf() {
+    await sku({
+      id: "air_2020_i5",
+      categoryId: "cat_air",
+      model: 'MacBook Air 13" 2020',
+      name: 'MacBook Air 13" 2020',
+      variant: "i5 · 8GB · 512GB",
+      price: 7_800_000n,
+    });
+    await sku({
+      id: "air_2016_m3",
+      categoryId: "cat_air",
+      model: 'MacBook Air 12" 2016',
+      name: 'MacBook Air 12" 2016',
+      variant: "m3 · 8GB · 256GB · RETINA",
+      price: 4_500_000n,
+    });
+    return {
+      i5: await unit("air_2020_i5"),
+      corem: await unit("air_2016_m3"),
+      appleM2: await unit("air_m2_8"),
+    };
+  }
+
+  it("matches every Intel processor and never Apple silicon", async () => {
+    const s = await intelShelf();
+    const shown = serials((await search({ query: "MacBook Intel" }))["units"]);
+    expect(shown).toEqual(expect.arrayContaining([s.i5, s.corem]));
+    expect(shown).not.toContain(s.appleM2);
+  });
+
+  it("narrows with the processor, and 'core i5' reads as i5", async () => {
+    const s = await intelShelf();
+    expect(serials((await search({ query: "intel i5" }))["units"])).toEqual([
+      s.i5,
+    ]);
+    expect(serials((await search({ query: "core i5" }))["units"])).toEqual([
+      s.i5,
+    ]);
+  });
+});

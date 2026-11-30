@@ -1149,6 +1149,8 @@ const NEVER_INVENT_REASON =
 
 /** Words that carry no signal, so "macbook 13 inch" narrows on the useful part. */
 const STOPWORDS = new Set([
+  // "core i5": the processor's brand word names nothing in the catalogue.
+  "core",
   "inch",
   "inci",
   "ram",
@@ -1206,6 +1208,34 @@ function tokens(query: string): string[] {
 }
 
 /**
+ * What one search word must match on a variant (2026-11-30, owner: *"why
+ * does it say don't have intel? we have intel units, i3 i5 i7"*). No product
+ * is NAMED "Intel" — an Intel unit is a year in the name and its processor
+ * first in the variant label (`i5 · 8GB · 256GB`, `m3 · 8GB · 256GB ·
+ * RETINA` for a Core m), while Apple silicon carries its chip in the NAME and
+ * never leads the label with it. So "intel" (and "core", a stopword) reads
+ * the processor; every other word is matched as text, as before.
+ */
+const INTEL_LABEL_PREFIXES = ["i3", "i5", "i7", "i9", "m3 ", "m5 ", "m7 "];
+export function skuTermOr(t: string) {
+  if (t === "intel") {
+    return INTEL_LABEL_PREFIXES.map((p) => ({
+      variantLabel: { startsWith: p, mode: "insensitive" as const },
+    }));
+  }
+  return [
+    { name: { contains: t, mode: "insensitive" as const } },
+    { variantLabel: { contains: t, mode: "insensitive" as const } },
+    { model: { name: { contains: t, mode: "insensitive" as const } } },
+    {
+      model: {
+        category: { name: { contains: t, mode: "insensitive" as const } },
+      },
+    },
+  ];
+}
+
+/**
  * The one place the sellable filter is written.
  *
  * Built once and shared by the listing, the count and the reservation path. The
@@ -1235,30 +1265,7 @@ function stockWhere(args: { query?: string }) {
     ...(words.length
       ? {
           AND: words.map((t) => ({
-            OR: [
-              { sku: { name: { contains: t, mode: "insensitive" as const } } },
-              {
-                sku: {
-                  variantLabel: { contains: t, mode: "insensitive" as const },
-                },
-              },
-              {
-                sku: {
-                  model: {
-                    name: { contains: t, mode: "insensitive" as const },
-                  },
-                },
-              },
-              {
-                sku: {
-                  model: {
-                    category: {
-                      name: { contains: t, mode: "insensitive" as const },
-                    },
-                  },
-                },
-              },
-            ],
+            OR: skuTermOr(t).map((c) => ({ sku: c })),
           })),
         }
       : {}),
@@ -2036,18 +2043,7 @@ async function outOfStockAlternatives(
   const asked = await db.sku.findMany({
     where: {
       AND: words.map((t) => ({
-        OR: [
-          { name: { contains: t, mode: "insensitive" as const } },
-          { variantLabel: { contains: t, mode: "insensitive" as const } },
-          { model: { name: { contains: t, mode: "insensitive" as const } } },
-          {
-            model: {
-              category: {
-                name: { contains: t, mode: "insensitive" as const },
-              },
-            },
-          },
-        ],
+        OR: skuTermOr(t),
       })),
     },
     select: { price: true, model: { select: { categoryId: true } } },
@@ -3024,20 +3020,7 @@ async function watchStock(args: Record<string, unknown>, ctx: ToolContext) {
           mergedIntoId: null,
           model: { archived: false },
           AND: words.map((t) => ({
-            OR: [
-              { name: { contains: t, mode: "insensitive" as const } },
-              { variantLabel: { contains: t, mode: "insensitive" as const } },
-              {
-                model: { name: { contains: t, mode: "insensitive" as const } },
-              },
-              {
-                model: {
-                  category: {
-                    name: { contains: t, mode: "insensitive" as const },
-                  },
-                },
-              },
-            ],
+            OR: skuTermOr(t),
           })),
         },
         select: { id: true, modelId: true },
