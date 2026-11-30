@@ -4836,6 +4836,18 @@ Decisions that outlived those documents:
   Core m3's chip is in its label), and a year beside them into that year's
   chip (2020/2021→M1 … 2025→M5). "khusus", "series", "chip", "yg", "aja"
   are stopwords. "macbook 2020" alone still means the Intel 2020.
+- ⚠️ **No staff note ever reaches a customer — 2026-11-30 (go-live
+  incident).** Two hand-over lines were sent as written: "Maksudnya apa min?
+  (Pelanggan bingung kenapa kami masih cek detail minus unitnya)" and "Itu
+  bodinya ada dekok dekok gitu ya min? (tanya detail kondisi bodi/lecet)".
+  `readsAsStaffNote` (policy.ts) is the STAFF_NOTE check now: "pelanggan/
+  customer/dia" + a wider verb list (bingung, komplain, nunggu…), the bot
+  calling anybody "min" (never "min 10jt"), and a bracketed note about the
+  asking. It runs in `checkReply` and the hand-over line's
+  `checkHoldingMessage`, AND as the worker's last gate after `finishReply`
+  (`worker.draft.staff_note_blocked` → the holding line). And a QUESTION
+  whose answer was thinned as said twice gets a short sorry
+  (`STILL_WAITING`, voice.ts), never "Siap kak".
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

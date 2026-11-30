@@ -351,13 +351,26 @@ export function finishReply(text: string, input: FinishInput): string {
   if (body !== "" && !/^(\s|\p{Extended_Pictographic})*$/u.test(body))
     return casualPunctuation(body);
   const lang = detectLanguage(customer) === "en" ? "en" : "id";
+  // A QUESTION whose whole answer was thinned as said-before (go-live day,
+  // 2026-11-30: "Minus apa?" got "Siap kak"): not the same words a third
+  // time (owner, 2026-11-16), and not an "ok" either — a short sorry that
+  // somebody is on it.
+  const pool = asking ? STILL_WAITING[lang] : FALLBACK[lang];
   return casualPunctuation(
-    applyEmojiRule(
-      freshLine(FALLBACK[lang], recent) ?? FALLBACK[lang][0]!,
-      input.first,
-    ),
+    applyEmojiRule(freshLine(pool, recent) ?? pool[0]!, input.first),
   );
 }
+
+/** What a question gets when its answer was already said twice. */
+const STILL_WAITING: Record<"id" | "en", readonly string[]> = {
+  id: [
+    "Maaf ya kak nunggu, tim kami masih cek dan nanti langsung kabari kakak di sini 🙏",
+    "Mohon ditunggu sebentar ya kak, begitu ada info langsung kami kabari 🙏",
+  ],
+  en: [
+    "Sorry for the wait, our team is still checking and will update you here",
+  ],
+};
 
 /**
  * The "never silent" line (2026-10-27) — never the same one twice in a row

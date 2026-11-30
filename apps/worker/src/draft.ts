@@ -164,6 +164,7 @@ import {
   keepsTalking,
   ruleReplies,
   safetyLine,
+  readsAsStaffNote,
   type EarlierReply,
   modelErrorReason,
   staffTypedReply,
@@ -1609,12 +1610,24 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
       // The last step (voice.ts): the emoji rule — only at the beginning of
       // the chat (owner, 2026-11-09) — no full stop at a line's end, and
       // nothing the shop already said in this conversation (2026-11-16).
-      const outgoing = finishReply(carried, {
+      const finishOpts = {
         first: !history.some((t) => Boolean(t.reply)) && earlier.length === 0,
         earlier,
         customerText: current,
         now: at,
-      });
+      };
+      let outgoing = finishReply(carried, finishOpts);
+      // The last gate before a customer reads it (go-live day, 2026-11-30:
+      // "Maksudnya apa min? (Pelanggan bingung …)" reached a customer). A
+      // line that reads as a note to a colleague is never sent, whichever
+      // path wrote it; the holding line goes instead and the task stands.
+      if (readsAsStaffNote(outgoing)) {
+        logger.warn(
+          { evt: "worker.draft.staff_note_blocked", ctx: { from } },
+          "a reply that read as a note to a colleague was replaced",
+        );
+        outgoing = finishReply(safetyLine(earlier), finishOpts);
+      }
       let arrivedMeanwhile = 0;
       // Past the deadline the holding line has gone out instead; the claim
       // below would fail anyway, this saves the transaction.

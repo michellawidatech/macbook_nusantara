@@ -158,6 +158,7 @@ export {
   PARALLEL_CAPABILITIES,
   SHOP_CAPABILITIES,
   checkHoldingMessage,
+  readsAsStaffNote,
   asksBuyOnline,
   asksPriceList,
   priceListAsk,

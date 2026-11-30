@@ -1584,8 +1584,29 @@ function specFits(fact: StockFact, sentence: string): boolean {
  * speaks to the customer as "kakak"; "pelanggan / customer / dia" doing
  * something is the hand-over summary leaking into the reply.
  */
-const STAFF_NOTE =
-  /\b(pelanggan|customer|cust|konsumen|dia)\s+(tanya|nanya|nanyain|menanyakan|minta|bilang|mau|pengen|ingin|kirim|belum|sudah|udah|tertarik)\b/i;
+const STAFF_NOTE_ABOUT =
+  /\b(pelanggan|customer|cust|konsumen|dia)\s+(tanya|nanya|nanyain|menanyakan|minta|bilang|mau|pengen|ingin|kirim|belum|sudah|udah|tertarik|bingung|heran|komplain|protes|nego|nawar|keberatan|nunggu|menunggu|kecewa|marah|kesal|ragu|confused|asks?|wants?)\b/i;
+/**
+ * Go-live day, 2026-11-30 — two hand-over lines reached a customer:
+ * "Maksudnya apa min? (Pelanggan bingung kenapa kami masih cek detail minus
+ * unitnya)" and "Itu bodinya ada dekok dekok gitu ya min? (tanya detail
+ * kondisi bodi/lecet)". The bot IS the shop, so it never calls anybody
+ * "min" (customers do — "min 10jt" is a minimum, not a person); and a
+ * bracket holding a note about the asking is a colleague's memo.
+ */
+const ADDRESSES_ADMIN = /\b(min|mimin|minn)\b(?!\s*\.?\s*\d)/i;
+const BRACKETED_NOTE =
+  /\([^)]*\b(tanya|nanya|menanyakan|pelanggan|customer|cust|konsumen|catatan|note|bingung|perlu\s+cek|minta\s+(?:info|detail))\b[^)]*\)/i;
+
+/** Does a line meant for the customer read as a note for a colleague? */
+export function readsAsStaffNote(text: string): boolean {
+  return (
+    STAFF_NOTE_ABOUT.test(text) ||
+    ADDRESSES_ADMIN.test(text) ||
+    BRACKETED_NOTE.test(text)
+  );
+}
+const STAFF_NOTE = { test: readsAsStaffNote };
 
 /**
  * "Kosong", "tidak ada", "nggak ada" — about the shelf rather than about a
