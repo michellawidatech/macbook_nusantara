@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   chakraFetch,
   chakraUrlFor,
+  sendImage,
   sendText,
   uploadMedia,
 } from "../src/index.js";
@@ -78,20 +79,80 @@ describe("chakraFetch", () => {
     });
   });
 
-  it("passes an upload's form through untouched", async () => {
+  it("uploads a photo through Chakra's public upload and sends it as a link", async () => {
+    const LINK = "https://cdn.chakrahq.com/media/abc.jpg";
     const base = vi.fn(
-      async (_url: string | URL | Request, _init?: RequestInit) =>
-        new Response(JSON.stringify({ id: "m-1" }), { status: 200 }),
+      async (url: string | URL | Request, _init?: RequestInit) =>
+        String(url).endsWith("/upload-public-media")
+          ? new Response(JSON.stringify({ _data: { publicMediaUrl: LINK } }), {
+              status: 200,
+            })
+          : new Response(JSON.stringify({ messages: [{ id: "wamid.IMG" }] }), {
+              status: 200,
+            }),
     );
+    const f = chakraFetch(TARGET, base as unknown as typeof fetch);
     const up = await uploadMedia({
       credentials: CREDS,
       data: new Uint8Array([1, 2, 3]),
-      contentType: "image/jpeg",
+      contentType: "image/png",
+      fetchImpl: f,
+    });
+    const [upUrl, upInit] = base.mock.calls[0]!;
+    expect(upUrl).toBe(
+      `https://api.chakrahq.com/v1/ext/plugin/whatsapp/${PLUGIN}/upload-public-media`,
+    );
+    expect(new Headers(upInit?.headers).get("authorization")).toBe(
+      "Bearer chakra-key-123",
+    );
+    const form = upInit?.body as FormData;
+    expect(form.get("filename")).toBe("photo.png");
+    expect(form.get("file")).toBeInstanceOf(Blob);
+
+    const sent = await sendImage({
+      credentials: CREDS,
+      to: "6281234567890",
+      mediaId: up.mediaId!,
+      caption: "Air M2 grade A",
+      fetchImpl: f,
+    });
+    expect(sent.waMessageId).toBe("wamid.IMG");
+    const [sendUrl, sendInit] = base.mock.calls[1]!;
+    expect(String(sendUrl)).toMatch(/\/messages$/);
+    expect(JSON.parse(String(sendInit?.body)).image).toEqual({
+      link: LINK,
+      caption: "Air M2 grade A",
+    });
+  });
+
+  it("reports a failed public upload the way Graph reports one", async () => {
+    const base = vi.fn(async () => new Response("nope", { status: 403 }));
+    await expect(
+      uploadMedia({
+        credentials: CREDS,
+        data: new Uint8Array([1]),
+        contentType: "image/jpeg",
+        fetchImpl: chakraFetch(TARGET, base as unknown as typeof fetch),
+      }),
+    ).rejects.toThrow(/Chakra public upload failed: HTTP 403/);
+  });
+
+  it("leaves an ordinary media id alone", async () => {
+    const base = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) =>
+        new Response(JSON.stringify({ messages: [{ id: "wamid.X" }] }), {
+          status: 200,
+        }),
+    );
+    await sendImage({
+      credentials: CREDS,
+      to: "6281234567890",
+      mediaId: "1234567890",
       fetchImpl: chakraFetch(TARGET, base as unknown as typeof fetch),
     });
-    expect(up.mediaId).toBe("m-1");
-    expect(String(base.mock.calls[0]![0])).toMatch(/\/media$/);
-    expect(base.mock.calls[0]![1]?.body).toBeInstanceOf(FormData);
+    expect(JSON.parse(String(base.mock.calls[0]![1]?.body)).image).toEqual({
+      id: "1234567890",
+    });
   });
 
   it("refuses any other URL rather than letting it reach the network", async () => {

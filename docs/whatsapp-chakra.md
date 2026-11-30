@@ -20,8 +20,15 @@ Staff on the phone app ─▶ WhatsApp ─▶ (echo) ─▶ Chakra ─▶ POS we
   request as for Meta, and `chakraFetch` (`packages/whatsapp/src/chakra.ts`)
   sends it to
   `https://api.chakrahq.com/v1/ext/plugin/whatsapp/{CHAKRA_PLUGIN_ID}/api/{GRAPH_API_VERSION}/{PHONE_NUMBER_ID}/messages`
-  with `Authorization: Bearer {CHAKRA_API_KEY}`. Photos upload to `…/media`
-  the same way. No `WHATSAPP_TOKEN` is read: Chakra holds Meta's token. A
+  with `Authorization: Bearer {CHAKRA_API_KEY}`. No `WHATSAPP_TOKEN` is
+  read: Chakra holds Meta's token.
+- **Photos** — Meta's `/media` upload does not pass through (Chakra support,
+  2026-11-30). `chakraFetch` answers it with Chakra's
+  `…/{plugin}/upload-public-media` and sends the image as `image.link` to the
+  public URL it returns. Anyone holding that URL can open the photo.
+- **History** — only a `messages` change can become a customer message, so
+  the coexistence history sync (up to 180 days) can never set the bot
+  answering old chats. A
   missing key, plugin id or number id is DORMANT (replies queue, nothing
   sends, the boot log says why) — never a fall-back to another transport.
 - **Receiving** — Chakra forwards Meta's own payload, signed

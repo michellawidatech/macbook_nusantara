@@ -13,15 +13,28 @@
  *
  * So this is the same seam as `gatewayFetch` (Baileys): the send code, the
  * outbox's retries and the 24-hour rule are not forked — only the origin and
- * the bearer token change. `/media` is rewritten the same way; Chakra's docs
- * do not say the upload passes through, which is why the go-live checklist
- * sends a photo before anything else.
+ * the bearer token change.
+ *
+ * ## Photos: Chakra's public upload, then a link
+ *
+ * Meta's `/media` upload does NOT pass through (Chakra support, 2026-11-30:
+ * use `upload-public-media`). So a `/media` call is answered here: the file
+ * goes to Chakra's
+ * `/v1/ext/plugin/whatsapp/{pluginId}/upload-public-media`, which returns a
+ * public URL, and the client is handed `chakra-link:<url>` as its "media id".
+ * When `sendImage` then sends `image: { id: "chakra-link:…" }`, the body is
+ * rewritten to `image: { link: <url> }`, which Meta fetches. Anyone holding
+ * that URL can open the photo — it is a unit photo the customer is being
+ * sent anyway.
  *
  * Any other URL is REFUSED, for `gatewayFetch`'s reason: nothing else should
  * reach this function, and a bug must not quietly reach the network.
  */
 
 export const CHAKRA_ORIGIN = "https://api.chakrahq.com";
+
+/** The "media id" a Chakra public upload stands in as. */
+export const CHAKRA_LINK_PREFIX = "chakra-link:";
 
 const GRAPH =
   /^https:\/\/graph\.facebook\.com\/([A-Za-z0-9.]+)\/([A-Za-z0-9_-]+)\/(messages|media)$/;
@@ -63,6 +76,94 @@ export function chakraFetch(
     // The Graph token the client built from is a placeholder; Chakra's key
     // replaces it, never sits beside it.
     headers.set("authorization", `Bearer ${target.apiKey}`);
-    return baseFetch(to, { ...init, headers });
+    if (to.endsWith("/media")) return uploadPublic(target, init, baseFetch);
+    return baseFetch(to, { ...init, body: linkedBody(init?.body), headers });
   };
+}
+
+const EXTENSION: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+/**
+ * Answer the client's `/media` upload with Chakra's public upload, in the
+ * shape Graph would have answered: `{ id }` on success, `{ error }` with the
+ * HTTP status otherwise — so `uploadMedia`'s own checks and the outbox's
+ * retries treat it exactly as a Graph failure.
+ */
+async function uploadPublic(
+  target: ChakraTarget,
+  init: RequestInit | undefined,
+  baseFetch: typeof fetch,
+): Promise<Response> {
+  const form = init?.body;
+  const file = form instanceof FormData ? form.get("file") : null;
+  if (!(file instanceof Blob)) {
+    throw new Error("chakra: a media upload carried no file");
+  }
+  const type = file.type || "image/jpeg";
+  const filename = `photo.${EXTENSION[type] ?? "jpg"}`;
+  const out = new FormData();
+  out.append("file", file, filename);
+  out.append("filename", filename);
+  const origin = (target.origin ?? CHAKRA_ORIGIN).replace(/\/+$/, "");
+  const res = await baseFetch(
+    `${origin}/v1/ext/plugin/whatsapp/${target.pluginId}/upload-public-media`,
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${target.apiKey}` },
+      body: out,
+      ...(init?.signal ? { signal: init.signal } : {}),
+    },
+  );
+  const text = await res.text();
+  let parsed: {
+    _data?: { publicMediaUrl?: unknown };
+    publicMediaUrl?: unknown;
+  } = {};
+  try {
+    parsed = text ? (JSON.parse(text) as typeof parsed) : {};
+  } catch {
+    // Reported below as a missing URL, with the status.
+  }
+  const link = parsed._data?.publicMediaUrl ?? parsed.publicMediaUrl;
+  if (!res.ok || typeof link !== "string" || !/^https:\/\//.test(link)) {
+    return Response.json(
+      {
+        error: {
+          message: `Chakra public upload failed: HTTP ${res.status}${
+            text ? ` ${text.slice(0, 200)}` : ""
+          }`,
+        },
+      },
+      { status: res.ok ? 502 : res.status },
+    );
+  }
+  return Response.json({ id: `${CHAKRA_LINK_PREFIX}${link}` });
+}
+
+/**
+ * A send whose image names a Chakra upload goes out as `image.link`. Any
+ * other body — text, or something that is not JSON — passes untouched.
+ */
+function linkedBody(body: RequestInit["body"]): RequestInit["body"] {
+  if (typeof body !== "string" || !body.includes(CHAKRA_LINK_PREFIX)) {
+    return body;
+  }
+  let parsed: { image?: { id?: unknown; link?: string } };
+  try {
+    parsed = JSON.parse(body) as typeof parsed;
+  } catch {
+    return body;
+  }
+  const id = parsed.image?.id;
+  if (typeof id !== "string" || !id.startsWith(CHAKRA_LINK_PREFIX)) {
+    return body;
+  }
+  const image: Record<string, unknown> = { ...parsed.image };
+  delete image["id"];
+  image["link"] = id.slice(CHAKRA_LINK_PREFIX.length);
+  return JSON.stringify({ ...parsed, image });
 }

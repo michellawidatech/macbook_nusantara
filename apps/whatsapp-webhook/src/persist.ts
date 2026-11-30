@@ -91,6 +91,12 @@ export function extractMessages(payload: WebhookPayload): InboundMessage[] {
   const out: InboundMessage[] = [];
   for (const entry of payload.entry ?? []) {
     for (const change of entry.changes ?? []) {
+      // Only a LIVE delivery is a customer waiting (2026-11-30). Coexistence
+      // through Chakra can sync up to 180 days of the phone's chats
+      // (`history`) and its contacts (`smb_app_state_sync`), and phone
+      // replies come as `smb_message_echoes` (echoes.ts). Any of those read
+      // as new messages would set the bot answering months-old chats.
+      if (change.field !== undefined && change.field !== "messages") continue;
       const value = (change.value ?? {}) as WhatsAppValue;
       const name = value.contacts?.[0]?.profile?.name ?? null;
       for (const msg of value.messages ?? []) {

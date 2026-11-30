@@ -4776,10 +4776,15 @@ Decisions that outlived those documents:
     staff hold and `botWait.staffActive.viaPhone` captions it. No migration.
   - ⚠️ Lost with Baileys: Edit/Unsend, and the chatbot-health WhatsApp alerts
     (`chatHealth.ts` sends through the gateway and starts only with one).
-  - ⚠️ Unconfirmed in Chakra's docs, checked live in the runbook's step 6:
-    media upload through the pass-through, which Graph versions it takes
-    (`GRAPH_API_VERSION='v22.0'` if v25 is refused), and that the
-    pass-through webhook is signed. Chakra never retries a webhook.
+  - **Photos go by public link** (Chakra support: `/media` does not pass
+    through): `chakraFetch` answers `/media` with Chakra's
+    `upload-public-media` and hands back `chakra-link:<url>` as the media id,
+    which the `/messages` body becomes `image.link`. Chakra confirmed HMAC
+    signing and coexistence echoes. Prod sets `GRAPH_API_VERSION='v24.0'`
+    (Chakra's examples; v25 unconfirmed). Chakra never retries a webhook.
+  - **Only a `messages` change makes a customer message** (`extractMessages`):
+    the coexistence history sync (`history`, up to 180 days) and
+    `smb_app_state_sync` must never reach the bot.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

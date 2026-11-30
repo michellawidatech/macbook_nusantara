@@ -15,6 +15,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { extractEchoes } from "../src/echoes.js";
+import { extractMessages } from "../src/persist.js";
 import { verifyChakraSignature } from "../src/signature.js";
 
 const URL =
@@ -179,6 +180,45 @@ describe("extractEchoes", () => {
       type: "text",
     });
     expect(extractEchoes(messageEvent("wamid.M", "halo", "628111"))).toEqual(
+      [],
+    );
+  });
+});
+
+describe("extractMessages and the coexistence history sync", () => {
+  it("never reads a history or echo change as a customer message", () => {
+    const live = messageEvent("wamid.LIVE", "halo", "628111");
+    const history = {
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          id: "0",
+          changes: [
+            {
+              field: "history",
+              value: {
+                messaging_product: "whatsapp",
+                // Even shaped like a live delivery, it is the past.
+                messages: [
+                  {
+                    from: "628111",
+                    id: "wamid.OLD",
+                    timestamp: "1700000000",
+                    type: "text",
+                    text: { body: "lama" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    expect(extractMessages(live).map((m) => m.waMessageId)).toEqual([
+      "wamid.LIVE",
+    ]);
+    expect(extractMessages(history)).toEqual([]);
+    expect(extractMessages(echoEvent("wamid.E2", "628111", "siap"))).toEqual(
       [],
     );
   });
