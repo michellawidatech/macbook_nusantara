@@ -173,6 +173,7 @@ export function createApp(deps: CreateAppDeps): Express {
         gateway: config.waGateway,
         logger,
         igHumanAgent: config.igHumanAgent,
+        chakra: config.chakra,
       },
       // Delete conversation (2026-10-27) is the owner's alone.
       requireOwner(logger),

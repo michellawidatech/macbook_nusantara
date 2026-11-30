@@ -63,6 +63,16 @@ export interface ApiConfig {
    */
   readonly waGateway: { readonly url: string; readonly secret: string } | null;
   /**
+   * Chakra (2026-11-30, docs/whatsapp-chakra.md): `CHAKRA_API_KEY` in api.env
+   * lets /chat show a picture a CUSTOMER sent, fetched live and never stored
+   * (`routes/inboxMedia.ts`). `GRAPH_API_VERSION` names Chakra's media path,
+   * v24.0 unless set. Null without the key.
+   */
+  readonly chakra: {
+    readonly apiKey: string;
+    readonly graphVersion: string;
+  } | null;
+  /**
    * Meta approved this app's Instagram Human Agent feature (`IG_HUMAN_AGENT=1`,
    * 2026-11-16): a staff reply to an Instagram DM may then go between 24 hours
    * and 7 days after the customer's last message, tagged. Off, it stops at 24.
@@ -119,5 +129,11 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
           }
         : null,
     igHumanAgent: env["IG_HUMAN_AGENT"]?.trim() === "1",
+    chakra: env["CHAKRA_API_KEY"]?.trim()
+      ? {
+          apiKey: env["CHAKRA_API_KEY"].trim(),
+          graphVersion: env["GRAPH_API_VERSION"]?.trim() || "v24.0",
+        }
+      : null,
   };
 }

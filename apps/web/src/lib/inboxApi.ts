@@ -533,6 +533,10 @@ export const sendPicture = (phone: string, image: string, caption?: string) =>
     body: { image, ...(caption ? { caption } : {}) },
   });
 
+/** A picture a customer sent, fetched live; 404 once WhatsApp let it go. */
+export const inboundPhotoUrl = (phone: string, messageId: string) =>
+  `/api/inbox/${encodeURIComponent(phone)}/media/${encodeURIComponent(messageId)}`;
+
 /** Where a sent photo's bytes are; 404 once the unit sold (photos purged). */
 export const sentPhotoUrl = (phone: string, outboxId: string) =>
   `/api/inbox/${encodeURIComponent(phone)}/sent/${encodeURIComponent(outboxId)}/photo`;

@@ -95,6 +95,7 @@ import {
   sentItemsFor,
   type InboxSentDeps,
 } from "./inboxSent.js";
+import { registerInboxMedia } from "./inboxMedia.js";
 
 /**
  * A `wa_id` as Meta writes it: digits only, country code first, no `+`.
@@ -1600,7 +1601,14 @@ export function inboxRouter(
   });
 
   registerInboxV2(router, db);
-  if (sent) registerInboxSent(router, db, sent);
+  if (sent) {
+    registerInboxSent(router, db, sent);
+    registerInboxMedia(router, db, {
+      chakra: sent.chakra ?? null,
+      logger: sent.logger,
+      ...(sent.fetchImpl ? { fetchImpl: sent.fetchImpl } : {}),
+    });
+  }
 
   return router;
 }

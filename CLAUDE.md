@@ -4796,6 +4796,15 @@ Decisions that outlived those documents:
     part's failure retries the row; once a part has gone, the rest is
     enqueued as a new row so nothing is sent twice. A Chakra refusal now
     carries Chakra's own words into `lastError`.
+  - **A customer's picture shows on /chat, fetched LIVE and never stored**
+    (owner, 2026-11-30 — chosen over keeping them). `GET
+    /api/inbox/:phone/media/:messageId` (`routes/inboxMedia.ts`) finds the
+    media id in that message's `WaRawEvent`, asks Chakra's `GET
+    /v1/whatsapp/{v}/media/{id}` for a signed URL and streams the bytes;
+    Chakra's key goes to Chakra's host only. Needs `CHAKRA_API_KEY` in
+    api.env; without it, or after WhatsApp's ~30 days, a 404 and the bubble
+    says to open it on the shop's phone. "No table holds customer media"
+    stands.
   - **Only a `messages` change makes a customer message** (`extractMessages`):
     the coexistence history sync (`history`, up to 180 days) and
     `smb_app_state_sync` must never reach the bot.

@@ -52,6 +52,7 @@ import { currentRequestId } from "@nusantara/logging";
 import { isWithinWindow } from "@nusantara/whatsapp";
 import { ApiError, notFound } from "../errors.js";
 import { callGateway, type GatewayTarget } from "../gatewayClient.js";
+import type { ChakraMediaConfig } from "./inboxMedia.js";
 
 /** WhatsApp's edit window for a sent text. */
 export const EDIT_WINDOW_MS = 15 * 60_000;
@@ -62,6 +63,8 @@ export interface InboxSentDeps {
   readonly gateway: GatewayTarget | null;
   /** Instagram's Human Agent feature is approved (`IG_HUMAN_AGENT=1`). */
   readonly igHumanAgent?: boolean;
+  /** Chakra, for a customer's picture on /chat (2026-11-30). */
+  readonly chakra?: ChakraMediaConfig | null;
   readonly logger: Logger;
   readonly fetchImpl?: typeof fetch;
   readonly now?: () => Date;

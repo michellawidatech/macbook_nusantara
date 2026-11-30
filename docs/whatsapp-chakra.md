@@ -26,6 +26,10 @@ Staff on the phone app ─▶ WhatsApp ─▶ (echo) ─▶ Chakra ─▶ POS we
   2026-11-30). `chakraFetch` answers it with Chakra's
   `…/{plugin}/upload-public-media` and sends the image as `image.link` to the
   public URL it returns. Anyone holding that URL can open the photo.
+- **A customer's picture** shows on /chat, fetched live through Chakra each
+  time it is opened and never stored (`apps/api/src/routes/inboxMedia.ts`).
+  Needs `CHAKRA_API_KEY` in **api.env** as well as worker.env. WhatsApp keeps
+  it about 30 days; after that the bubble says to open it on the phone.
 - **History** — only a `messages` change can become a customer message, so
   the coexistence history sync (up to 180 days) can never set the bot
   answering old chats. A

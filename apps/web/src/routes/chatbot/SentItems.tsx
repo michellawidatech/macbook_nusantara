@@ -20,6 +20,7 @@ import { EllipsisOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import {
   editSent,
+  inboundPhotoUrl,
   sentPhotoUrl,
   unsendSent,
   type SentItem,
@@ -40,6 +41,41 @@ export function SentPhoto({ phone, item }: { phone: string; item: SentItem }) {
       src={sentPhotoUrl(phone, item.id)}
       width={160}
       alt={t("chat.sentPhoto", "Photo sent")}
+      style={{ borderRadius: 8, objectFit: "cover" }}
+      onError={() => setGone(true)}
+    />
+  );
+}
+
+/**
+ * A picture the CUSTOMER sent (2026-11-30), fetched live from WhatsApp
+ * through Chakra and never stored. WhatsApp keeps it about 30 days; after
+ * that, or without Chakra, the bubble says where the picture still is.
+ */
+export function InboundPhoto({
+  phone,
+  messageId,
+}: {
+  phone: string;
+  messageId: string;
+}) {
+  const { t } = useTranslation();
+  const [gone, setGone] = useState(false);
+  if (gone) {
+    return (
+      <Typography.Text type="secondary" italic data-testid="inbound-photo-gone">
+        {t(
+          "chat.inboundPhotoGone",
+          "Photo not available here — open it on the shop's phone",
+        )}
+      </Typography.Text>
+    );
+  }
+  return (
+    <Image
+      src={inboundPhotoUrl(phone, messageId)}
+      width={160}
+      alt={t("chat.inboundPhoto", "Photo from the customer")}
       style={{ borderRadius: 8, objectFit: "cover" }}
       onError={() => setGone(true)}
     />

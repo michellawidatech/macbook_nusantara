@@ -116,7 +116,7 @@ import {
   type SentItem,
 } from "../../lib/inboxApi.js";
 import { waitReason, type WaitReason } from "../../lib/botWait.js";
-import { SentMenu, SentPhoto } from "./SentItems.js";
+import { InboundPhoto, SentMenu, SentPhoto } from "./SentItems.js";
 import { handoffTopicLabel } from "../../lib/handoffTopics.js";
 import { categoryOfTopic } from "../../lib/chatCategory.js";
 import { newestWaitingThread } from "../../lib/chatOpen.js";
@@ -170,6 +170,8 @@ interface Bubble {
   waitingWhy: WaitReason | null;
   /** The outbox row this bubble is, when it was sent through one. */
   sent: SentItem | null;
+  /** A picture the CUSTOMER sent, drawn live from WhatsApp (2026-11-30). */
+  picture?: boolean;
 }
 
 /**
@@ -554,6 +556,9 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
         waitingTopic: why?.kind === "handed_over" ? why.topic : null,
         waitingWhy: why,
         sent: null,
+        ...(m.msgType === "image" || m.msgType === "sticker"
+          ? { picture: true }
+          : {}),
       });
       if (m.reply) {
         const own = m.reply.outboxId ? sentById.get(m.reply.outboxId) : null;
@@ -1295,6 +1300,13 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
                           })
                         : t("chat.unsentLabel", "Unsent")}
                     </Typography.Text>
+                  ) : b.picture && active ? (
+                    <>
+                      <InboundPhoto phone={active} messageId={b.messageId} />
+                      {!b.text.startsWith("[") && (
+                        <div style={{ whiteSpace: "pre-wrap" }}>{b.text}</div>
+                      )}
+                    </>
                   ) : b.sent?.kind === "WA_IMAGE" && active ? (
                     <>
                       <SentPhoto phone={active} item={b.sent} />
