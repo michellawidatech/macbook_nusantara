@@ -4816,6 +4816,14 @@ Decisions that outlived those documents:
   search matches a label starting `i3`/`i5`/`i7`/`i9`/`m3 `/`m5 `/`m7 `, and
   "core" is a stopword ("core i5" = "i5"). `skuTermOr` (packages/agent
   tools.ts) is the one per-word filter for all three catalogue searches.
+- **"Boleh liat <unit>?" asks for photos; a list is never promised empty —
+  2026-11-30** (owner's test chat). `asksForPhotos` also reads a SEE word
+  (liat/lihat/liatin/intip) beside a named unit, never beside a visit
+  ("langsung", "ke toko") or a list ("khusus", "pricelist", "yang ada apa
+  aja", "harga"). And a reply whose figures were trimmed as unvouched is no
+  longer sent when it still announces a list (`promisesMissingList`: a line
+  ending ":" with no item, price or figure after it) — it stays refused; the
+  retry note now orders a `search_stock` first when nothing was looked up.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

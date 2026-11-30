@@ -803,8 +803,21 @@ const PAST_PURCHASE =
 const ASKS_PHOTOS =
   /\b(foto|fotonya|poto|potonya|photo|photos|gambar|gambarnya|pic|pics|pict|picture|pictures|real\s*pic)\b/i;
 
+/**
+ * "Boleh liat MacBook Pro 16" M1 Pro?" (owner's test, 2026-11-30): to SEE a
+ * named unit, in a chat, is to ask for its photos. Only when the words name
+ * a unit, and never "liat langsung" / "ke toko" (a visit) or a list
+ * ("liat khusus M", "liat pricelist", "yang ada apa aja").
+ */
+const SEE_WORD = /\b(liat|lihat|liatin|lihatin|intip)\b/i;
+const NAMES_UNIT =
+  /\b(macbook|mbp|mba|air|pro|imac|mac\s*mini|ipad|m[1-5]|i[3579]|20[12]\d)\b/i;
+const NOT_PHOTOS =
+  /\b(langsung|ke\s+toko|di\s+toko|datang|dateng|mampir|visit|pl|pricelist|price\s*list|list|daftar|katalog|harga|stok|stock|khusus|semua|yang\s+ada|yg\s+ada|apa\s+aja|apa\s+saja)\b/i;
+
 export function asksForPhotos(text: string): boolean {
-  return ASKS_PHOTOS.test(text);
+  if (ASKS_PHOTOS.test(text)) return true;
+  return SEE_WORD.test(text) && NAMES_UNIT.test(text) && !NOT_PHOTOS.test(text);
 }
 
 /**

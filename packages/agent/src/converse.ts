@@ -888,6 +888,20 @@ export function shelfAnswer(
   return [head, ...lines].join("\n");
 }
 
+/**
+ * Does a reply announce a list it does not carry? A line ending in ":" with
+ * no list item, price or figure anywhere after it (2026-11-30).
+ */
+export function promisesMissingList(text: string): boolean {
+  const lines = text.split("\n").map((l) => l.trim());
+  return lines.some((line, i) => {
+    if (!/:\s*(\p{Extended_Pictographic}\s*)*$/u.test(line)) return false;
+    return !lines
+      .slice(i + 1)
+      .some((l) => /^(\d{1,2}\.|-|•|\*)\s/.test(l) || /\bRp\b|\d/.test(l));
+  });
+}
+
 export async function converse(
   input: ConverseInput,
 ): Promise<ConverseResult | null> {
@@ -1217,7 +1231,7 @@ export async function converse(
   const shelfLine = (): string => {
     const on = stockFacts.filter((f) => f.available).slice(0, 8);
     if (on.length === 0)
-      return "You have looked nothing up on the shelf this turn: call search_stock first, or leave it out.";
+      return 'You have looked nothing up on the shelf this turn. Your NEXT step must be a search_stock call for what the customer asked about (e.g. query "MacBook Pro M1" for Apple-silicon Pros) — then reply from its results. Never list units or prices from memory or from earlier in the chat.';
     return `What this turn's lookups found on the shelf: ${on
       .map(
         (f) =>
@@ -1494,7 +1508,10 @@ export async function converse(
     }
     if (problem !== null && !canRetry && TRIMMABLE.has(problem)) {
       const kept = trimToVouched(message, problem, checkText);
-      if (kept !== null) {
+      // A lead-in whose list was trimmed away is a promise with nothing
+      // after it (owner's chat, 2026-11-30: "…yang ada di stok hari ini:"
+      // and then only a question). Never sent: it stays refused.
+      if (kept !== null && !promisesMissingList(kept)) {
         message = kept;
         problem = null;
       }
