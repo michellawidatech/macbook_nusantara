@@ -47,6 +47,8 @@ import {
   toWaId,
   effectiveCapabilities,
   loadCapabilities,
+  loadInstagramBot,
+  INSTAGRAM_BOT_KEY,
   type AgentCapabilities,
   anthropicClient,
   buildAgentPrompt,
@@ -358,6 +360,44 @@ export function chatRouter({
         }),
       );
       res.json({ windows });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /**
+   * GET / PUT /api/chat/instagram — whether the bot answers Instagram DMs at
+   * all (owner, 2026-12-01: "turn off the chatbot for IG"). Off, the DMs
+   * still arrive and wait on /chat for a person. Changing it is the owner's.
+   */
+  router.get("/instagram", async (_req, res, next) => {
+    try {
+      res.json({ on: await loadInstagramBot(db) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put("/instagram", ownerOnly, async (req, res, next) => {
+    try {
+      const on = (req.body as { on?: unknown } | undefined)?.on;
+      if (typeof on !== "boolean")
+        throw new ApiError(400, "VALIDASI", "Nilai saklar tidak valid.");
+      const now = new Date();
+      const value = on ? "true" : "false";
+      await db.appSetting.upsert({
+        where: { key: INSTAGRAM_BOT_KEY },
+        update: { value, updatedAt: now },
+        create: { key: INSTAGRAM_BOT_KEY, value, updatedAt: now },
+      });
+      logger.info(
+        {
+          evt: "chat.instagram.changed",
+          ctx: { staffId: req.staff?.id, on },
+        },
+        "the chatbot's Instagram switch changed",
+      );
+      res.json({ on });
     } catch (err) {
       next(err);
     }

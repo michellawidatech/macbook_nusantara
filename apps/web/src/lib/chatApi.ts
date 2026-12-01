@@ -206,6 +206,14 @@ export interface BotCapabilitiesState {
 export const getCapabilities = () =>
   api<BotCapabilitiesState>("/api/chat/capabilities");
 
+/** Does the bot answer Instagram DMs at all (owner, 2026-12-01)? */
+export const getInstagramBot = () =>
+  api<{ on: boolean }>("/api/chat/instagram");
+
+/** The owner's call — the server answers 403 to anybody else. */
+export const setInstagramBot = (on: boolean) =>
+  api<{ on: boolean }>("/api/chat/instagram", { method: "PUT", body: { on } });
+
 /** The owner's call — the server answers 403 to anybody else. */
 export const setCapabilities = (body: Partial<BotCapabilities>) =>
   api<BotCapabilitiesState>("/api/chat/capabilities", {

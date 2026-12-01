@@ -233,6 +233,54 @@ describe("the bot answers an Instagram DM", () => {
     });
   });
 
+  it("answers nothing on Instagram while the Instagram switch is off, and WhatsApp as before (owner, 2026-12-01)", async () => {
+    await owner.appSetting.create({
+      data: { key: "chatbot.instagram", value: "false", updatedAt: NOW },
+    });
+    await dm("off1", "kak ada macbook pro 16 m3?", NOW);
+    await owner.waMessage.create({
+      data: {
+        waMessageId: "wamid.off1",
+        from: "6281234500001",
+        text: "halo kak",
+        msgType: "text",
+        ts: new Date(NOW.getTime() - 20_000),
+        direction: "IN",
+        status: "BARU",
+        entities: {},
+        answeredByAgent: false,
+      },
+    });
+    await draft(NOW);
+    // Left for a person, still waiting — so switching back answers it.
+    const ig = await owner.waMessage.findFirstOrThrow({
+      where: { waMessageId: "ig:off1" },
+    });
+    expect(ig.status).toBe("BARU");
+    const wa = await owner.waMessage.findFirstOrThrow({
+      where: { waMessageId: "wamid.off1" },
+    });
+    expect(wa.status).not.toBe("BARU");
+    expect(
+      (await owner.outbox.findMany()).map(
+        (o) => (o.payload as { to: string }).to,
+      ),
+    ).not.toContain(FROM);
+
+    await owner.appSetting.update({
+      where: { key: "chatbot.instagram" },
+      data: { value: "true" },
+    });
+    await draft(new Date(NOW.getTime() + 1_000));
+    expect(
+      (
+        await owner.waMessage.findFirstOrThrow({
+          where: { waMessageId: "ig:off1" },
+        })
+      ).status,
+    ).toBe("DIJAWAB_AGEN");
+  });
+
   // Asked again, sent again (owner, 2026-11-12).
   it("queues the shop's photos as IG_IMAGE when asked, and again when asked again", async () => {
     await owner.unitNote.create({

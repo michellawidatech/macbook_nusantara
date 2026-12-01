@@ -119,7 +119,12 @@ export {
   type KnowledgeIndex,
   type RankedDoc,
 } from "./retrieval.js";
-export { loadCapabilities } from "./switches.js";
+export {
+  INSTAGRAM_BOT_KEY,
+  isInstagramThread,
+  loadCapabilities,
+  loadInstagramBot,
+} from "./switches.js";
 export {
   MAX_TESTERS,
   RESET_INTENT,

@@ -26,7 +26,12 @@
 
 import { Prisma, type PrismaClient } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
-import { BOT_STALE_MS, STAFF_ACTIVE_MS } from "@nusantara/agent";
+import {
+  BOT_STALE_MS,
+  STAFF_ACTIVE_MS,
+  isInstagramThread,
+  loadInstagramBot,
+} from "@nusantara/agent";
 import {
   failuresSoFar,
   holdTheLine,
@@ -110,7 +115,7 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
   if (threads.length === 0) return { rescued: 0, withStaff: 0 };
 
   const froms = threads.map((t) => t.from);
-  const [memories, staff] = await Promise.all([
+  const [memories, staff, instagramOn] = await Promise.all([
     db.waThreadMemory.findMany({
       where: { from: { in: froms } },
       select: { from: true, autoReply: true, leaseUntil: true },
@@ -120,6 +125,7 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
       new Date(now.getTime() - (deps.staffActiveMs ?? STAFF_ACTIVE_MS)),
       froms,
     ),
+    loadInstagramBot(db),
   ]);
   const memoryOf = new Map(memories.map((m) => [m.from, m]));
   const failures = deps.failures ?? processFailureLedger();
@@ -132,7 +138,9 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
     const ageMs = now.getTime() - t.oldestAt.getTime();
     const failed = failuresSoFar(failures, t.from, now);
     const reason: StaleReason =
-      memory?.autoReply === false
+      // The bot switched off for this customer, or for all of Instagram
+      // (owner, 2026-12-01): a person's, so no holding line in the bot's name.
+      memory?.autoReply === false || (!instagramOn && isInstagramThread(t.from))
         ? "auto_reply_off"
         : staff.has(t.from)
           ? "staff_active"

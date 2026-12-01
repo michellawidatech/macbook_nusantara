@@ -4132,6 +4132,10 @@ export const id: Record<string, string> = {
   "chatSwitch.photosHint": "Mengirim foto QC toko untuk sebuah unit.",
   "chatSwitch.onMeans": "Nyala: bot menjawab ini sendiri.",
   "chatSwitch.offMeans": "Mati: diteruskan ke Anda, dengan tugas.",
+  "chatSwitch.instagram": "Instagram",
+  "chatSwitch.instagramOn": "Nyala: bot menjawab DM Instagram.",
+  "chatSwitch.instagramOff":
+    "Mati: DM Instagram menunggu Anda di sini. WhatsApp tidak terpengaruh.",
   "chatSwitch.ownerOnly": "Hanya pemilik yang bisa mengubah ini.",
   "chatSwitch.needsStock": "Perlu Stok dinyalakan.",
   "chatSwitch.saveFailed": "Saklar tidak bisa diubah.",

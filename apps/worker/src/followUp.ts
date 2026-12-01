@@ -53,9 +53,11 @@
 import {
   finishReply,
   followUps,
+  isInstagramThread,
   isLead,
   jakartaDayLabel,
   lastShownUnits,
+  loadInstagramBot,
   phoneForms,
   resetPointFor,
   saysNo,
@@ -526,8 +528,12 @@ async function nudgeLeads(
     take: 200,
   });
 
+  // Chatbot → Settings → Instagram off (owner, 2026-12-01): no nudge in the
+  // bot's name to an Instagram customer either.
+  const instagramOn = await loadInstagramBot(db);
   let queued = 0;
   for (const m of leads) {
+    if (!instagramOn && isInstagramThread(m.from)) continue;
     if (queued >= max) break;
     // Only a lead marked since the thread last started over (Clear chat or
     // a tester's /new, 2026-10-27) is nudged.

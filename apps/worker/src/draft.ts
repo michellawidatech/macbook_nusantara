@@ -111,6 +111,7 @@ import {
   effectiveCapabilities,
   keepRequestNote,
   loadCapabilities,
+  loadInstagramBot,
   SHOP_CAPABILITIES,
   TASK_REASON,
   isHandoffTopic,
@@ -514,6 +515,8 @@ async function quietCandidates(
   skewCeiling: Date,
   staffActiveSince: Date,
   limit: number,
+  /** The Instagram switch is off: no `ig:` thread is a candidate. */
+  skipInstagram = false,
 ): Promise<Candidate[]> {
   const paused = [
     ...(await staffActiveThreads(db, staffActiveSince)).keys(),
@@ -538,6 +541,7 @@ async function quietCandidates(
                 AND t."autoReply" = false
            )
        AND NOT ("from" = ANY(${paused}::text[]))
+       AND NOT (${skipInstagram} AND "from" LIKE 'ig:%')
      GROUP BY "from"
     HAVING COUNT(*) FILTER (WHERE "status" = 'BARU') > 0
        AND (MAX("ts") FILTER (WHERE "status" = 'BARU')
@@ -767,6 +771,9 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
     new Date(at.getTime() + skewMs),
     new Date(at.getTime() - (deps.staffActiveMs ?? STAFF_ACTIVE_MS)),
     deps.maxDraftsPerTick * 3,
+    // Chatbot → Settings → Instagram (owner, 2026-12-01). Left at BARU like a
+    // muted thread, so switching it back on answers what is waiting.
+    !(await loadInstagramBot(db)),
   );
 
   const due: Candidate[] = [];

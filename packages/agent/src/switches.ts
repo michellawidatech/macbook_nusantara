@@ -25,3 +25,27 @@ export async function loadCapabilities(
   });
   return capabilitiesFromSettings(rows, fallback);
 }
+
+/**
+ * The Instagram switch on Chatbot → Settings (owner, 2026-12-01: *"turn off
+ * the chatbot for IG"*). One row, `"false"` or `"true"`; no row is on, which
+ * is how the bot answered Instagram from the day the DMs arrived.
+ *
+ * Off, the worker drafts nothing for an `ig:` thread, sends it no holding
+ * line and no lead nudge — the DMs still come in and staff answer them on
+ * /chat. WhatsApp is untouched. The per-chat `WaThreadMemory.autoReply` is a
+ * different switch: one customer, staff-owned.
+ */
+export const INSTAGRAM_BOT_KEY = "chatbot.instagram";
+
+/** An Instagram DM thread — the poller and the webhook key them `ig:<id>`. */
+export const isInstagramThread = (from: string): boolean =>
+  from.startsWith("ig:");
+
+export async function loadInstagramBot(db: PrismaClient): Promise<boolean> {
+  const row = await db.appSetting.findUnique({
+    where: { key: INSTAGRAM_BOT_KEY },
+    select: { value: true },
+  });
+  return row?.value.trim().toLowerCase() !== "false";
+}
