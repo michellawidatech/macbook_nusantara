@@ -396,3 +396,105 @@ export async function refreshToken(
     expiresAt: new Date(input.now.getTime() + res.expires_in * 1000),
   };
 }
+
+/** One DM as the Conversations API returns it. */
+export interface IgPolledMessage {
+  readonly id: string;
+  /** The sender's Instagram-scoped id (the shop's own id on its replies). */
+  readonly fromId: string;
+  readonly fromUsername: string | null;
+  readonly text: string | null;
+  readonly createdAt: Date;
+  /** "image", "video", "audio", "file" … when the message carries one. */
+  readonly attachment: string | null;
+}
+
+export interface IgPolledConversation {
+  readonly id: string;
+  readonly updatedAt: Date;
+  /** Newest first, as Meta lists them. */
+  readonly messages: IgPolledMessage[];
+}
+
+interface RawMessage {
+  id?: string;
+  message?: string;
+  created_time?: string;
+  from?: { id?: string; username?: string };
+  attachments?: {
+    data?: Array<{
+      mime_type?: string;
+      image_data?: unknown;
+      video_data?: unknown;
+    }>;
+  };
+}
+
+function polledMessage(m: RawMessage): IgPolledMessage | null {
+  if (!m.id || !m.from?.id || !m.created_time) return null;
+  const at = new Date(m.created_time);
+  if (Number.isNaN(at.getTime())) return null;
+  const a = m.attachments?.data?.[0];
+  const attachment = a
+    ? a.image_data
+      ? "image"
+      : a.video_data
+        ? "video"
+        : (a.mime_type?.split("/")[0] ?? "file")
+    : null;
+  return {
+    id: m.id,
+    fromId: m.from.id,
+    fromUsername: m.from.username ?? null,
+    text: m.message?.trim() ? m.message : null,
+    createdAt: at,
+    attachment,
+  };
+}
+
+/**
+ * The account's most recently active DM conversations with their newest
+ * messages (2026-12-01). Meta pushes DMs to the webhook only once the app
+ * has Advanced Access; reading the shop's OWN conversations works with
+ * Standard Access, so the worker polls this until App Review is through.
+ */
+export async function listConversations(
+  input: CallOptions & {
+    readonly credentials: InstagramCredentials;
+    readonly limit?: number;
+    readonly messagesPerConversation?: number;
+  },
+): Promise<IgPolledConversation[]> {
+  const c = input.credentials;
+  const who = isBusinessToken(c.accessToken)
+    ? encodeURIComponent(c.igUserId)
+    : "me";
+  const per = input.messagesPerConversation ?? 10;
+  const fields = `updated_time,messages.limit(${per}){id,message,created_time,from,attachments}`;
+  const res = await call<{
+    data?: Array<{
+      id?: string;
+      updated_time?: string;
+      messages?: { data?: RawMessage[] };
+    }>;
+  }>(
+    c,
+    "GET",
+    `${base(c)}/${who}/conversations?platform=instagram&limit=${input.limit ?? 20}&fields=${encodeURIComponent(fields)}`,
+    undefined,
+    input,
+  );
+  const out: IgPolledConversation[] = [];
+  for (const conv of res.data ?? []) {
+    const at = conv.updated_time ? new Date(conv.updated_time) : null;
+    if (!conv.id || !at || Number.isNaN(at.getTime())) continue;
+    out.push({
+      id: conv.id,
+      updatedAt: at,
+      messages: (conv.messages?.data ?? [])
+        .map(polledMessage)
+        .filter((m): m is IgPolledMessage => m !== null),
+    });
+  }
+  return out;
+}

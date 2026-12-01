@@ -4848,6 +4848,20 @@ Decisions that outlived those documents:
   (`worker.draft.staff_note_blocked` → the holding line). And a QUESTION
   whose answer was thinned as said twice gets a short sorry
   (`STILL_WAITING`, voice.ts), never "Siap kak".
+- **Instagram DMs are POLLED until App Review — 2026-12-01 (go-live).**
+  The app (1881665036340787, Unified login) is Live, the account is
+  subscribed (`messages`, `comments`) and the webhook verified, yet Meta
+  pushed no real DM: the permissions are "Ready for testing" = Standard
+  Access, and Meta pushes DMs only with Advanced Access (App Review). Reading
+  the shop's OWN conversations works with Standard Access (proved on prod),
+  so `igPollPass` (apps/worker/src/igPoll.ts) reads
+  `GET /{ig-id}/conversations?platform=instagram` every 15 s
+  (`listConversations`, packages/instagram) and stores each new customer DM
+  as the webhook would — `ig:<mid>`, `ig:<IGSID>`, BARU — deduped on
+  `waMessageId`, the shop's own replies skipped, and never the backlog (the
+  cursor starts at the newest stored IG DM or 5 min back). Keep it after
+  approval: the webhook and the poll store a DM once. ⚠️ Sending replies to
+  non-role customers under Standard Access is unproven.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

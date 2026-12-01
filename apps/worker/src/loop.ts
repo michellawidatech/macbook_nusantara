@@ -36,6 +36,7 @@ import { stalePass } from "./stale.js";
 import { reviewTick } from "./reviewPass.js";
 import { igSendPass } from "./igSend.js";
 import { igSyncPass, igTokenState, type IgTokenState } from "./igSync.js";
+import { igPollPass, igPollState, type IgPollState } from "./igPoll.js";
 
 export interface TickDeps {
   readonly db: PrismaClient;
@@ -123,6 +124,16 @@ function summaryClientFor(
 }
 
 /** The Instagram token in use, one per worker config (so per process). */
+const igPolls = new WeakMap<WorkerConfig, IgPollState>();
+function igPollFor(config: WorkerConfig): IgPollState {
+  let p = igPolls.get(config);
+  if (!p) {
+    p = igPollState();
+    igPolls.set(config, p);
+  }
+  return p;
+}
+
 const igTokens = new WeakMap<WorkerConfig, IgTokenState>();
 function igTokenFor(config: WorkerConfig): IgTokenState {
   let t = igTokens.get(config);
@@ -197,6 +208,21 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
   // draft pass, so a reply it just queued goes out this tick.
   const igToken = igTokenFor(config);
   const igIo = deps.igFetchImpl ? { fetchImpl: deps.igFetchImpl } : {};
+  // Instagram DMs by polling until App Review grants the webhook (igPoll.ts).
+  await pass(
+    logger,
+    "igPoll",
+    () =>
+      igPollPass({
+        db,
+        logger,
+        instagram: config.instagram,
+        token: igToken,
+        state: igPollFor(config),
+        ...igIo,
+      }),
+    { stored: 0, skipped: true },
+  );
   await pass(
     logger,
     "igSync",
