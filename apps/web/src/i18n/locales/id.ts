@@ -2844,6 +2844,8 @@ export const id: Record<string, string> = {
   "pos.close": "Tutup",
   "pos.comingOff": "−{{amount}}",
   "pos.customerAdded": "{{name}} ditambahkan.",
+  "pos.customerExists":
+    "Nomor ini sudah tersimpan atas nama {{name}} — pelanggan itu yang dipilih.",
   "pos.customerDetail": "Detail pelanggan",
   "pos.feeAmount": "Jumlah",
   "pos.feeCategory": "Untuk apa",
@@ -4069,6 +4071,7 @@ export const id: Record<string, string> = {
   "pos.customerNeeded": "Wajib diisi — ada sisa yang belum dibayar",
   "pos.nameOrPhone": "Nama atau nomor telepon — salah satu cukup.",
   "customers.nameOrPhone": "Nama atau nomor telepon — salah satu cukup.",
+  "customers.phoneTaken": "Nomor ini sudah tersimpan atas nama {{name}}.",
   // The debt dialog's second door: the document's number.
   "debtPay.fromTransaction": "Atau mulai dari transaksi",
   "debtPay.fromInvoice": "Atau mulai dari nomor inbound",

@@ -175,6 +175,7 @@ import { isSettled } from "../../lib/salePayments.js";
 import {
   customerLabel,
   customerLine,
+  customerWithPhone,
   hasContact,
 } from "../../lib/customers.js";
 import {
@@ -812,6 +813,17 @@ export function StockOutPage() {
       (s) => s.id === db.units.find((u) => u.serial === serial)?.skuId,
     );
   const customer = db.customers.find((c) => c.id === customerId);
+  // A customer the server refused (owner report 2026-12-01: a number already
+  // saved) is taken back off the screen by the store, but the till — and the
+  // draft it keeps on this device — still named it, so every sale after it
+  // was refused too (`Order_customerId_fkey`). The pages render only once the
+  // store is loaded, so an id that is not in it is gone for good.
+  useEffect(() => {
+    if (customerId !== undefined && customer === undefined) {
+      setCustomerId(undefined);
+      setSavedAddressId(undefined);
+    }
+  }, [customerId, customer, setCustomerId, setSavedAddressId]);
   /** A reserved product's name (2026-11-13: a reservation can name one). */
   const productLine = (skuId: string | undefined) => {
     const sku = db.skus.find((s) => s.id === skuId);
@@ -4808,6 +4820,25 @@ export function StockOutPage() {
         onCancel={() => setNewCustomerOpen(false)}
         onOk={() =>
           ncForm.validateFields().then((v) => {
+            // The number is already a customer's (owner report 2026-12-01):
+            // pick them rather than file a second record, which PostgreSQL
+            // refuses — taking the sale down with it. The same rule as a
+            // reservation and a buy-back, which upsert on the number.
+            const existing = customerWithPhone(db.customers, v.phone);
+            if (existing) {
+              setCustomerId(existing.id);
+              setSavedAddressId(undefined);
+              setNewCustomerOpen(false);
+              ncForm.resetFields();
+              message.info(
+                t(
+                  "pos.customerExists",
+                  "This number is already saved as {{name}} — picked them.",
+                  { name: customerLabel(existing) },
+                ),
+              );
+              return;
+            }
             const id = nextId("c");
             const added = {
               id,

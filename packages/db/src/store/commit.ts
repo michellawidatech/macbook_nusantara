@@ -243,6 +243,16 @@ function translate(e: unknown): unknown {
     return e;
   if (e instanceof Prisma.PrismaClientKnownRequestError) {
     if (e.code === "P2002") {
+      // `Customer.phone` is the one unique a person types at the counter
+      // (owner report 2026-12-01): say so in their words, not the column's.
+      if (
+        e.meta?.["modelName"] === "Customer" &&
+        String(e.meta?.["target"] ?? "").includes("phone")
+      ) {
+        return new StoreValidationError(
+          "Nomor telepon ini sudah tersimpan untuk pelanggan lain — pilih pelanggan itu dari daftar.",
+        );
+      }
       return new StoreValidationError(
         `Data dengan nilai yang sama sudah ada (${String(e.meta?.["target"] ?? "")}).`,
       );

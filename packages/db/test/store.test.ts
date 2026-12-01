@@ -208,6 +208,28 @@ describe("a till's commit", () => {
     ).rejects.toBeInstanceOf(StoreConflictError);
   }, 180_000);
 
+  it("refuses a second customer under a number in the counter's words (owner report 2026-12-01)", async () => {
+    const shop = await loadDemo();
+    const customer = (shop["customers"] as Row[]).find(
+      (c) => typeof c["phone"] === "string" && c["phone"] !== "",
+    )!;
+    const twin = {
+      ...customer,
+      id: "c_twin",
+      name: "Pelanggan Kembar",
+      addresses: undefined,
+      openingBalance: undefined,
+      openingBalanceAt: undefined,
+      openingPayments: undefined,
+    };
+    const changes = encodeChangeset(
+      diffStore({ customers: [] }, { customers: [twin] }),
+    );
+    await expect(commitStore(db, { staffId: ACTOR, changes })).rejects.toThrow(
+      /Nomor telepon ini sudah tersimpan untuk pelanggan lain/,
+    );
+  }, 180_000);
+
   it("never lets an event be edited", async () => {
     const shop = await loadDemo();
     const event = (shop["events"] as Row[])[0]!;

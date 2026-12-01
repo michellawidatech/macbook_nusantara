@@ -52,7 +52,11 @@ import { FilterBar } from "../../components/FilterBar";
 import { useLayoutMode } from "../../layouts/useLayoutMode";
 import { PaymentsModal } from "../../components/PaymentsModal";
 import { fmtRp, fmtDate, fmtDateTime, fmtNone } from "../../lib/format.js";
-import { customerLabel, hasContact } from "../../lib/customers.js";
+import {
+  customerLabel,
+  customerWithPhone,
+  hasContact,
+} from "../../lib/customers.js";
 import {
   billAfterReturns,
   customerBalance,
@@ -561,6 +565,39 @@ export function CustomersPage() {
           <Form.Item
             name="phone"
             label={t("customers.phoneNumber", "Phone number")}
+            rules={[
+              {
+                // One number, one customer (owner report 2026-12-01):
+                // PostgreSQL refuses a second record under a number, and
+                // the toast it raised named a column, not the customer. A
+                // number left as it was is not re-judged, so a record saved
+                // before this rule can still have its name corrected.
+                validator: (_, value: string | undefined) => {
+                  const self = editing === "new" ? undefined : editing;
+                  if (
+                    self &&
+                    (value ?? "").trim() === (self.phone ?? "").trim()
+                  )
+                    return Promise.resolve();
+                  const other = customerWithPhone(
+                    db.customers,
+                    value,
+                    self?.id,
+                  );
+                  return other
+                    ? Promise.reject(
+                        new Error(
+                          t(
+                            "customers.phoneTaken",
+                            "This number is already saved as {{name}}.",
+                            { name: customerLabel(other) },
+                          ),
+                        ),
+                      )
+                    : Promise.resolve();
+                },
+              },
+            ]}
           >
             <Input placeholder="+62…" />
           </Form.Item>

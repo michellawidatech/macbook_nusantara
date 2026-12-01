@@ -651,6 +651,60 @@ describe("paying a bill in more than one way", () => {
     expect(debtor).toMatchObject({ name: "", phone: "+62811000999" });
   });
 
+  it("picks the customer a number is already saved under instead of filing a second one (owner report 2026-12-01)", async () => {
+    // PostgreSQL holds one customer per number. A second record was refused
+    // on the server, and the sale naming it was refused after it.
+    mutate((d) => {
+      d.customers.push({
+        id: "c-ardi",
+        name: "Ardi",
+        phone: "+6285272344555",
+        createdAt: new Date().toISOString(),
+      });
+    });
+    const before = snapshot().customers.length;
+    renderTill();
+    await pickFirstMachine();
+    await goToPayment();
+
+    await userEvent.click(screen.getByRole("button", { name: /Add customer/ }));
+    const d = await dialog();
+    await userEvent.type(d.getByLabelText("Name"), "ARDI");
+    // Typed at the counter the Indonesian way; saved by the chatbot as +62.
+    await userEvent.type(d.getByLabelText("Phone number"), "0852-7234-4555");
+    await userEvent.click(d.getByRole("button", { name: /^OK$/ }));
+    expect(
+      await screen.findByText(/already saved as Ardi — picked them/),
+    ).toBeInTheDocument();
+    expect(snapshot().customers).toHaveLength(before);
+
+    await payAndFinish();
+    expect(snapshot().orders[0]!.customerId).toBe("c-ardi");
+  });
+
+  it("lets go of a customer that is no longer in the store, so the sale is not refused with it", async () => {
+    renderTill();
+    await pickFirstMachine();
+    await goToPayment();
+
+    await userEvent.click(screen.getByRole("button", { name: /Add customer/ }));
+    const d = await dialog();
+    await userEvent.type(d.getByLabelText("Name"), "Angel");
+    await userEvent.click(d.getByRole("button", { name: /^OK$/ }));
+    await screen.findByText(/Angel added\./);
+    const id = snapshot().customers.find((c) => c.name === "Angel")!.id;
+
+    // What the store does when the server refuses the insert: takes it back.
+    await act(async () => {
+      mutate((db) => {
+        db.customers = db.customers.filter((c) => c.id !== id);
+      });
+    });
+
+    await payAndFinish();
+    expect(snapshot().orders[0]!.customerId).toBeNull();
+  });
+
   it("will not record a marketplace part without its own order number", async () => {
     renderTill();
     await pickFirstMachine();
