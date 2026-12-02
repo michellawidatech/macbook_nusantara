@@ -85,6 +85,38 @@ export interface ReviewThread {
   }>;
 }
 
+/** A reply's verdict (owner, 2026-12-02). PENDING: the review has not read it. */
+export type ReplyVerdict = "GOOD" | "IMPROVE" | "BAD" | "PENDING";
+
+/** One reply the bot sent, the customer's words it answered, and the verdict. */
+export interface ReviewReply {
+  readonly key: string;
+  readonly from: string;
+  readonly tester: boolean;
+  readonly at: string;
+  readonly customer: string;
+  readonly reply: string;
+  readonly verdict: ReplyVerdict;
+  /** The review window it was read in — opens the chat. */
+  readonly threadId: string | null;
+  readonly messageId: string;
+  readonly flags: ReadonlyArray<{
+    readonly id: string;
+    readonly category: ReviewCategory;
+    readonly severity: ReviewSeverity;
+    readonly quote: string;
+    readonly suggestion: string;
+  }>;
+}
+
+export function useReviewReplies(days: number) {
+  return useQuery({
+    queryKey: ["audit", "replies", days],
+    queryFn: () =>
+      api<{ replies: ReviewReply[] }>(`/api/audit/replies?days=${days}`),
+  });
+}
+
 /** The dashboard reads the newest flags at most; the table filters them. */
 export const FLAG_PAGE = 500;
 

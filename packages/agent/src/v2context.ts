@@ -89,6 +89,40 @@ export async function loadAgentPersonas(
 }
 
 /**
+ * The ad a conversation started from (2026-12-02), described for the prompt:
+ * the webhook keeps a click-to-WhatsApp ad's headline and text on the
+ * message's `entities.ad`. Only an ad on a line the bot has not yet answered
+ * counts — once answered, the conversation has moved on from it.
+ */
+export async function adLine(
+  db: PrismaClient,
+  from: string,
+  resetAt: Date | null,
+): Promise<string | null> {
+  const rows = await db.waMessage.findMany({
+    where: {
+      from,
+      direction: "IN",
+      status: "BARU",
+      ...(resetAt ? { ts: { gt: resetAt } } : {}),
+    },
+    select: { entities: true },
+    orderBy: { ts: "desc" },
+    take: 10,
+  });
+  for (const r of rows) {
+    const ad = (r.entities as { ad?: unknown } | null)?.ad;
+    if (!ad || typeof ad !== "object") continue;
+    const a = ad as { headline?: unknown; body?: unknown };
+    const parts = [a.headline, a.body]
+      .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+      .map((v) => v.replace(/\s+/g, " ").trim());
+    if (parts.length) return parts.join(" — ").slice(0, 500);
+  }
+  return null;
+}
+
+/**
  * What the shop knows about this customer, as one line for the agents — so
  * the bot never asks twice what the profile already says.
  */

@@ -59,6 +59,8 @@ const ALLOWED = [
   "propose_reservation",
   // "Tell me when it's in stock" (2026-10-27).
   "watch_stock",
+  // Arithmetic by code, never the model's (2026-12-02).
+  "calculate",
 ] as const;
 
 const names = () => ANTHROPIC_TOOLS.map((t) => t.name).sort();

@@ -594,15 +594,14 @@ export function inboxRouter(
             threadWindow(r.phone, r.lastInboundAt, now, igHumanAgent).tag ===
             "HUMAN_AGENT",
         }))
-        // Handed to a person first, then unanswered, then most recent.
-        // Sorted here rather than in SQL because both flags are derived and
-        // the list is small enough that paginating it would cost more than it
-        // saves.
+        // Newest message first, whatever its tags (owner, 2026-12-02:
+        // *"prioritize the chat order to be by time, not by the tags"*). It
+        // was hand-overs first, then unanswered, then time — so a chat that
+        // had waited a day sat above the customer writing right now. What
+        // waits on a person still carries its tag and its category chip.
         .sort(
           (a, b) =>
-            Number(b.handoff !== null) - Number(a.handoff !== null) ||
-            Number(b.needsReply) - Number(a.needsReply) ||
-            b.lastAt.localeCompare(a.lastAt),
+            b.lastAt.localeCompare(a.lastAt) || a.phone.localeCompare(b.phone),
         );
 
       res.json({ threads });

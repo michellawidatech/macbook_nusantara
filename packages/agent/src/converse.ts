@@ -85,6 +85,7 @@ import {
   type AgentCapabilities,
   type DpTerms,
   type HandoffTopic,
+  isClosingAck,
   type ReplyProblem,
   type Route,
   type StockFact,
@@ -94,9 +95,11 @@ import {
   detectLanguage,
   photoLineHandles,
   sanitiseReply,
+  unleakToolInput,
   withoutShopTags,
 } from "./sanitise.js";
 import { reply as ruleReply, shortPrice } from "./rules/replies.js";
+import { calculate } from "./calc.js";
 import {
   isFiller,
   isHesitant,
@@ -890,6 +893,13 @@ export function shelfAnswer(
   return [head, ...lines].join("\n");
 }
 
+/** What a customer wrapping up is told when the model's draft could not go. */
+export function closingLine(lang: "id" | "en"): string {
+  return lang === "en"
+    ? "Sure, take your time\nIf anything else comes up, just message me"
+    : "Siap kak, santai aja\nKalau ada yang mau ditanyain lagi, chat aku aja ya";
+}
+
 /**
  * Does a reply announce a list it does not carry? A line ending in ":" with
  * no list item, price or figure anywhere after it (2026-11-30).
@@ -992,6 +1002,8 @@ export async function converse(
   const model = input.model ?? AGENT_MODEL;
   const forcedToolUse = input.forcedToolUse ?? true;
   const catalogResults: string[] = [];
+  /** What `calculate` answered this turn: its figures are vouched for. */
+  const calcResults: string[] = [];
   /** This turn's stock lookups as text: they vouch for a QC word, never a figure. */
   const stockResults: string[] = [];
   /*
@@ -1266,7 +1278,7 @@ export async function converse(
         : claimPhrase(problem, message, sourceTexts);
     switch (problem) {
       case "AMOUNT_NOT_IN_SOURCE":
-        return `${head} It states a figure no source gives for that unit. ${shelfLine()} Quote only those prices, beside the unit each belongs to; never quote one for a unit with no price in the POS — leave the price out. Cite stock. Send the corrected reply.`;
+        return `${head} It states a figure no source gives for that unit. ${shelfLine()} Quote only those prices, beside the unit each belongs to; never quote one for a unit with no price in the POS — leave the price out. A figure you worked out (a total, a difference, what is left) must come from calculate: call it, then quote its result. Cite stock. Send the corrected reply.`;
       case "AVAILABILITY_NOT_IN_SOURCE":
         return `${head} It says a unit is ready, or how many are left, where this turn's lookups do not. ${shelfLine()} Only those are on the shelf; anything else is not in stock right now (never say why). A count is "tinggal 1/2 unit" only where left is 1 or 2, and "stoknya masih lumayan banyak" only where left is 3 or more — never a number from 3 up. Cite stock. Send the corrected reply.`;
       case "DISCOUNT_OFFERED":
@@ -1444,7 +1456,7 @@ export async function converse(
         message: text,
         sourceCount: sources.length,
         unknownSources: unknown,
-        sourceTexts: texts,
+        sourceTexts: [...texts, ...calcResults],
         ...(sources.includes("stock")
           ? { stockFacts, factTexts: stockResults }
           : {}),
@@ -1495,7 +1507,7 @@ export async function converse(
         message,
         sourceCount: Math.max(known, 1),
         unknownSources: 0,
-        sourceTexts: texts,
+        sourceTexts: [...texts, ...calcResults],
         ...(sources.includes("stock")
           ? { stockFacts, factTexts: stockResults }
           : {}),
@@ -1526,6 +1538,22 @@ export async function converse(
           ...(sources.includes("stock") ? stockResults : []),
         ]),
       };
+    if (problem !== null && isClosingAck(customerText)) {
+      // They are only wrapping up (2026-12-01: "Okeh kak di pertimbangkan
+      // dulu ya" became a hand-over because the draft under it was refused).
+      // A refused draft to a goodbye is answered with a plain close, never a
+      // task for a colleague.
+      const line = closingLine(lang);
+      const told = bookings.map(bookingLine);
+      return {
+        reply: [...told, line].join("\n"),
+        rawReply: raw,
+        toolsUsed,
+        steps,
+        sources: ["chat"],
+        ...(bookings.length ? { bookings } : {}),
+      };
+    }
     if (
       problem !== null &&
       (problem === "AMOUNT_NOT_IN_SOURCE" ||
@@ -1673,6 +1701,14 @@ export async function converse(
       const uses = response.content.filter(
         (b): b is Anthropic.ToolUseBlock => b.type === "tool_use",
       );
+      // A parameter the model wrote INSIDE another field (2026-12-01: a
+      // reply's message ending in `<parameter name="sources">…`) is taken
+      // back out before anything reads the call.
+      for (const u of uses)
+        if (u.input && typeof u.input === "object")
+          (u as { input: unknown }).input = unleakToolInput(
+            u.input as Record<string, unknown>,
+          );
       if (uses.length === 0) {
         // Only reachable on `auto`: words with no tool. They are a reply that
         // rests on nothing, and `checkReply` treats them so.
@@ -1858,15 +1894,25 @@ export async function converse(
                         ? pushBack
                         : "not available",
                   }
-                : await dispatch(
-                    use.name,
-                    gate && "args" in gate ? gate.args : use.input,
-                    { ...ctx, knowledge, capabilities, customerTexts: said },
-                  );
+                : use.name === "calculate"
+                  ? // Code, in this process, never the agent API: a sum
+                    // needs no shop data (calc.ts, owner 2026-12-02).
+                    calculate(
+                      String(
+                        (use.input as { expression?: unknown } | null)
+                          ?.expression ?? "",
+                      ),
+                    )
+                  : await dispatch(
+                      use.name,
+                      gate && "args" in gate ? gate.args : use.input,
+                      { ...ctx, knowledge, capabilities, customerTexts: said },
+                    );
           const content = JSON.stringify(output, (_k, v) =>
             typeof v === "bigint" ? v.toString() : v,
           );
           if (use.name === "lookup_catalog") catalogResults.push(content);
+          if (use.name === "calculate") calcResults.push(content);
           if (
             use.name === "search_stock" ||
             use.name === "check_serial" ||

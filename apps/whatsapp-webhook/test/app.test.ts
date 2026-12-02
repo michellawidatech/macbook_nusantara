@@ -163,6 +163,46 @@ describe("extractMessages", () => {
     expect(m!.ts.toISOString()).toBe(new Date(1_760_000_000_000).toISOString());
   });
 
+  // 2026-12-02: the ad a click-to-WhatsApp message came from is kept, so
+  // the bot knows what "Can I get more info on this?" is about. Chakra nests
+  // the referral under `text`; Meta puts it on the message.
+  it("keeps the ad a message came from, wherever the referral sits", () => {
+    const event = messageEvent(
+      "wamid.AD",
+      "Hello! Can I get more info on this?",
+    );
+    const msg = event.entry[0]!.changes[0]!.value.messages[0]! as Record<
+      string,
+      unknown
+    >;
+    msg["text"] = {
+      body: "Hello! Can I get more info on this?",
+      referral: {
+        source_type: "ad",
+        source_url: "https://www.instagram.com/p/DaQLhNGAaSd/",
+        headline: "MacBook Nusantara",
+        body: "MacBook Air vs MacBook Pro",
+        ctwa_clid: "secret-click-id",
+      },
+    };
+    const [m] = extractMessages(event);
+    expect(m!.ad).toEqual({
+      headline: "MacBook Nusantara",
+      body: "MacBook Air vs MacBook Pro",
+      sourceUrl: "https://www.instagram.com/p/DaQLhNGAaSd/",
+    });
+    delete msg["text"];
+    msg["referral"] = { headline: "Air M1" };
+    expect(extractMessages(event)[0]!.ad).toEqual({
+      headline: "Air M1",
+      body: null,
+      sourceUrl: null,
+    });
+    expect(
+      extractMessages(messageEvent("wamid.B", "halo"))[0]!.ad,
+    ).toBeUndefined();
+  });
+
   it("yields nothing for an Instagram envelope", () => {
     expect(extractMessages({ object: "instagram", entry: [] })).toEqual([]);
   });

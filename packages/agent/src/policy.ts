@@ -1176,6 +1176,45 @@ const ADA_ON_SHELF =
  * Indonesian says yes to anything ("bisa COD?" — "ada kak"), so it only
  * counts when the sentence names a unit: "Ada kak Air M3 16/512 nya".
  */
+/**
+ * A sentence with its promise-to-notify half taken off: "nanti kami kabarin
+ * kalau Air M3 segel sudah ready" says nothing about the shelf today — it is
+ * the offer the conduct rules ask for — and reading its "ready" as a claim
+ * turned a customer's "dipertimbangkan dulu ya" into a hand-over
+ * (2026-12-01). Only the conditional half goes: "Air M2 ready kak, nanti aku
+ * kabarin kalau ada yang lain" is still a claim about the M2.
+ */
+const CONDITIONAL = /\b(?:kalau|kalo|klo|jika|begitu|setelah)\b[^.?!\n]*/i;
+export function withoutConditional(sentence: string): string {
+  const m = CONDITIONAL.exec(sentence);
+  if (!m) return sentence;
+  const before = sentence.slice(0, m.index);
+  const promise =
+    /\b(?:sudah|udah|dah)\s+(?:ready|redi|tersedia|masuk|ada)\b/i.test(m[0]) ||
+    /\b(?:kabarin|kabari|kabarkan|infoin|kasih\s+(?:tahu|tau))\b/i.test(before);
+  return promise ? before : sentence;
+}
+
+/**
+ * A customer wrapping up — thinking it over, saying thanks or ok — with no
+ * question in it (2026-12-01: "Okeh kak di pertimbangkan dulu ya" was handed
+ * to a colleague with "Untuk yang ini nanti tim kami konfirmasi ya kak").
+ * Such a message never needs a person.
+ */
+const CLOSING =
+  /\b(?:pertimbang\w*|dipertimbangkan|pikir(?:-pikir)?\s+dulu|mikir\s+dulu|dipikir\w*|diskusi\w*\s+dulu|rundingan\s+dulu|tanya\s+(?:istri|suami|ortu|orang\s*tua|bos)|(?:lihat|liat)\s+dulu|nanti\s+(?:aku|saya|sy)?\s*(?:kabarin|kabari|hubungi|chat|info)|makasih|terima\s*kasih|trims|thanks|thx|ok(?:e|ey|eh|ay)?|oke+h?|siap|sip|baik)\b/i;
+export function isClosingAck(text: string): boolean {
+  const t = text.trim();
+  if (t === "" || /\?/.test(t)) return false;
+  if (
+    /\b(?:berapa|brp|apa|apakah|gimana|bagaimana|kapan|dimana|di\s*mana|mana|bisa|boleh|ada|ready|minta|kirim|mau)\b/i.test(
+      t,
+    )
+  )
+    return false;
+  return t.split(/\s+/).length <= 12 && CLOSING.test(t);
+}
+
 function claimsAvailability(sentence: string): boolean {
   return (
     AVAILABILITY.test(sentence) ||
@@ -1481,8 +1520,10 @@ export function offersDiscount(message: string): boolean {
  * "Tinggal 1 unit", "sisa 2", "only one left": a count of what is left
  * (2026-10-27, honest urgency). Captures the number.
  */
+// A figure of money is not a count (2026-12-02: "masih sisa 2,5jt dari
+// budget kakak" and "cuma 9,3jt" read as 2 and 9 units left).
 const SCARCITY =
-  /\b(?:tinggal|sisa|cuma|hanya|tersisa|only)\s+(\d+|satu|dua|tiga|one|two|three)\s*(?:unit|pcs|biji|lagi|left)?\b|\blast\s+one\b/gi;
+  /\b(?:tinggal|sisa|cuma|hanya|tersisa|only)\s+(\d+|satu|dua|tiga|one|two|three)(?![.,]\d|\d|\s*(?:jt|juta|jutaan|rb|ribu|k|m)\b)\s*(?:unit|pcs|biji|lagi|left)?\b|\blast\s+one\b/gi;
 const NUMBER_WORD: Record<string, number> = {
   satu: 1,
   one: 1,
@@ -1869,7 +1910,9 @@ export function checkReply(input: {
     // What is gone is not a claim about the shelf; only what follows the last
     // "kosong" / "belum ready" can be (2026-11-20: "Air M1 masih belum ready
     // kak" was read as the claim "ready", and refused).
-    const sentence = OUT_OF_STOCK.test(whole) ? afterOutOfStock(whole) : whole;
+    const sentence = withoutConditional(
+      OUT_OF_STOCK.test(whole) ? afterOutOfStock(whole) : whole,
+    );
     if (!claimsAvailability(sentence)) continue;
     const tokens = modelTokens(
       OUT_OF_STOCK.test(whole)

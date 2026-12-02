@@ -210,6 +210,160 @@ export function auditRouter(deps: {
     }
   });
 
+  /*
+   * Every reply the bot sent, with the customer's words it answered and the
+   * reviewer's verdict (owner, 2026-12-02: *"I only need to see the table of
+   * all the chat from users, responses from AI to the respective chat, the AI
+   * verdict if it's good or can be improved or bad"*). Nothing new is stored:
+   * a reply the reviewer flagged is BAD or IMPROVE, one inside a window it
+   * read with no flag is GOOD, and one it has not read yet is PENDING.
+   * Dismissed flags do not count — dismissing one says the reply was fine.
+   */
+  router.get("/replies", async (req, res, next) => {
+    try {
+      const q = z
+        .object({ days: z.coerce.number().int().min(1).max(30).default(7) })
+        .safeParse(req.query);
+      if (!q.success) return next(bad("Filter tidak valid."));
+      const since = new Date(Date.now() - q.data.days * 86_400_000);
+      const lines = await db.waMessage.findMany({
+        where: { direction: "IN", answeredAt: { gte: since } },
+        orderBy: [{ answeredAt: "desc" }, { ts: "asc" }, { id: "asc" }],
+        take: 6000,
+        select: {
+          id: true,
+          from: true,
+          ts: true,
+          text: true,
+          msgType: true,
+          replyText: true,
+          answeredAt: true,
+          answeredByAgent: true,
+        },
+      });
+      // One reply answers a whole burst: its lines share one answeredAt.
+      interface Burst {
+        key: string;
+        from: string;
+        at: Date;
+        ids: string[];
+        customer: string[];
+        reply: string | null;
+        bot: boolean;
+      }
+      const bursts = new Map<string, Burst>();
+      for (const l of lines) {
+        const at = l.answeredAt!;
+        const key = `${l.from}|${at.toISOString()}`;
+        let b = bursts.get(key);
+        if (!b) {
+          b = {
+            key,
+            from: l.from,
+            at,
+            ids: [],
+            customer: [],
+            reply: null,
+            bot: false,
+          };
+          bursts.set(key, b);
+        }
+        b.ids.push(l.id);
+        b.customer.push(l.text?.trim() || `[${l.msgType}]`);
+        if (l.replyText?.trim()) {
+          b.reply = l.replyText;
+          b.bot = l.answeredByAgent;
+        }
+      }
+      const botBursts = [...bursts.values()].filter(
+        (b) => b.reply !== null && b.bot,
+      );
+      const froms = [...new Set(botBursts.map((b) => b.from))];
+      const windows = froms.length
+        ? await db.chatReviewThread.findMany({
+            where: { from: { in: froms }, reviewedTo: { gte: since } },
+            select: {
+              id: true,
+              from: true,
+              reviewedFrom: true,
+              reviewedTo: true,
+              flags: {
+                where: { dismissedAt: null },
+                select: {
+                  id: true,
+                  messageId: true,
+                  category: true,
+                  severity: true,
+                  quote: true,
+                  suggestion: true,
+                },
+              },
+            },
+            orderBy: { reviewedTo: "asc" },
+          })
+        : [];
+      const byLine = new Map<string, Burst>();
+      for (const b of botBursts) for (const id of b.ids) byLine.set(id, b);
+      type Flag = (typeof windows)[number]["flags"][number];
+      const flagsOf = new Map<string, Flag[]>();
+      const threadOf = new Map<string, string>();
+      for (const w of windows) {
+        const inside = botBursts.filter(
+          (b) =>
+            b.from === w.from && b.at >= w.reviewedFrom && b.at <= w.reviewedTo,
+        );
+        for (const b of inside) threadOf.set(b.key, w.id);
+        for (const f of w.flags) {
+          // A flag naming no line is about the window: the last reply in it.
+          const b =
+            (f.messageId ? byLine.get(f.messageId) : undefined) ??
+            inside.reduce<Burst | undefined>(
+              (last, x) => (!last || x.at > last.at ? x : last),
+              undefined,
+            );
+          if (!b) continue;
+          flagsOf.set(b.key, [...(flagsOf.get(b.key) ?? []), f]);
+          threadOf.set(b.key, w.id);
+        }
+      }
+      const testers = new Set(
+        await loadTesters(db).catch(() => [] as string[]),
+      );
+      res.json({
+        replies: botBursts.map((b) => {
+          const flags = flagsOf.get(b.key) ?? [];
+          const verdict = flags.some((f) => f.severity === "BAD")
+            ? "BAD"
+            : flags.length > 0
+              ? "IMPROVE"
+              : threadOf.has(b.key)
+                ? "GOOD"
+                : "PENDING";
+          return {
+            key: b.key,
+            from: b.from,
+            tester: testers.has(b.from),
+            at: b.at,
+            customer: b.customer.join("\n"),
+            reply: b.reply,
+            verdict,
+            threadId: threadOf.get(b.key) ?? null,
+            messageId: b.ids[b.ids.length - 1]!,
+            flags: flags.map((f) => ({
+              id: f.id,
+              category: f.category,
+              severity: f.severity,
+              quote: f.quote,
+              suggestion: f.suggestion,
+            })),
+          };
+        }),
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   // The chat window a review read, line by line, with its flags.
   router.get("/threads/:id", async (req, res, next) => {
     try {

@@ -78,6 +78,9 @@ export {
   hasForbiddenFormatting,
   photoLineHandles,
   sanitiseReply,
+  unleakToolInput,
+  isAdPrefill,
+  withoutAdPrefill,
   stripFormatting,
   withoutShopTags,
   type Language,
@@ -274,6 +277,7 @@ export {
   chatbotSettings,
   openProposalLine,
   profileLine,
+  adLine,
   type ChatbotSettings,
   type PipelineName,
 } from "./v2context.js";

@@ -94,7 +94,7 @@ describe("the closed-shop line, once per closed period", () => {
   it("is said the first time a hand-over happens at night", () => {
     const out = finishReply(
       holdingMessage("warranty_claim", false, "warranty"),
-      { first: false, now: NIGHT },
+      { first: false, handover: true, now: NIGHT },
     );
     expect(out).toBe(
       `Untuk garansinya nanti tim kami konfirmasi ya kak\n${CLOSED_LINE}`,
@@ -104,10 +104,11 @@ describe("the closed-shop line, once per closed period", () => {
   it('"Ada defectnya/minusnya apa aja" — not again the same night', () => {
     const before = finishReply(
       holdingMessage("warranty_claim", false, "warranty"),
-      { first: false, now: EARLIER_TONIGHT },
+      { first: false, handover: true, now: EARLIER_TONIGHT },
     );
     const out = finishReply(holdingMessage("unit_details", false, "defect"), {
       first: false,
+      handover: true,
       now: NIGHT,
       earlier: [{ text: before, at: EARLIER_TONIGHT }],
       customerText: "Ada defectnya/minusnya apa aja",
@@ -124,6 +125,7 @@ describe("the closed-shop line, once per closed period", () => {
     expect(
       finishReply(holdingMessage("price", false), {
         first: false,
+        handover: true,
         now: NIGHT,
         earlier: [{ text: old, at: LAST_NIGHT }],
       }),
@@ -131,6 +133,7 @@ describe("the closed-shop line, once per closed period", () => {
     expect(
       finishReply(holdingMessage("price", false), {
         first: false,
+        handover: true,
         now: NIGHT,
         earlier: [{ text: old, at: EARLIER_TONIGHT }],
       }),

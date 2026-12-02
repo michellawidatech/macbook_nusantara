@@ -109,6 +109,8 @@ async function turn(
     earlier,
     customerText: text,
     now: NIGHT,
+    // As the worker does: only a hand-over may say the shop is closed.
+    handover: Boolean(out.handoff),
   });
   return { out, sent };
 }

@@ -187,6 +187,81 @@ describe("/api/audit", () => {
       expect(res.body.flags[0].messageId).toBe(botMessageId);
     });
 
+    // Owner, 2026-12-02: one table of every reply with its verdict.
+    it("lists every bot reply with what it answered and its verdict", async () => {
+      const later = new Date("2026-11-18T03:00:00.000Z");
+      await db.waMessage.createMany({
+        data: [
+          {
+            waMessageId: "audit-api-2a",
+            from: "628111000601",
+            text: "halo",
+            msgType: "text",
+            ts: later,
+            direction: "IN",
+            status: "DIJAWAB_AGEN",
+            entities: {},
+            answeredByAgent: true,
+            answeredAt: later,
+          },
+          {
+            waMessageId: "audit-api-2b",
+            from: "628111000601",
+            text: "ada air m2?",
+            msgType: "text",
+            ts: new Date(later.getTime() + 1000),
+            direction: "IN",
+            status: "DIJAWAB_AGEN",
+            entities: {},
+            replyText: "Ada kak",
+            answeredByAgent: true,
+            answeredAt: later,
+          },
+          {
+            waMessageId: "audit-api-3",
+            from: "628111000602",
+            text: "bisa nego?",
+            msgType: "text",
+            ts: later,
+            direction: "IN",
+            status: "DIJAWAB_STAF",
+            entities: {},
+            replyText: "Bisa kak, dari staf",
+            answeredByAgent: false,
+            answeredAt: later,
+          },
+        ],
+      });
+      const res = await as("get", "/api/audit/replies?days=30");
+      expect(res.status).toBe(200);
+      const rows = res.body.replies as Array<Record<string, unknown>>;
+      // The staff reply is not the AI's.
+      expect(rows.map((r) => r.reply)).toEqual(["Ada kak", "Air 2014, 2,3jt"]);
+      // A burst is one row, its lines joined; outside a review: not yet read.
+      expect(rows[0]).toMatchObject({
+        customer: "halo\nada air m2?",
+        verdict: "PENDING",
+        threadId: null,
+      });
+      expect(rows[1]).toMatchObject({
+        customer: "mau cari macbook",
+        verdict: "BAD",
+        threadId,
+        flags: [
+          {
+            category: "MISSED_SALE",
+            suggestion: "Ask what it is for first.",
+          },
+        ],
+      });
+      expect((await as("get", "/api/audit/replies?days=99")).status).toBe(400);
+      await db.waMessage.deleteMany({
+        where: {
+          waMessageId: { in: ["audit-api-2a", "audit-api-2b", "audit-api-3"] },
+        },
+      });
+    });
+
     it("dismisses a flag and takes the dismissal back", async () => {
       const d = await as("post", `/api/audit/flags/${flagId}/dismiss`);
       expect(d.status).toBe(200);

@@ -189,7 +189,32 @@ export interface FinishInput {
   readonly customerText?: string;
   /** Now, for the closed period. */
   readonly now?: Date;
+  /**
+   * Is this a hand-over — a line saying a colleague will answer? Only then
+   * may it say the shop is closed (owner, 2026-12-02: *"if it is outside the
+   * working hours don't mention it is outside, only mention working hours
+   * when it needs the staff"*).
+   */
+  readonly handover?: boolean;
 }
+
+/**
+ * A sentence about the shop being closed or when it opens: "Tokonya lagi
+ * tutup kak…", "the shop is closed right now (it's 20:17 WIB)", "We open
+ * again at 10.00 tomorrow", "kami buka lagi jam 10".
+ */
+export function isHoursLine(s: string): boolean {
+  return (
+    isClosedLine(s) ||
+    /\b(?:shop|store|we)\b[^.?!]*\b(?:is|are|'re)\s+(?:closed|close)\b|\b(?:we|it)\s+(?:open|opens|re-?open)\s+(?:again|at|tomorrow)\b|\b(?:toko(?:nya)?|kami|kita)\s+(?:lagi\s+|sedang\s+|sudah\s+)?(?:tutup|buka\s+(?:lagi|kembali|besok)|buka\s+jam)\b|\bdi\s*luar\s+jam\s+(?:operasional|kerja|buka)\b|\boutside\s+(?:our\s+)?(?:opening|working|business)\s+hours\b/i.test(
+      s,
+    )
+  );
+}
+
+/** The customer asked about the hours: then the hours are an answer. */
+const ASKS_HOURS =
+  /\b(?:jam\s+(?:berapa|brp|buka|tutup|operasional)|buka\s+(?:jam|sampai|sampe|gak|ga|nggak|ngga|hari)|tutup\s+(?:jam|hari)|masih\s+buka|udah\s+tutup|sudah\s+tutup|hari\s+ini\s+buka|opening\s+hours|what\s+time|are\s+you\s+open|open\s+(?:today|now|until))\b/i;
 
 /** The reply as it is sent — see the module docblock. */
 export function finishReply(text: string, input: FinishInput): string {
@@ -251,6 +276,8 @@ export function finishReply(text: string, input: FinishInput): string {
         thisReply.push(s);
         continue;
       }
+      if (isHoursLine(s) && !input.handover && !ASKS_HOURS.test(customer))
+        continue;
       if (isClosedLine(s)) {
         if (closedSaid) continue;
         closedSaid = true;

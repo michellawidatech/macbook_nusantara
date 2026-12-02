@@ -27,10 +27,43 @@ interface WhatsAppValue {
     id?: string;
     timestamp?: string;
     type?: string;
-    text?: { body?: string };
+    text?: { body?: string; referral?: AdReferral };
+    /** Meta's place for it; Chakra's pass-through nests it under `text`. */
+    referral?: AdReferral;
   }>;
   /** Delivery/read receipts. Carried by the same field, and not a message. */
   statuses?: Array<{ id: string; status: string; recipient_id: string }>;
+}
+
+/** A click-to-WhatsApp ad's referral, as much of it as we keep. */
+interface AdReferral {
+  source_type?: string;
+  source_url?: string;
+  headline?: string;
+  body?: string;
+}
+
+/**
+ * The ad a message came from (2026-12-02): an ad's first message is Meta's
+ * pre-filled "Hello! Can I get more info on this?", and without the ad the bot
+ * cannot know what "this" is. Kept on the row's `entities.ad`, short.
+ */
+export interface InboundAd {
+  readonly headline: string | null;
+  readonly body: string | null;
+  readonly sourceUrl: string | null;
+}
+
+function adOf(ref: AdReferral | undefined): InboundAd | null {
+  if (!ref || typeof ref !== "object") return null;
+  const clip = (v: unknown, n: number) =>
+    typeof v === "string" && v.trim() !== "" ? v.trim().slice(0, n) : null;
+  const ad = {
+    headline: clip(ref.headline, 200),
+    body: clip(ref.body, 600),
+    sourceUrl: clip(ref.source_url, 300),
+  };
+  return ad.headline || ad.body || ad.sourceUrl ? ad : null;
 }
 
 /**
@@ -70,6 +103,8 @@ export interface InboundMessage {
   readonly text: string | null;
   readonly msgType: string;
   readonly ts: Date;
+  /** The ad the message came from, when it came from one. */
+  readonly ad?: InboundAd;
 }
 
 /** WhatsApp timestamps are unix seconds in a string. Fall back to now. */
@@ -101,6 +136,7 @@ export function extractMessages(payload: WebhookPayload): InboundMessage[] {
       const name = value.contacts?.[0]?.profile?.name ?? null;
       for (const msg of value.messages ?? []) {
         if (!msg.id || !msg.from) continue;
+        const ad = adOf(msg.referral ?? msg.text?.referral);
         out.push({
           waMessageId: msg.id,
           from: msg.from,
@@ -108,6 +144,7 @@ export function extractMessages(payload: WebhookPayload): InboundMessage[] {
           text: msg.text?.body ?? null,
           msgType: msg.type ?? "unknown",
           ts: tsFromSeconds(msg.timestamp),
+          ...(ad ? { ad } : {}),
         });
       }
     }
@@ -158,7 +195,7 @@ export async function persistInbound(
             // Required and not defaulted in the schema. `{}` rather than null:
             // the extraction has not run, and an empty object says "nothing
             // extracted" where null would say "column not applicable".
-            entities: {},
+            entities: m.ad ? { ad: { ...m.ad } } : {},
             answeredByAgent: false,
           },
           select: { id: true, waMessageId: true, from: true, text: true },

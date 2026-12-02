@@ -36,7 +36,19 @@ export interface StoreFacts {
    * Rp500.000 for 7 days. What the bot says when asked to keep a unit.
    */
   readonly dp: DpTerms;
+  /**
+   * The shop's own Shopee store (2026-12-02): "Lnk shopee" with no product
+   * named was answered with a question, because the bot only ever held
+   * per-product links. The owner's link, word for word (`SHOP_SHOPEE_URL`).
+   */
+  readonly shopLinks?: {
+    readonly shopee?: string;
+  };
 }
+
+/** The shop's Shopee store, as the owner gave it (2026-12-02). */
+export const SHOP_SHOPEE_URL =
+  "https://shopee.co.id/macbooknusantara?categoryId=100644&entryPoint=ShopByPDP&itemId=22636164158";
 
 /**
  * Methods a customer does not choose: credit terms for trade accounts, the
@@ -111,6 +123,7 @@ export async function loadStoreFacts(db: PrismaClient): Promise<StoreFacts> {
       amount: setting(DP_SETTING_KEYS.amount),
       days: setting(DP_SETTING_KEYS.days),
     }),
+    shopLinks: { shopee: SHOP_SHOPEE_URL },
   };
 }
 
@@ -166,6 +179,10 @@ export function renderStoreFacts(facts: StoreFacts): string {
   if (facts.paymentMethods.length > 0)
     lines.push(
       `At the shop a customer can pay by ${facts.paymentMethods.join(", ")}.`,
+    );
+  if (facts.shopLinks?.shopee)
+    lines.push(
+      `The shop's Shopee store (all its listings): ${facts.shopLinks.shopee}`,
     );
   lines.push(MACOS_SUPPORT);
   lines.push(INTER_IBOX);

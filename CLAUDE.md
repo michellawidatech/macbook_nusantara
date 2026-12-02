@@ -4862,6 +4862,47 @@ Decisions that outlived those documents:
   cursor starts at the newest stored IG DM or 5 min back). Keep it after
   approval: the webhook and the poll store a DM once. ⚠️ Sending replies to
   non-role customers under Standard Access is unproven.
+- **The owner's bad replies of 2026-12-01, fixed 2026-12-02.** No migration.
+  - **Instagram photos go by a Chakra public URL** (`chakraPublicLink`,
+    igSend `publicMedia`, kept on the row as `mediaUrl`): Meta's fetcher never
+    reached the funnel on :8443 — 33 of 33 `Upload failed`, `media_served` 0.
+    `IG_MEDIA_PUBLIC_URL` is the fallback without Chakra.
+  - **Tool markup never reaches a customer.** Haiku wrote
+    `<parameter name="sources">…` INSIDE `reply.message`; `unleakToolInput`
+    takes leaked parameters back out of every call and `sanitiseReply` cuts
+    from the first tag as a safety net.
+  - **Arithmetic is code** (owner: *"use tool use / code instead of AI"*):
+    `calculate` (calc.ts — the shop's `9,5jt`/`500rb`/`10%`, no `eval`), always
+    offered and run in-process; its result vouches for the figure in
+    `checkReply`. `search_stock` filters `minRamGb` / `minSsdGb` /
+    `appleSilicon` by code (`unitSpecOf`, `fitsSpec`; an unreadable spec never
+    passes), and `sort: "range"` is one unit per model cheapest→dearest
+    (`acrossTheRange`) for "Intel apa aja yang ready?".
+  - **Hours are said only by a hand-over** (owner): `finishReply` drops a
+    closed/opening-hours sentence unless `handover` is set or the customer
+    asked about hours (`isHoursLine`, `ASKS_HOURS`); the prompt tells the model
+    not to say it. The hand-over's `CLOSED_LINE` is unchanged.
+  - **The Shopee store link is the owner's, word for word** (`SHOP_SHOPEE_URL`
+    in systemFacts.ts, a shop fact the bot cites as `store`).
+  - **A click-to-WhatsApp ad is kept** on the first message's `entities.ad`
+    (headline, body, source URL; Chakra nests `referral` under `text`) and
+    given to the AI (`adLine`, `adBlock`). Meta's pre-filled "Hello! Can I get
+    more info on this?" is not a language signal (`withoutAdPrefill`). ⚠️ The
+    "Hi, ! Selamat datang…" greeting with no name is the AD's welcome message,
+    set in Ads Manager — not this app.
+  - **A conditional "kabarin kalau sudah ready" is not a stock claim**
+    (`withoutConditional`), a figure of money is not a unit count (`SCARCITY`
+    skips `9,3jt`), and a refused draft to a customer who is only wrapping up
+    (`isClosingAck`) gets `closingLine`, never a hand-over.
+  - New conduct rules: `specs_given`, `no_judging`, `range_list`,
+    `marketplace`, `ad`, `hours`, `math`.
+  - **/audit is ONE table** (owner): every AI reply with what it answered, its
+    verdict (Bad / Can be improved / Good / Not reviewed yet) and, for a flag,
+    why and what it should have said — `GET /api/audit/replies?days=1|7|30`,
+    derived from `ChatReviewThread` windows and undismissed flags. The
+    scorecards, trend and flag lists are gone; Run now and the reviewer model
+    are under *Review settings*.
+  - **/chat lists threads newest message first**, whatever their tags.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

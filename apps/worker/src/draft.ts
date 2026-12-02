@@ -144,6 +144,7 @@ import {
   openProposalLine,
   personaFor,
   profileLine,
+  adLine,
   recallEarlier,
   recentTurns,
   runPipeline,
@@ -1086,6 +1087,7 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
         lastShown,
         threadState,
         photosSent,
+        ad,
       ] = await Promise.all([
         db.waThreadMemory.findUnique({
           where: { from },
@@ -1112,6 +1114,8 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
         // Whether this chat has had photos (2026-11-16): asking for more
         // detail than those is a person's.
         photosSentTo(db, from, resetAt),
+        // The shop's ad the chat started from (2026-12-02).
+        adLine(db, from, resetAt),
       ]);
       // What the shop already said in this conversation (2026-11-16): the
       // reply below may not say it again (voice.ts), and the AI is shown it.
@@ -1192,7 +1196,7 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
         recentReplies: earlier.slice(0, 6).map((e) => e.text),
         customerText: current,
         // v2 hands the profile and the proposal to its own agents.
-        ...(v2 ? {} : { profile, openProposal }),
+        ...(v2 ? {} : { profile, openProposal, ad }),
         recall: recall.map((r) => ({ text: r.text, at: r.at })),
         waiting,
       });
@@ -1622,6 +1626,8 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
         earlier,
         customerText: current,
         now: at,
+        // Only a hand-over may say the shop is closed (owner, 2026-12-02).
+        handover: Boolean(result.handoff),
       };
       let outgoing = finishReply(carried, finishOpts);
       // The last gate before a customer reads it (go-live day, 2026-11-30:
@@ -2293,6 +2299,7 @@ async function escalate(
         first: said.length === 0,
         earlier: said.map((m) => ({ text: m.replyText!, at: m.answeredAt })),
         now: at,
+        handover: true,
       });
       await tx.waMessage.update({
         where: { id: anchorId },

@@ -45,6 +45,7 @@
  *   through the context window.
  */
 
+import { calculate } from "./calc.js";
 import { conductFor } from "./conduct.js";
 import { resetPointFor } from "./reset.js";
 import {
@@ -317,12 +318,31 @@ const SEARCH_STOCK: Anthropic.Tool = {
         description: "Ceiling in whole rupiah. 15 juta is 15000000.",
       },
       minPrice: { type: "integer", minimum: 1 },
+      minRamGb: {
+        type: "integer",
+        minimum: 1,
+        description:
+          'At least this much RAM, in GB ("RAM 16" is 16). Checked by code.',
+      },
+      minSsdGb: {
+        type: "integer",
+        minimum: 1,
+        description:
+          "At least this much storage, in GB (1TB is 1024). Checked by code.",
+      },
+      appleSilicon: {
+        type: "boolean",
+        description:
+          'true: Apple silicon only (M1 or newer — "minimal M1", "jangan Intel"). false: Intel only.',
+      },
       sort: {
         type: "string",
-        enum: ["newest", "cheapest", "priciest"],
+        enum: ["newest", "cheapest", "priciest", "range"],
         description:
           "Which end of the range to show; cheapest when left out. With a budget, priciest plus " +
-          "maxPrice is the most the customer can get for their money. Without one, leave it out.",
+          "maxPrice is the most the customer can get for their money. range: one unit per model, " +
+          'cheapest to dearest, across everything that matches — for "what is ready" about a ' +
+          "whole line (Intel, Air, Pro) with no budget.",
       },
     },
     required: [],
@@ -381,6 +401,32 @@ const UNIT_PHOTOS: Anthropic.Tool = {
       },
     },
     required: ["serial"],
+    additionalProperties: false,
+  },
+};
+
+/**
+ * Arithmetic by code (owner, 2026-12-02 — calc.ts). Always offered: a sum is
+ * never a reason to guess, and its answer vouches for the figure.
+ */
+const CALCULATE: Anthropic.Tool = {
+  name: "calculate",
+  description:
+    "Work out any figure: a total, a difference, what is left after a DP, a per-month amount, " +
+    "how far a price is over or under a budget. Never do arithmetic yourself. Returns the " +
+    "result in whole rupiah, written as Rp and short (9,5jt).",
+  input_schema: {
+    type: "object",
+    properties: {
+      expression: {
+        type: "string",
+        maxLength: 200,
+        description:
+          "Numbers and + - * / ( ). Money may be written the shop's way: 9,5jt, 500rb, " +
+          "Rp 1.250.000, 10%. E.g. '12jt - 9,5jt' or '(15000000 - 500000) / 12'.",
+      },
+    },
+    required: ["expression"],
     additionalProperties: false,
   },
 };
@@ -946,6 +992,8 @@ export const READ_TOOLS = [
   "lookup_catalog",
   "check_reservation",
   "handoff_to_staff",
+  // Arithmetic, by code (calc.ts, 2026-12-02). Reads nothing at all.
+  "calculate",
 ] as const;
 
 /** How a turn ends: an answer with its sources, or a colleague (converse.ts). */
@@ -965,6 +1013,7 @@ export const TERMINAL_TOOLS = ["reply", "handoff_to_staff"] as const;
 export const CUSTOMER_TOOLS = [
   "search_knowledge",
   "lookup_catalog",
+  "calculate",
   "reply",
   "handoff_to_staff",
 ] as const;
@@ -1063,6 +1112,7 @@ export const ANTHROPIC_TOOLS: Anthropic.Tool[] = [
   REMEMBER_CUSTOMER,
   PROPOSE_RESERVATION,
   WATCH_STOCK,
+  CALCULATE,
 ];
 
 /**
@@ -1558,6 +1608,132 @@ async function priceList(
   };
 }
 
+/** What a search may demand of a unit's configuration. */
+export interface SpecFilter {
+  readonly minRamGb?: number;
+  readonly minSsdGb?: number;
+  readonly appleSilicon?: boolean;
+}
+
+function specFilterOf(args: Record<string, unknown>): SpecFilter | null {
+  const n = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) && v > 0
+      ? Math.floor(v)
+      : undefined;
+  const f: SpecFilter = {
+    ...(n(args["minRamGb"]) ? { minRamGb: n(args["minRamGb"])! } : {}),
+    ...(n(args["minSsdGb"]) ? { minSsdGb: n(args["minSsdGb"])! } : {}),
+    // A boolean, or its query-string form when it came through
+    // /api/agent/v1 (a GET carries "true"/"false").
+    ...(args["appleSilicon"] === true || args["appleSilicon"] === "true"
+      ? { appleSilicon: true }
+      : args["appleSilicon"] === false || args["appleSilicon"] === "false"
+        ? { appleSilicon: false }
+        : {}),
+  };
+  return Object.keys(f).length ? f : null;
+}
+
+/**
+ * RAM and storage in GB, and whether it is Apple silicon, read from a
+ * variant's label and its product's name — `i5 · 8GB · 256GB`, `16/1TB`,
+ * `MacBook Air 13" M2`. An Intel label leads with its processor (`i5`, `m3 `
+ * for a Core m); Apple silicon carries its chip in the NAME. Unknown is
+ * undefined, and a filter never passes an unknown.
+ */
+export function unitSpecOf(u: {
+  readonly sku: {
+    readonly name: string;
+    readonly variantLabel: string | null;
+    readonly model: { readonly name: string };
+  };
+}): { ramGb?: number; ssdGb?: number; appleSilicon: boolean } {
+  const label = (u.sku.variantLabel ?? "").toLowerCase();
+  const name = `${u.sku.model.name} ${u.sku.name}`.toLowerCase();
+  const intel = INTEL_LABEL_PREFIXES.some((p) => label.startsWith(p.trim()));
+  const appleSilicon = !intel && /\bm[1-5]\b/.test(name);
+  const gb = (v: string, unit: string | undefined) =>
+    Number(v) * ((unit ?? "").toLowerCase() === "tb" ? 1024 : 1);
+  let ramGb: number | undefined;
+  let ssdGb: number | undefined;
+  const slash = /\b(\d{1,3})\s*(?:gb)?\s*\/\s*(\d{1,4})\s*(tb|gb)?\b/i.exec(
+    label,
+  );
+  if (slash) {
+    ramGb = Number(slash[1]);
+    const v = Number(slash[2]);
+    ssdGb = (slash[3] ?? "").toLowerCase() === "tb" || v <= 8 ? v * 1024 : v;
+  } else {
+    const sizes = [...label.matchAll(/(\d+(?:\.\d+)?)\s*(gb|tb)\b/gi)].map(
+      (m) => gb(m[1]!, m[2]),
+    );
+    // RAM is never above 96GB on anything the shop sells; storage never
+    // below 128GB — so "8GB · 128GB" and an iPad's bare "128GB" both read.
+    const ramAt = sizes.findIndex((v) => v <= 96);
+    ramGb = ramAt >= 0 ? sizes[ramAt] : undefined;
+    ssdGb = sizes.find((v, i) => i !== ramAt && v >= 128);
+  }
+  return {
+    ...(ramGb !== undefined ? { ramGb } : {}),
+    ...(ssdGb !== undefined ? { ssdGb } : {}),
+    appleSilicon,
+  };
+}
+
+export function fitsSpec(
+  u: Parameters<typeof unitSpecOf>[0],
+  f: SpecFilter,
+): boolean {
+  const s = unitSpecOf(u);
+  if (f.appleSilicon !== undefined && s.appleSilicon !== f.appleSilicon)
+    return false;
+  if (
+    f.minRamGb !== undefined &&
+    !(s.ramGb !== undefined && s.ramGb >= f.minRamGb)
+  )
+    return false;
+  if (
+    f.minSsdGb !== undefined &&
+    !(s.ssdGb !== undefined && s.ssdGb >= f.minSsdGb)
+  )
+    return false;
+  return true;
+}
+
+/**
+ * One unit per model, cheapest to dearest, spread evenly over the whole
+ * range when there are more models than fit (2026-12-01: "MacBook Intel
+ * series yang ready apa aja?" was answered with the three cheapest — a 2013,
+ * a 2015 and a 2017 Air — out of some sixty Intel units). The first and last
+ * are always kept, so the answer spans what the shop has.
+ */
+export function acrossTheRange<
+  T extends {
+    readonly price: bigint | null;
+    readonly sku: { readonly model: { readonly name: string } };
+  },
+>(units: readonly T[], limit: number): T[] {
+  const priced = units
+    .filter((u) => askingPrice(u) !== null)
+    .sort((a, b) => {
+      const pa = askingPrice(a)!;
+      const pb = askingPrice(b)!;
+      return pa === pb ? 0 : pa < pb ? -1 : 1;
+    });
+  const seen = new Set<string>();
+  const firsts: T[] = [];
+  for (const u of priced) {
+    const model = u.sku.model.name.trim().toLowerCase();
+    if (seen.has(model)) continue;
+    seen.add(model);
+    firsts.push(u);
+  }
+  if (firsts.length <= limit) return firsts;
+  if (limit <= 1) return firsts.slice(0, limit);
+  const step = (firsts.length - 1) / (limit - 1);
+  return Array.from({ length: limit }, (_, i) => firsts[Math.round(i * step)]!);
+}
+
 async function searchStock(
   db: PrismaClient,
   args: Record<string, unknown>,
@@ -1578,12 +1754,17 @@ async function searchStock(
   const sort = priced ? String(args["sort"] ?? "cheapest") : "newest";
   const where = stockWhere({ query });
 
-  const rows = await db.unit.findMany({
+  const scanned = await db.unit.findMany({
     where,
     select: { ...UNIT_SELECT, intakeAt: true, skuId: true },
     orderBy: { intakeAt: "desc" },
     take: PRICE_SCAN_LIMIT,
   });
+  // The customer's spec, checked by code (owner, 2026-12-02: "use tool use /
+  // code instead of AI"): "RAM 16GB, SSD at least 256, minimal M1" was
+  // answered by a model weighing labels in its head.
+  const spec = specFilterOf(args);
+  const rows = spec ? scanned.filter((u) => fitsSpec(u, spec)) : scanned;
   let units = rows.filter((u) => {
     if (minPrice === undefined && maxPrice === undefined) return true;
     const p = askingPrice(u);
@@ -1625,12 +1806,16 @@ async function searchStock(
     });
   }
   const total =
+    spec !== null ||
     rows.length < PRICE_SCAN_LIMIT ||
     minPrice !== undefined ||
     maxPrice !== undefined
       ? units.length
       : await db.unit.count({ where });
-  let shown = units.slice(0, SEARCH_LIMIT);
+  let shown =
+    !overBudget && sort === "range"
+      ? acrossTheRange(units, SEARCH_LIMIT)
+      : units.slice(0, SEARCH_LIMIT);
 
   /*
    * The offer for the variant that fits (owner, 2026-10-28: "start from the
@@ -4075,6 +4260,8 @@ export async function dispatchTool(
   try {
     let out: unknown;
     if (name === "store_info") out = await storeInfo(db, args, ctx);
+    else if (name === "calculate")
+      out = calculate(String(args["expression"] ?? ""));
     else if (name === "search_stock") out = await searchStock(db, args, ctx);
     else if (name === PRICE_LIST_TOOL) out = await priceList(db, args, ctx);
     else if (name === "check_serial") out = await checkSerial(db, args, ctx);

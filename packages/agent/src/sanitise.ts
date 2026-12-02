@@ -262,6 +262,28 @@ const EN_WORDS = new Set([
 ]);
 
 /**
+ * The line Meta puts in the box when somebody taps a click-to-WhatsApp ad
+ * ("Hello! Can I get more info on this?"). It is Meta's English, not the
+ * customer's: a Jakarta customer who sent it unedited was answered in English
+ * (2026-12-01), so it is not a signal of the language they write in.
+ */
+const AD_PREFILL =
+  /\b(?:hello|hi|hai|halo)?[!,.\s]*(?:can|could)\s+i\s+get\s+more\s+info(?:rmation)?\s+(?:on|about)\s+this\??|\bi(?:'|’)?m\s+interested\s+in\s+this\.?/gi;
+
+export function withoutAdPrefill(text: string): string {
+  return text.replace(AD_PREFILL, " ");
+}
+
+/** Is this message nothing but Meta's pre-filled ad line? */
+export function isAdPrefill(text: string): boolean {
+  return (
+    new RegExp(AD_PREFILL.source, "i").test(text) &&
+    withoutAdPrefill(text).replace(/[\s\p{P}\p{Extended_Pictographic}]/gu, "")
+      .length === 0
+  );
+}
+
+/**
  * Which language a customer is writing in.
  *
  * Product names are deliberately not a signal. "MacBook Air M2" is English
@@ -272,7 +294,7 @@ const EN_WORDS = new Set([
  * that is the safer default.
  */
 export function detectLanguage(text: string): Language {
-  const words = (text ?? "")
+  const words = withoutAdPrefill(text ?? "")
     .toLowerCase()
     .replace(/https?:\/\/\S+/g, " ")
     .split(/[^a-z']+/)
@@ -401,9 +423,54 @@ export function plainText(text: string | null | undefined): string {
     .trim();
 }
 
+/**
+ * The tool-call markup a model sometimes writes INTO a field (2026-12-01: the
+ * customer read `<parameter name="sources">stock, chat</parameter>` and a
+ * line of serials under a reply). Haiku put the call's other parameters
+ * inside `message`.
+ */
+const TOOL_MARKUP =
+  /<\/?(?:parameter|invoke|function_calls|antml:[a-z_]+)\b[^>]*>?/i;
+const LEAKED_PARAMETER =
+  /<parameter\s+name\s*=\s*["']([A-Za-z_]+)["']\s*>([\s\S]*?)(?=<\/parameter>|<parameter\b|<\/invoke>|$)/gi;
+
+/**
+ * A tool call's input with any parameters the model wrote inside another
+ * field taken back out: the field keeps what came before the markup, and a
+ * parameter the call left empty takes the leaked value. Nothing else changes.
+ */
+export function unleakToolInput(
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  let out: Record<string, unknown> | null = null;
+  for (const [key, value] of Object.entries(input)) {
+    if (typeof value !== "string") continue;
+    const at = value.search(TOOL_MARKUP);
+    if (at < 0) continue;
+    out ??= { ...input };
+    out[key] = value.slice(0, at).trimEnd();
+    for (const m of value.slice(at).matchAll(LEAKED_PARAMETER)) {
+      const name = m[1]!;
+      const leaked = (m[2] ?? "").trim();
+      const current = out[name];
+      if (
+        name !== key &&
+        leaked !== "" &&
+        (current === undefined || current === "")
+      )
+        out[name] = leaked;
+    }
+  }
+  return out ?? input;
+}
+
 export function sanitiseReply(text: string): string {
   if (!text) return "";
   let out = text;
+  // Tool-call markup is never the customer's to read: everything from the
+  // first tag on goes (see `unleakToolInput`, which salvages the values).
+  const markup = out.search(TOOL_MARKUP);
+  if (markup >= 0) out = out.slice(0, markup);
   // A JSON escape copied out of a tool result (owner's chat, 2026-11-20:
   // `Air 13\" 2014`): the tool results are JSON, where a unit named 13" is
   // written 13\", and the model sometimes repeats the escape as it reads it.
