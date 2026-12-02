@@ -174,6 +174,81 @@ const EXTENSION: Record<string, string> = {
 };
 
 /**
+ * Put a picture on Chakra's public upload and answer its URL, or the HTTP
+ * status and Chakra's words when it would not take it.
+ *
+ * Shared by WhatsApp (below, behind `/media`) and Instagram (2026-12-02):
+ * Instagram takes a picture by URL only, and the address the Mac mini can
+ * publish — the Tailscale funnel on :8443 — is one Meta's fetcher never
+ * reached (33 of 33 pictures "Upload failed" on 2026-12-01, and the webhook
+ * served none of them). A Chakra URL is the one WhatsApp's own photos already
+ * arrive through.
+ */
+async function postPublic(
+  target: ChakraTarget,
+  file: Blob,
+  baseFetch: typeof fetch,
+  signal?: AbortSignal | null,
+): Promise<
+  | { readonly ok: true; readonly link: string }
+  | { readonly ok: false; readonly status: number; readonly text: string }
+> {
+  const type = file.type || "image/jpeg";
+  const filename = `photo.${EXTENSION[type] ?? "jpg"}`;
+  const out = new FormData();
+  out.append("file", file, filename);
+  out.append("filename", filename);
+  const origin = (target.origin ?? CHAKRA_ORIGIN).replace(/\/+$/, "");
+  const res = await baseFetch(
+    `${origin}/v1/ext/plugin/whatsapp/${target.pluginId}/upload-public-media`,
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${target.apiKey}` },
+      body: out,
+      ...(signal ? { signal } : {}),
+    },
+  );
+  const text = await res.text();
+  let parsed: {
+    _data?: { publicMediaUrl?: unknown };
+    publicMediaUrl?: unknown;
+  } = {};
+  try {
+    parsed = text ? (JSON.parse(text) as typeof parsed) : {};
+  } catch {
+    // Reported below as a missing URL, with the status.
+  }
+  const link = parsed._data?.publicMediaUrl ?? parsed.publicMediaUrl;
+  if (!res.ok || typeof link !== "string" || !/^https:\/\//.test(link))
+    return { ok: false, status: res.ok ? 502 : res.status, text };
+  return { ok: true, link };
+}
+
+/**
+ * A picture's public URL on Chakra, for a channel that fetches pictures by
+ * URL (Instagram). Throws, naming Chakra's status, when the upload fails —
+ * the outbox's retry is the caller's.
+ */
+export async function chakraPublicLink(
+  target: ChakraTarget,
+  bytes: Uint8Array,
+  contentType: string,
+  baseFetch: typeof fetch = fetch,
+): Promise<string> {
+  const r = await postPublic(
+    target,
+    new Blob([Buffer.from(bytes)], { type: contentType }),
+    baseFetch,
+  );
+  if (r.ok) return r.link;
+  throw new Error(
+    `Chakra public upload failed: HTTP ${r.status}${
+      r.text ? ` ${r.text.slice(0, 200)}` : ""
+    }`,
+  );
+}
+
+/**
  * Answer the client's `/media` upload with Chakra's public upload, in the
  * shape Graph would have answered: `{ id }` on success, `{ error }` with the
  * HTTP status otherwise — so `uploadMedia`'s own checks and the outbox's
@@ -189,45 +264,19 @@ async function uploadPublic(
   if (!(file instanceof Blob)) {
     throw new Error("chakra: a media upload carried no file");
   }
-  const type = file.type || "image/jpeg";
-  const filename = `photo.${EXTENSION[type] ?? "jpg"}`;
-  const out = new FormData();
-  out.append("file", file, filename);
-  out.append("filename", filename);
-  const origin = (target.origin ?? CHAKRA_ORIGIN).replace(/\/+$/, "");
-  const res = await baseFetch(
-    `${origin}/v1/ext/plugin/whatsapp/${target.pluginId}/upload-public-media`,
-    {
-      method: "POST",
-      headers: { authorization: `Bearer ${target.apiKey}` },
-      body: out,
-      ...(init?.signal ? { signal: init.signal } : {}),
-    },
-  );
-  const text = await res.text();
-  let parsed: {
-    _data?: { publicMediaUrl?: unknown };
-    publicMediaUrl?: unknown;
-  } = {};
-  try {
-    parsed = text ? (JSON.parse(text) as typeof parsed) : {};
-  } catch {
-    // Reported below as a missing URL, with the status.
-  }
-  const link = parsed._data?.publicMediaUrl ?? parsed.publicMediaUrl;
-  if (!res.ok || typeof link !== "string" || !/^https:\/\//.test(link)) {
+  const r = await postPublic(target, file, baseFetch, init?.signal);
+  if (!r.ok)
     return Response.json(
       {
         error: {
-          message: `Chakra public upload failed: HTTP ${res.status}${
-            text ? ` ${text.slice(0, 200)}` : ""
+          message: `Chakra public upload failed: HTTP ${r.status}${
+            r.text ? ` ${r.text.slice(0, 200)}` : ""
           }`,
         },
       },
-      { status: res.ok ? 502 : res.status },
+      { status: r.status },
     );
-  }
-  return Response.json({ id: `${CHAKRA_LINK_PREFIX}${link}` });
+  return Response.json({ id: `${CHAKRA_LINK_PREFIX}${r.link}` });
 }
 
 /**

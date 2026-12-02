@@ -470,6 +470,109 @@ describe("the Instagram send pass", () => {
     expect(g.calls[1]!.body).toMatchObject({ message: { text: "Ini kak" } });
   });
 
+  // 2026-12-02: Meta's fetcher never reached the funnel's URL (33 of 33
+  // "Upload failed" on 2026-12-01), so with Chakra configured the picture is
+  // put on Chakra's public upload and Instagram is handed that URL.
+  it("sends a picture by its public Chakra URL when one can be made, uploading once", async () => {
+    await owner.unitNote.create({
+      data: {
+        id: "note_mbp1",
+        unitId: "u_1",
+        serial: "MBP1",
+        body: "QC",
+        staffId: AGENT_STAFF,
+        at: NOW,
+        photos: {
+          create: [
+            {
+              id: "ph_1",
+              url: "/p/1.jpg",
+              sortOrder: 0,
+              data: Buffer.from([1, 2, 3]),
+              contentType: "image/png",
+            },
+          ],
+        },
+      },
+    });
+    await owner.$transaction((tx) =>
+      enqueueOutbox(tx, {
+        kind: "WA_IMAGE",
+        payload: { to: FROM, photoId: "ph_1", caption: "Ini kak" },
+      }),
+    );
+    const LINK = "https://cdn.chakrahq.com/media/ph_1.png";
+    const uploads: { bytes: number[]; type: string }[] = [];
+    const publicMedia = async (bytes: Uint8Array, type: string) => {
+      uploads.push({ bytes: [...bytes], type });
+      return LINK;
+    };
+    // Instagram refuses the first send: the row keeps its URL for the retry.
+    let refuse = true;
+    const g = graph(() =>
+      refuse
+        ? { error: { message: "busy", code: 2 } }
+        : { message_id: "mid.1" },
+    );
+    const run = () =>
+      igSendPass({
+        db: agent,
+        logger,
+        instagram: igConfig(),
+        maxSendsPerTick: 5,
+        fetchImpl: g.impl,
+        publicMedia,
+      });
+    await run();
+    const failed = await owner.outbox.findFirstOrThrow();
+    expect(failed.status).toBe("PENDING");
+    expect((failed.payload as { mediaUrl: string }).mediaUrl).toBe(LINK);
+    expect(
+      (failed.payload as { mediaToken?: string }).mediaToken,
+    ).toBeUndefined();
+
+    refuse = false;
+    await owner.outbox.updateMany({ data: { nextAttemptAt: NOW } });
+    await run();
+    expect(uploads).toEqual([{ bytes: [1, 2, 3], type: "image/png" }]);
+    const row = await owner.outbox.findFirstOrThrow();
+    expect(row.status).toBe("SENT");
+    const pictures = g.calls.filter(
+      (c) => "attachment" in (c.body?.["message"] as object),
+    );
+    expect(pictures).toHaveLength(2);
+    for (const c of pictures)
+      expect(c.body).toEqual({
+        recipient: { id: IGSID },
+        message: { attachment: { type: "image", payload: { url: LINK } } },
+      });
+    expect(g.calls.at(-1)!.body).toMatchObject({
+      message: { text: "Ini kak" },
+    });
+  });
+
+  it("fails a picture at once when its photo is no longer stored", async () => {
+    await owner.$transaction((tx) =>
+      enqueueOutbox(tx, {
+        kind: "WA_IMAGE",
+        payload: { to: FROM, photoId: "ph_gone" },
+      }),
+    );
+    const g = graph();
+    await igSendPass({
+      db: agent,
+      logger,
+      instagram: igConfig(),
+      maxSendsPerTick: 5,
+      fetchImpl: g.impl,
+      publicMedia: async () => "https://cdn.chakrahq.com/x.jpg",
+    });
+    expect(g.calls).toHaveLength(0);
+    const row = await owner.outbox.findFirstOrThrow();
+    expect(row.status).toBe("FAILED");
+    expect(row.lastError).toContain("no longer stored");
+  });
+
   it("fails a picture at once when there is no public URL, and a reply past 24 h", async () => {
     await owner.$transaction(async (tx) => {
       await enqueueOutbox(tx, {

@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   chakraFetch,
+  chakraPublicLink,
   chakraUrlFor,
   sendImage,
   sendText,
@@ -213,5 +214,62 @@ describe("chakraFetch", () => {
       )("https://graph.facebook.com/v22.0/me"),
     ).rejects.toThrow(/refusing/);
     expect(base).not.toHaveBeenCalled();
+  });
+});
+
+// Instagram fetches a picture by URL only, and never reached the Mac mini's
+// funnel on :8443 (2026-12-01: 33 of 33 "Upload failed"). The Chakra URL
+// WhatsApp's photos arrive through is the one it is handed now.
+describe("chakraPublicLink", () => {
+  it("puts the picture on Chakra's public upload and answers its URL", async () => {
+    const LINK = "https://cdn.chakrahq.com/media/ig.jpg";
+    const base = vi.fn(
+      async (_url: string | URL | Request, _init?: RequestInit) =>
+        new Response(JSON.stringify({ publicMediaUrl: LINK }), { status: 200 }),
+    );
+    const link = await chakraPublicLink(
+      TARGET,
+      new Uint8Array([9, 8, 7]),
+      "image/jpeg",
+      base as unknown as typeof fetch,
+    );
+    expect(link).toBe(LINK);
+    const [url, init] = base.mock.calls[0]!;
+    expect(url).toBe(
+      `https://api.chakrahq.com/v1/ext/plugin/whatsapp/${PLUGIN}/upload-public-media`,
+    );
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      "Bearer chakra-key-123",
+    );
+    const file = (init?.body as FormData).get("file") as Blob;
+    expect(file.type).toBe("image/jpeg");
+    expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([9, 8, 7]);
+    expect((init?.body as FormData).get("filename")).toBe("photo.jpg");
+  });
+
+  it("throws with Chakra's status when it refuses, or answers no https URL", async () => {
+    const refused = vi.fn(async () => new Response("nope", { status: 403 }));
+    await expect(
+      chakraPublicLink(
+        TARGET,
+        new Uint8Array([1]),
+        "image/png",
+        refused as unknown as typeof fetch,
+      ),
+    ).rejects.toThrow(/Chakra public upload failed: HTTP 403 nope/);
+    const noLink = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ publicMediaUrl: "http://x" }), {
+          status: 200,
+        }),
+    );
+    await expect(
+      chakraPublicLink(
+        TARGET,
+        new Uint8Array([1]),
+        "image/png",
+        noLink as unknown as typeof fetch,
+      ),
+    ).rejects.toThrow(/HTTP 502/);
   });
 });

@@ -32,6 +32,7 @@ export {
   CHAKRA_UNCONFIRMED_PREFIX,
   findMessageId,
   chakraFetch,
+  chakraPublicLink,
   chakraUrlFor,
   type ChakraTarget,
 } from "./chakra.js";

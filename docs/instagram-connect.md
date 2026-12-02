@@ -233,7 +233,7 @@ From your second Instagram account:
 | `worker.ig.retry` / `exhausted` with `#190` | `worker.log` | The token expired or was revoked — generate a new one (step 2), put it in `worker.env`, restart the worker. |
 | `#10` / `#200` permission errors | `worker.log` | A permission is missing, or (for comments) Advanced Access is needed. |
 | Replies refused after a day | the reply box says so | Instagram's 24-hour rule. Only the Human Agent feature (App Review) extends it to 7 days. |
-| Photos not delivered | /chat shows the picture as not sent | `IG_MEDIA_PUBLIC_URL` missing or wrong, or the funnel does not publish `/webhook/media` (test in step 6.2). Instagram takes JPG and PNG only. |
+| Photos not delivered | /chat shows the picture as not sent | With `WHATSAPP_TRANSPORT=chakra` (the shop, since 2026-12-02) the picture goes to Instagram as a Chakra public URL — check `CHAKRA_PLUGIN_ID` / `CHAKRA_API_KEY` in worker.env. Without Chakra it is `IG_MEDIA_PUBLIC_URL`, and ⚠️ Meta never fetched from the funnel on :8443 (2026-12-01: 33 of 33 "Upload failed", subcode 2018007, the webhook served none). Instagram takes JPG and PNG only. |
 | No @username, just "Instagram user" | `worker.log`: `worker.ig.profile_failed` | Meta only shows the profile of somebody who has messaged the shop; retried hourly. |
 | Card says the token expires soon | Settings → Instagram | The weekly refresh failed: `worker.ig.token_refresh_failed`. Check `IG_TOKEN_FILE` is writable by `_nusantara`. |
 

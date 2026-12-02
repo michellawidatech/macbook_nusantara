@@ -11,9 +11,15 @@
  * - `IG_DM` — text, cut at natural breaks into messages of ≤ 1000 bytes;
  *   which parts went is written onto the row as they go, so a retry after a
  *   failure halfway sends only the rest.
- * - `IG_IMAGE` — Instagram fetches a picture from a URL. The worker writes a
- *   fresh random token onto the row, then hands Graph
- *   `IG_MEDIA_PUBLIC_URL/<row>/<token>`, which the webhook serves (media.ts).
+ * - `IG_IMAGE` — Instagram fetches a picture from a URL. With Chakra
+ *   configured (2026-12-02) the worker puts the picture on Chakra's public
+ *   upload — the URL WhatsApp's photos already arrive through — and hands
+ *   Instagram that, keeping it on the row (`mediaUrl`) so a retry does not
+ *   upload again. Otherwise it writes a fresh random token onto the row and
+ *   hands Graph `IG_MEDIA_PUBLIC_URL/<row>/<token>`, which the webhook serves
+ *   (media.ts). ⚠️ That second address is the Tailscale funnel on :8443, and
+ *   Meta's fetcher never reached it: all 33 pictures of 2026-12-01 failed
+ *   "Upload failed" (#100, subcode 2018007) with the webhook serving none.
  * - `IG_REPLY` / `IG_PRIVATE_REPLY` / `IG_HIDE` — a comment's public reply,
  *   its one private DM, hide/show.
  *
@@ -71,6 +77,7 @@ const imagePayload = z
     caption: z.string().trim().optional(),
     tag,
     mediaToken: z.string().optional(),
+    mediaUrl: z.string().url().optional(),
   })
   .refine((p) => (p.photoId === undefined) !== (p.chatMediaId === undefined), {
     message: "an IG_IMAGE names exactly one of photoId and chatMediaId",
@@ -97,6 +104,14 @@ export interface IgSendDeps {
   readonly tokenState?: IgTokenState;
   /** The picture token. Injectable so a test can know the URL. */
   readonly pictureToken?: () => string;
+  /**
+   * Puts a picture somewhere public and answers its URL — Chakra's upload in
+   * production (loop.ts). Absent, the webhook's tokened URL is used.
+   */
+  readonly publicMedia?: (
+    bytes: Uint8Array,
+    contentType: string,
+  ) => Promise<string>;
 }
 
 export interface IgSendResult {
@@ -148,6 +163,67 @@ export async function igSendPass(deps: IgSendDeps): Promise<IgSendResult> {
     }
   }
   return { sent, failed, dormant: false };
+}
+
+type ImagePayload = z.infer<typeof imagePayload>;
+
+/** The URL Instagram is to fetch this row's picture from. */
+async function pictureUrl(
+  deps: IgSendDeps,
+  row: OutboxRow,
+  p: ImagePayload,
+): Promise<string> {
+  const { db, instagram } = deps;
+  if (p.mediaUrl) return p.mediaUrl;
+  if (deps.publicMedia) {
+    const image = await imageOf(db, p);
+    if (!image?.data || image.data.length === 0)
+      throw new Unsendable("the photo is no longer stored");
+    const mediaUrl = await deps.publicMedia(
+      image.data,
+      image.contentType ?? "image/jpeg",
+    );
+    await db.outbox.update({
+      where: { id: row.id },
+      data: { payload: { ...(row.payload as object), mediaUrl } },
+    });
+    return mediaUrl;
+  }
+  if (!instagram.mediaPublicUrl)
+    throw new Unsendable(
+      "IG_MEDIA_PUBLIC_URL is not set — Instagram can only fetch a picture from a public URL",
+    );
+  const token =
+    p.mediaToken ??
+    (deps.pictureToken ?? (() => randomBytes(32).toString("base64url")))();
+  if (!p.mediaToken)
+    await db.outbox.update({
+      where: { id: row.id },
+      data: {
+        payload: { ...(row.payload as object), mediaToken: token },
+      },
+    });
+  return `${instagram.mediaPublicUrl}/${row.id}/${token}`;
+}
+
+/** The picture's bytes: a unit's QC photo, or a picture staff uploaded. */
+async function imageOf(
+  db: PrismaClient,
+  p: ImagePayload,
+): Promise<{ data: Uint8Array | null; contentType: string | null } | null> {
+  if (p.photoId)
+    return db.unitNotePhoto.findUnique({
+      where: { id: p.photoId },
+      select: { data: true, contentType: true },
+    });
+  if (!p.chatMediaId) return null;
+  const media = await db.chatMedia.findUnique({
+    where: { id: p.chatMediaId },
+    select: { from: true, data: true, contentType: true },
+  });
+  // A staff upload goes only to the thread it was uploaded for (media.ts).
+  if (!media || media.from !== p.to) return null;
+  return { data: media.data, contentType: media.contentType };
 }
 
 function parse<T>(schema: z.ZodType<T>, row: OutboxRow): T {
@@ -209,25 +285,12 @@ async function sendOne(
     case "IG_IMAGE": {
       const p = parse(imagePayload, row);
       checkWindow(row, p.tag !== undefined, now);
-      if (!instagram.mediaPublicUrl)
-        throw new Unsendable(
-          "IG_MEDIA_PUBLIC_URL is not set — Instagram can only fetch a picture from a public URL",
-        );
-      const token =
-        p.mediaToken ??
-        (deps.pictureToken ?? (() => randomBytes(32).toString("base64url")))();
-      if (!p.mediaToken)
-        await db.outbox.update({
-          where: { id: row.id },
-          data: {
-            payload: { ...(row.payload as object), mediaToken: token },
-          },
-        });
+      const url = await pictureUrl(deps, row, p);
       const igsid = igsidOf(p.to)!;
       const r = await sendImageUrl({
         credentials,
         igsid,
-        url: `${instagram.mediaPublicUrl}/${row.id}/${token}`,
+        url,
         ...(p.tag ? { tag: p.tag } : {}),
         ...io,
       });

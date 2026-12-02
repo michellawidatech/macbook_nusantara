@@ -24,6 +24,7 @@ import {
   type AnthropicEnv,
 } from "@nusantara/agent";
 import type { Logger } from "@nusantara/logging";
+import { chakraPublicLink } from "@nusantara/whatsapp";
 import type { WorkerConfig } from "./config.js";
 import { draftPass } from "./draft.js";
 import { sendPass } from "./send.js";
@@ -144,6 +145,21 @@ function igTokenFor(config: WorkerConfig): IgTokenState {
   return t;
 }
 
+/**
+ * Where an Instagram picture is put for Instagram to fetch (2026-12-02):
+ * Chakra's public upload when the WhatsApp transport is Chakra — the URL
+ * WhatsApp's own photos arrive through — and otherwise nothing, which leaves
+ * igSend on the webhook's `IG_MEDIA_PUBLIC_URL`. Never the tick's
+ * `fetchImpl`: that is WhatsApp's Graph seam, not a way to Chakra's upload.
+ */
+export function publicMediaFor(
+  config: WorkerConfig,
+): ((bytes: Uint8Array, contentType: string) => Promise<string>) | undefined {
+  const t = config.transport;
+  if (t.kind !== "chakra" || !t.pluginId || !t.apiKey) return undefined;
+  return (bytes, contentType) => chakraPublicLink(t, bytes, contentType);
+}
+
 /** One pass of each. Exported so a test — or the CLI — can run exactly one. */
 export async function tick(deps: TickDeps): Promise<TickResult> {
   const { db, logger, config } = deps;
@@ -208,6 +224,7 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
   // draft pass, so a reply it just queued goes out this tick.
   const igToken = igTokenFor(config);
   const igIo = deps.igFetchImpl ? { fetchImpl: deps.igFetchImpl } : {};
+  const publicMedia = publicMediaFor(config);
   // Instagram DMs by polling until App Review grants the webhook (igPoll.ts).
   await pass(
     logger,
@@ -249,6 +266,7 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
         instagram: config.instagram,
         tokenState: igToken,
         maxSendsPerTick: config.maxSendsPerTick,
+        ...(publicMedia ? { publicMedia } : {}),
         ...igIo,
       }),
     noSend,
