@@ -23,6 +23,7 @@ import { Prisma, type PrismaClient } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
 import {
   POS_PUBLIC_URL,
+  loadInstagramBot,
   loadNotifyNumbers,
   loadTesters,
 } from "@nusantara/agent";
@@ -57,9 +58,10 @@ export async function checkChatHealth(
   const now = opts.now ?? new Date();
   const staleBefore = new Date(now.getTime() - STALE_MS);
   const staffSince = new Date(now.getTime() - STAFF_ACTIVE_MS);
-  const [alerts, testers] = await Promise.all([
+  const [alerts, testers, instagramOn] = await Promise.all([
     loadNotifyNumbers(db),
     loadTesters(db),
+    loadInstagramBot(db),
   ]);
   const ignored = alerts.filter((n) => !testers.includes(n));
 
@@ -74,6 +76,10 @@ export async function checkChatHealth(
          AND (t."autoReply" IS NULL OR t."autoReply" = true)
          AND (t."clearedAt" IS NULL OR m."ts" > t."clearedAt")
          AND NOT (m."from" = ANY(${ignored}::text[]))
+         -- The Instagram bot switched off (2026-12-01) leaves its DMs to
+         -- staff: they wait for a PERSON, not the bot (owner report
+         -- 2026-12-03: "waited 2827 min for the bot" was Instagram).
+         AND (${instagramOn} OR m."from" NOT LIKE 'ig:%')
          AND NOT EXISTS (
                SELECT 1 FROM "WaMessage" s
                 WHERE s."from" = m."from"

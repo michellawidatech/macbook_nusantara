@@ -87,6 +87,33 @@ describe("the chatbot health check", () => {
     expect(h.problems).toEqual([{ code: "BOT_STALE", minutes: 7 }]);
   });
 
+  it("does not count Instagram DMs while the Instagram bot is off — they wait for a person (2026-12-03)", async () => {
+    const g = fakeGateway();
+    await waiting("ig:1720345819697622", 47 * 60 * 60_000);
+    const on = await checkChatHealth(db, {
+      gateway,
+      logger,
+      fetchImpl: g.fetchImpl,
+    });
+    expect(on.problems).toEqual([{ code: "BOT_STALE", minutes: 47 * 60 }]);
+    await db.appSetting.create({
+      data: { key: "chatbot.instagram", value: "false", updatedAt: new Date() },
+    });
+    const off = await checkChatHealth(db, {
+      gateway,
+      logger,
+      fetchImpl: g.fetchImpl,
+    });
+    expect(off.ok).toBe(true);
+    await waiting("628111000003", 7 * 60_000);
+    const wa = await checkChatHealth(db, {
+      gateway,
+      logger,
+      fetchImpl: g.fetchImpl,
+    });
+    expect(wa.problems).toEqual([{ code: "BOT_STALE", minutes: 7 }]);
+  });
+
   it("ignores an alert number's own messages, and reports WhatsApp disconnected", async () => {
     await waiting("628123456789", 30 * 60_000);
     const g = fakeGateway("DISCONNECTED");
