@@ -11,7 +11,8 @@
  * offered: on sale (`TERSEDIA`) and with at least one photo — the server
  * applies the same `unit_photos` rule and would refuse anything else.
  *
- * What goes out per unit is a line naming it, then its photos (at most three):
+ * What goes out per unit is a line naming it, then ALL its photos (2026-12-03;
+ * it was three):
  * the server writes both (`POST /api/inbox/:phone/media`, `photoCaption`).
  */
 import { useMemo, useState } from "react";
@@ -94,7 +95,7 @@ export function UnitPhotoPicker({
         serial: u.serial,
         grade: u.grade,
         price: priceOf(u, sku?.price ?? 0),
-        photos: Math.min(3, photoCount.get(u.serial) ?? 0),
+        photos: photoCount.get(u.serial) ?? 0,
       }))
       .sort((a, b) => a.serial.localeCompare(b.serial));
   }, [sendable, skuId, db.skus, photoCount]);
@@ -223,8 +224,8 @@ export function UnitPhotoPicker({
         )}
         <Typography.Text type="secondary">
           {t(
-            "chat.pickPhotosHint",
-            "Each unit goes as a line naming it, then up to three of its photos. Up to {{max}} units at a time.",
+            "chat.pickPhotosHintAll",
+            "Each unit goes as a line naming it, then all of its photos. Up to {{max}} units at a time.",
             { max: MAX_PICKED_UNITS },
           )}
         </Typography.Text>
