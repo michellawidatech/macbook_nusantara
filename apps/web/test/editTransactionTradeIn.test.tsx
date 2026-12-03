@@ -116,6 +116,24 @@ describe("a gross trade-in in Edit transaction", () => {
     expect(getDb().units.find((u) => u.serial === TRADED)!.buy).toBe(3_000_000);
   });
 
+  it("keeps the trade-in's own payment on save — same row, on the sale's date (2026-12-03)", async () => {
+    // Owner report: every save wrote a new trade-in payment dated at the save,
+    // so Income & Expense listed SI-…000007's trade-in on 3 Dec, not 1 Dec.
+    const sale = grossSale("o-ti-keep", 2_000_000, 0);
+    renderEdit(sale);
+    const value = screen.getByRole("spinbutton", { name: "Trade-in value" });
+    await userEvent.clear(value);
+    await userEvent.type(value, "2500000");
+    fireEvent.blur(value);
+    await save();
+    const o = getDb().orders.find((x) => x.id === sale.id)!;
+    const trade = o.payments!.filter((p) => p.method === "TUKAR_TAMBAH");
+    expect(trade).toHaveLength(1);
+    expect(trade[0]!.id).toBe("o-ti-keep-tt");
+    expect(trade[0]!.at).toBe(o.ts);
+    expect(trade[0]!.amount).toBe(2_500_000);
+  });
+
   it("corrects what the shop paid the customer, and keeps the invariant", async () => {
     // Trade-in worth 2jt more than the bill; the shop paid 2jt back.
     const base = getDb().orders.find(

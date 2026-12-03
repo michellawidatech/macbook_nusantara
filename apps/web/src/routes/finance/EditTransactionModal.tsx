@@ -965,10 +965,18 @@ export function EditTransactionModal({
           ? { ...rest, ref: refText }
           : rest;
       });
+      // The trade-in's own payment is kept off the dialog's list (it is not
+      // typed), so hand the one the sale already has back in — otherwise
+      // every save wrote a fresh row dated at the save (owner report
+      // 2026-12-03: SI-2026/12-000007's trade-in listed on 3 Dec, not the
+      // 1st). It is part of the sale, so it carries the sale's date.
+      const tradeRow = before.find(isTradeInPayment);
       const withTrade = gross
-        ? withTradeInPaid(next, tradePaidNow, () =>
-            newTradeInPayment(nextId("pay"), stamp),
-          )
+        ? withTradeInPaid(
+            [...(tradeRow ? [tradeRow] : []), ...next],
+            tradePaidNow,
+            () => newTradeInPayment(nextId("pay"), o.ts),
+          ).map((p) => (isTradeInPayment(p) ? { ...p, at: o.ts } : p))
         : next;
       o.payments = withTrade;
       o.settled = isSettled(billAfterReturns(o), withTrade, refundedOf(o));
