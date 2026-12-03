@@ -15,6 +15,9 @@
  * 3. **Every line** of the statement, with what it is matched to; a line
  *    nothing explains can be added to the POS (category guessed from its
  *    words), paired by hand, or set aside with a note.
+ *    Lines that cancel each other out — money in and the same money back out
+ *    within a few days (owner, 2026-12-03) — are offered together under
+ *    *These cancel out*, or ticked by hand, and set aside with one note.
  * 4. **POS-only movements** — money the POS says went through the bank that
  *    the bank never saw. Open the record to correct or delete it, pair it, or
  *    set it aside with a note saying why (owner-approved 2026-10-27: a month
@@ -54,6 +57,7 @@ import { accountOfMethod } from "../../lib/accounts.js";
 import { cashflowRows, type CashflowRow } from "../../lib/cashflowRows.js";
 import {
   guessCategory,
+  offsettingGroups,
   type CategoryGuess,
   type SuggestionReason,
 } from "../../lib/bankMatch.js";
@@ -235,7 +239,8 @@ export function MonthlyReconciliation({
   const [pairing, setPairing] = useState<
     { lineIds: string[]; keys: string[] } | undefined
   >();
-  const [ignoring, setIgnoring] = useState<string | undefined>();
+  /** The statement lines being set aside — one, or a group that cancels out. */
+  const [ignoring, setIgnoring] = useState<string[] | undefined>();
   const [ignoreNote, setIgnoreNote] = useState("");
   /** The POS-only movement being set aside, by its key. */
   const [asiding, setAsiding] = useState<string | undefined>();
@@ -270,6 +275,25 @@ export function MonthlyReconciliation({
   );
   const blockedText = closeBlockedText(blockers, t);
   const lineById = new Map(lines.map((l) => [l.id, l]));
+  // Unmatched lines that cancel each other out (2026-12-03).
+  const offsets = closed
+    ? []
+    : offsettingGroups(lines.filter((l) => l.status === "UNMATCHED"));
+  /** Set a group of lines aside together, its note started for them. */
+  const startCancelOut = (ids: readonly string[]) => {
+    const nos = ids
+      .map((id) => lineById.get(id)?.lineNo)
+      .filter((n) => n !== undefined)
+      .sort((a, b) => a - b)
+      .map((n) => `#${n}`)
+      .join(", ");
+    setIgnoreNote(
+      t("recon.offsetNote", "Cancels out ({{nos}}): ", {
+        nos,
+      }),
+    );
+    setIgnoring([...ids]);
+  };
   const openingDiff = (rec.statementOpening ?? 0) - posOpening;
   const closingDiff = (rec.statementClosing ?? 0) - posClosing;
   const ctx = () => ({
@@ -679,11 +703,81 @@ export function MonthlyReconciliation({
         </Card>
       )}
 
+      {offsets.length > 0 && (
+        <Card
+          size="small"
+          title={t("recon.offsetsTitle", "These cancel out ({{n}})", {
+            n: offsets.length,
+          })}
+        >
+          <Flex vertical gap={SPACE.sm}>
+            {offsets.map((ids) => (
+              <Flex
+                key={ids.join("+")}
+                justify="space-between"
+                align="center"
+                gap={SPACE.sm}
+                wrap
+                data-offset={ids.join("+")}
+              >
+                <Flex vertical>
+                  {ids.map((id) => {
+                    const l = lineById.get(id);
+                    return l ? (
+                      <span key={id}>
+                        #{l.lineNo} · {fmtDate(l.date)} · {l.description} ·{" "}
+                        <Typography.Text
+                          strong
+                          type={l.amount < 0 ? "danger" : "success"}
+                        >
+                          {signedRp(l.amount)}
+                        </Typography.Text>
+                      </span>
+                    ) : null;
+                  })}
+                </Flex>
+                <Button size="small" onClick={() => startCancelOut(ids)}>
+                  {t("recon.offsetAccept", "Set aside together")}
+                </Button>
+              </Flex>
+            ))}
+          </Flex>
+        </Card>
+      )}
+
       <Card size="small" title={t("recon.statementLines", "Statement lines")}>
         <ProTable<StatementLineRec>
           lazy
           rowKey="id"
           dataSource={lines}
+          selectable={!closed}
+          extra={(selected: StatementLineRec[]) => {
+            const open = selected.filter((l) => l.status === "UNMATCHED");
+            if (open.length < 2) return null;
+            const sum = open.reduce((a, l) => a + l.amount, 0);
+            return (
+              <Tooltip
+                title={
+                  sum === 0
+                    ? undefined
+                    : t(
+                        "recon.offsetNotZero",
+                        "The ticked lines add up to {{sum}}, not zero.",
+                        { sum: signedRp(sum) },
+                      )
+                }
+              >
+                <Button
+                  disabled={sum !== 0}
+                  onClick={() => startCancelOut(open.map((l) => l.id))}
+                >
+                  {t("recon.offsetManual", "Cancel out ({{n}})", {
+                    n: open.length,
+                  })}
+                </Button>
+              </Tooltip>
+            );
+          }}
           searchPlaceholder={t(
             "recon.searchLines",
             "Search a description or an amount",
@@ -778,7 +872,7 @@ export function MonthlyReconciliation({
                       size="small"
                       onClick={() => {
                         setIgnoreNote("");
-                        setIgnoring(l.id);
+                        setIgnoring([l.id]);
                       }}
                     >
                       {t("recon.ignore", "Set aside")}
@@ -787,7 +881,24 @@ export function MonthlyReconciliation({
                 ) : l.status === "SUGGESTED" ? null : (
                   <Button
                     size="small"
-                    onClick={() => mutate((d) => unmatchLine(d, l.id))}
+                    onClick={() =>
+                      mutate((d) => {
+                        // Lines set aside TOGETHER come back together: the
+                        // same note, naming this line (2026-12-03).
+                        const group =
+                          l.status === "IGNORED" &&
+                          l.note !== undefined &&
+                          l.note.includes(`#${l.lineNo}`)
+                            ? lines
+                                .filter(
+                                  (x) =>
+                                    x.status === "IGNORED" && x.note === l.note,
+                                )
+                                .map((x) => x.id)
+                            : [l.id];
+                        for (const id of group) unmatchLine(d, id);
+                      })
+                    }
                   >
                     {t("recon.undo", "Undo")}
                   </Button>
@@ -1018,13 +1129,21 @@ export function MonthlyReconciliation({
 
       <Modal
         open={ignoring !== undefined}
-        title={t("recon.ignoreTitle", "Set this line aside")}
+        title={
+          (ignoring?.length ?? 0) > 1
+            ? t("recon.offsetTitle", "Set {{n}} lines aside together", {
+                n: ignoring?.length ?? 0,
+              })
+            : t("recon.ignoreTitle", "Set this line aside")
+        }
         okText={t("recon.ignore", "Set aside")}
         okButtonProps={{ disabled: ignoreNote.trim() === "" }}
         onCancel={() => setIgnoring(undefined)}
         onOk={() => {
           if (ignoring === undefined) return;
-          mutate((d) => ignoreLine(d, ignoring, ignoreNote));
+          mutate((d) => {
+            for (const id of ignoring) ignoreLine(d, id, ignoreNote);
+          });
           setIgnoring(undefined);
         }}
         destroyOnHidden

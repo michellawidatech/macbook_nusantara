@@ -366,3 +366,77 @@ export function matchStatement(
     .map((m) => m.key);
   return { matched, suggestions, bankOnly, posOnly };
 }
+
+/**
+ * Statement lines that cancel each other out (owner, 2026-12-03): money in
+ * and the same money back out within a few days — a customer's ongkir passed
+ * on to whoever paid the courier, a transfer sent twice by mistake and
+ * refunded in one. The shop's money did not move, so the POS needs none of
+ * them; they are set aside together with one note.
+ *
+ * A group is one line against 1–4 lines of the opposite sign, every line
+ * within `DATE_SHIFT_DAYS` of the first, summing to exactly zero. Pairs are
+ * found first (a single opposite amount, nearest day first), then one line
+ * against several. Each line is in at most one group. These are SUGGESTIONS
+ * only — two unrelated movements can cancel by coincidence, and a person
+ * says which.
+ */
+export function offsettingGroups(
+  lines: readonly BankLine[],
+): readonly (readonly string[])[] {
+  const sorted = [...lines]
+    .filter((l) => l.amount !== 0)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  const used = new Set<string>();
+  const groups: string[][] = [];
+  const near = (a: BankLine, b: BankLine) =>
+    daysApart(a.date, b.date) <= DATE_SHIFT_DAYS;
+
+  // 1. One against one.
+  for (const a of sorted) {
+    if (used.has(a.id)) continue;
+    const b = sorted
+      .filter((x) => !used.has(x.id) && x.id !== a.id && x.amount === -a.amount)
+      .filter((x) => near(a, x))
+      .sort((x, y) => daysApart(a.date, x.date) - daysApart(a.date, y.date))[0];
+    if (b === undefined) continue;
+    used.add(a.id);
+    used.add(b.id);
+    groups.push([a.id, b.id]);
+  }
+
+  // 2. One against several (2–4) of the other sign.
+  for (const a of sorted) {
+    if (used.has(a.id)) continue;
+    const pool = sorted
+      .filter(
+        (x) =>
+          !used.has(x.id) &&
+          x.id !== a.id &&
+          Math.sign(x.amount) === -Math.sign(a.amount) &&
+          Math.abs(x.amount) < Math.abs(a.amount) &&
+          near(a, x),
+      )
+      .slice(0, 12);
+    const target = -a.amount;
+    let found: BankLine[] | undefined;
+    const pick = (from: number, chosen: BankLine[], sum: number) => {
+      if (found) return;
+      if (chosen.length >= 2 && sum === target) {
+        found = [...chosen];
+        return;
+      }
+      if (chosen.length === 4) return;
+      for (let i = from; i < pool.length; i += 1) {
+        const next = pool[i]!;
+        if (Math.abs(sum + next.amount) > Math.abs(target)) continue;
+        pick(i + 1, [...chosen, next], sum + next.amount);
+      }
+    };
+    pick(0, [], 0);
+    if (found === undefined) continue;
+    for (const x of [a, ...found]) used.add(x.id);
+    groups.push([a, ...found].map((x) => x.id));
+  }
+  return groups;
+}
