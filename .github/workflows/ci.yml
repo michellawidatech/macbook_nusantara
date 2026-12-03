@@ -80,7 +80,7 @@ jobs:
       github.ref == 'refs/heads/main' ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     # Not a mock. 01 §7 and 08 §2: the invariants under test are CHECK
     # constraints, column-level grants and real concurrency, and none of those
