@@ -174,6 +174,17 @@ const run = (tool: string, args: Record<string, unknown>) =>
 
 type Row = Record<string, unknown>;
 
+describe("every photo of a unit is sent (owner, 2026-12-03)", () => {
+  it("find_unit_photos and unit_photos hand back all nine, not three", async () => {
+    const serial = await unit({ sku: "air_m2", price: 11_000_000n, photos: 9 });
+    const all = Array.from({ length: 9 }, (_, i) => `ph_${serial}_${i}`);
+    const found = await run("find_unit_photos", { query: "air m2" });
+    expect(found["photoIds"]).toEqual(all);
+    const own = await run("unit_photos", { serial });
+    expect(own["photoIds"]).toEqual(all);
+  });
+});
+
 describe("find_unit_photos with another — a different unit of the same model", () => {
   it("leaves out the unit whose photos this chat already has", async () => {
     const first = await unit({ sku: "air_m2", price: 11_000_000n, photos: 2 });

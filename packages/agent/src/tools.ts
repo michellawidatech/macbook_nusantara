@@ -2552,8 +2552,13 @@ async function checkSerial(
   };
 }
 
-/** How many photos one answer may carry. Three is a listing, ten is a folder. */
-export const MAX_UNIT_PHOTOS = 3;
+/**
+ * How many photos one answer may carry: every photo QC took of the unit
+ * (owner, 2026-12-03: *"sending photo supposed to be able to send all the
+ * photo of a unit"* — it was 3, while QC takes 6–9 and up to 14). The cap
+ * only stops a runaway folder.
+ */
+export const MAX_UNIT_PHOTOS = 20;
 
 /**
  * The photo handles for one unit.
@@ -3396,7 +3401,7 @@ async function serialsSentTo(
   }
 }
 
-/** A unit's own photo handles, first MAX_UNIT_PHOTOS. */
+/** A unit's own photo handles — all of them, up to MAX_UNIT_PHOTOS. */
 async function photoIdsOf(db: PrismaClient, serial: string): Promise<string[]> {
   const notes = await db.unitNote.findMany({
     where: { unit: { serial } },
