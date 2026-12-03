@@ -189,6 +189,10 @@ export const id: Record<string, string> = {
   "chat.category.all": "Semua",
   "chat.category.filter": "Saring chat menurut kategori",
   "chat.category.noneInFilter": "Tidak ada chat di kategori ini.",
+  "chat.search.none": "Tidak ada chat dengan nama atau nomor itu.",
+  "chat.search.placeholder": "Cari nama atau nomor HP",
+  "chat.search.placeholderIg": "Cari nama atau @username",
+  "chat.search.label": "Cari chat",
   "chat.wait.botFailed": "Bot gagal membalas — diteruskan ke Anda",
   "chat.wait.botOff": "Perlu dibalas · AI dimatikan untuk chat ini",
   "chat.wait.staffActive":

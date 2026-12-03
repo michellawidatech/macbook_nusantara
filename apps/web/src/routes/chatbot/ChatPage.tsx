@@ -89,6 +89,7 @@ import {
   PaperClipOutlined,
   PictureOutlined,
   RobotOutlined,
+  SearchOutlined,
   SendOutlined,
   ThunderboltOutlined,
   WarningOutlined,
@@ -381,6 +382,8 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
     asString,
   );
   /** The other inbox: the list starts over, and so does the auto-pick. */
+  // The list's search box (owner, 2026-12-03): name, number or @username.
+  const [threadQuery, setThreadQuery] = useState("");
   const switchChannel = (next: InboxChannel) => {
     if (next === channel) return;
     setChannel(next);
@@ -975,6 +978,19 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
             },
           ]}
         />
+        <Input
+          allowClear
+          value={threadQuery}
+          onChange={(e) => setThreadQuery(e.target.value)}
+          prefix={<SearchOutlined />}
+          placeholder={
+            channel === "instagram"
+              ? t("chat.search.placeholderIg", "Search name or @username")
+              : t("chat.search.placeholder", "Search name or phone number")
+          }
+          aria-label={t("chat.search.label", "Search chats")}
+          style={{ marginTop: 8 }}
+        />
       </div>
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         <ThreadList
@@ -983,6 +999,7 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
           loading={loading}
           onPick={(phone) => onPick(phone)}
           channel={channel}
+          query={threadQuery}
         />
       </div>
     </Card>

@@ -16,6 +16,9 @@
  * An Instagram thread (2026-11-16) is called by its @username and its second
  * line says Instagram: its key (`ig:<IGSID>`) is an address, not a number
  * anybody could ring, and is never shown as one.
+ *
+ * The search box above the list (owner, 2026-12-03) narrows it by account
+ * name, telephone number or Instagram @username — `threadMatches`.
  */
 import { useState } from "react";
 import {
@@ -72,6 +75,42 @@ export function threadName(
   return realName(t.displayName) ?? realName(t.name) ?? t.phone;
 }
 
+/** Digits only, a leading `0` or a bare `8…` read as Indonesia's `62`. */
+function phoneDigits(s: string): string {
+  const d = s.replace(/\D/g, "");
+  if (d.startsWith("0")) return `62${d.slice(1)}`;
+  if (d.startsWith("8")) return `62${d}`;
+  return d;
+}
+
+/**
+ * Does this thread answer the search box (owner, 2026-12-03)? Any of its
+ * names — the shop's, the one they told the bot, Meta's, the Instagram
+ * @username — contains the words typed, or its number contains the digits
+ * typed however they were spelt (`0812…`, `+62 812…`, `812…`). An `ig:` key
+ * is never matched as a number. Empty matches everything.
+ */
+export function threadMatches(
+  t: Pick<InboxThread, "displayName" | "name" | "phone"> & {
+    username?: string | null;
+  },
+  query: string,
+): boolean {
+  const q = query.trim().toLowerCase().replace(/^@/, "");
+  if (q === "") return true;
+  const names = [t.displayName, t.name, t.username]
+    .filter((n): n is string => typeof n === "string")
+    .map((n) => n.toLowerCase());
+  if (names.some((n) => n.includes(q))) return true;
+  if (isInstagramKey(t.phone)) return false;
+  const digits = q.replace(/\D/g, "");
+  // A name with a digit or two in it is not a phone search.
+  if (digits.length < 3 || digits.length < q.replace(/[\s+()-]/g, "").length)
+    return false;
+  const phone = t.phone.replace(/\D/g, "");
+  return phone.includes(digits) || phone.includes(phoneDigits(digits));
+}
+
 /**
  * The line under an Instagram thread's name: the person's name when the
  * @username is the headline, else just the channel.
@@ -90,6 +129,8 @@ export interface ThreadListProps {
   onPick: (phone: string) => void;
   /** Which inbox this is — only the empty-list sentence differs. */
   channel?: InboxChannel;
+  /** The search box's text (2026-12-03); empty shows every chat. */
+  query?: string;
 }
 
 export function ThreadList({
@@ -98,6 +139,7 @@ export function ThreadList({
   loading,
   onPick,
   channel = "whatsapp",
+  query = "",
 }: ThreadListProps) {
   const { t } = useTranslation();
   const [filter, setFilter] = useState<ChatCategory | null>(null);
@@ -135,15 +177,19 @@ export function ThreadList({
       />
     );
 
-  const counts = categoryCounts(threads);
+  const searching = query.trim() !== "";
+  const found = searching
+    ? threads.filter((c) => threadMatches(c, query))
+    : threads;
+  const counts = categoryCounts(found);
   // A chosen category stays offered while it is chosen, even emptied by a
   // refresh, or there would be no chip to press to undo it.
   const chips = CATEGORY_ORDER.filter(
     (c) => (counts.get(c) ?? 0) > 0 || c === filter,
   );
   const shown = filter
-    ? threads.filter((c) => threadCategories(c).includes(filter))
-    : threads;
+    ? found.filter((c) => threadCategories(c).includes(filter))
+    : found;
 
   return (
     <nav aria-label={t("chat.recentChats", "Recent chats")}>
@@ -163,7 +209,7 @@ export function ThreadList({
             onChange={() => setFilter(null)}
             data-filter="all"
           >
-            {t("chat.category.all", "All")} ({threads.length})
+            {t("chat.category.all", "All")} ({found.length})
           </Tag.CheckableTag>
           {chips.map((c) => (
             <Tag.CheckableTag
@@ -181,10 +227,11 @@ export function ThreadList({
       {shown.length === 0 && (
         <Empty
           style={{ padding: 24 }}
-          description={t(
-            "chat.category.noneInFilter",
-            "No chats in this category.",
-          )}
+          description={
+            searching && found.length === 0
+              ? t("chat.search.none", "No chat matches that name or number.")
+              : t("chat.category.noneInFilter", "No chats in this category.")
+          }
         />
       )}
       {shown.map((c) => {
