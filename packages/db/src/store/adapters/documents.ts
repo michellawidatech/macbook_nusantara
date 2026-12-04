@@ -45,7 +45,8 @@ import {
   refuseEdit,
   refuseRemoval,
 } from "../context.js";
-import { stampOf } from "../scope.js";
+import { CHATBOT_STORE } from "../../stores.js";
+import { scopeWhere, stampOf } from "../scope.js";
 import { releaseReconciliationRefs } from "./reconciliation.js";
 
 const byId = (keys?: readonly string[]) =>
@@ -91,6 +92,7 @@ async function syncPoItems(ctx: WriteContext, po: Po): Promise<void> {
   const skus = await tx.sku.findMany({
     where: {
       id: { in: po.items.map((i) => i.skuId).filter((s) => s !== "") },
+      storeId: ctx.store,
     },
     select: { id: true, name: true, variantLabel: true },
   });
@@ -228,7 +230,7 @@ function linkReturnLater(
 ): void {
   ctx.later.push(async () => {
     const ret = await ctx.tx.unitReturn.findUnique({
-      where: { id: returnId },
+      where: { id: returnId, storeId: ctx.store },
       select: { kind: true },
     });
     if (ret === null || ret.kind !== "SUPPLIER") {
@@ -334,7 +336,7 @@ async function syncPoPayments(ctx: WriteContext, po: Po): Promise<void> {
 async function cancelPo(ctx: WriteContext, id: string): Promise<void> {
   const { tx } = ctx;
   const po = await tx.purchaseOrder.findUnique({
-    where: { id },
+    where: { id, storeId: ctx.store },
     select: { status: true },
   });
   if (po === null || po.status === "BATAL") return;
@@ -363,6 +365,7 @@ async function cancelPo(ctx: WriteContext, id: string): Promise<void> {
   ctx.later.push(async () => {
     const left = await tx.unit.findMany({
       where: {
+        storeId: ctx.store,
         archivedAt: null,
         OR: [{ purchaseOrderId: id }, { poItem: { poId: id } }],
       },
@@ -387,10 +390,14 @@ async function cancelPo(ctx: WriteContext, id: string): Promise<void> {
 
 export const pos: Adapter<"pos"> = {
   collection: "pos",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.purchaseOrder.findMany({
       // A cancelled invoice is a deleted one, as far as any screen knows.
-      where: { ...byId(keys), status: { not: "BATAL" } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "pos"),
+        status: { not: "BATAL" },
+      },
       orderBy: [{ orderedAt: "desc" }, { code: "desc" }],
       include: {
         items: {
@@ -479,7 +486,7 @@ export const pos: Adapter<"pos"> = {
         r.base === undefined
           ? null
           : await tx.purchaseOrder.findUnique({
-              where: { id: n.id },
+              where: { id: n.id, storeId: ctx.store },
               select: { receivedAt: true },
             });
       const data = {
@@ -542,9 +549,9 @@ export const pos: Adapter<"pos"> = {
  */
 export const customerPurchases: Adapter<"customerPurchases"> = {
   collection: "customerPurchases",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.customerPurchase.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "customerPurchases") },
       orderBy: [{ at: "desc" }, { id: "asc" }],
       include: {
         items: {
@@ -655,9 +662,9 @@ export const customerPurchases: Adapter<"customerPurchases"> = {
 
 export const deposits: Adapter<"deposits"> = {
   collection: "deposits",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.supplierDeposit.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "deposits") },
       orderBy: [{ at: "desc" }, { id: "asc" }],
       include: {
         method: { select: { code: true } },
@@ -800,7 +807,7 @@ async function syncHoldMoney(
       voidedAt: null,
     };
     const had = await tx.payment.findUnique({
-      where: { id: row.id },
+      where: { id: row.id, storeId: ctx.store },
       select: { reservationId: true, orderId: true },
     });
     if (had !== null) {
@@ -832,7 +839,7 @@ async function syncHoldMoney(
   };
   const voidRow = async (id: string) => {
     const had = await tx.payment.findUnique({
-      where: { id },
+      where: { id, storeId: ctx.store },
       select: { reservationId: true, orderId: true, voidedAt: true },
     });
     if (had === null || had.reservationId !== n.id || had.voidedAt !== null)
@@ -876,7 +883,9 @@ async function syncHoldMoney(
  * reserved for has to be told. When they have a chat thread, a colleague gets
  * the task — `Perlu kabari — {unit} sudah terjual ke pembeli lain` — in the
  * same transaction as the sale. Run from `ctx.later`, after the order and the
- * ledger rows this commit carries are written.
+ * ledger rows this commit carries are written. Gading Serpong's alone: the
+ * chat threads are its chatbot's, and a task there naming another store's
+ * unit would show that store's stock in Gading Serpong.
  */
 async function tellSoldOver(
   ctx: WriteContext,
@@ -884,6 +893,7 @@ async function tellSoldOver(
   unitIds: readonly string[],
 ): Promise<void> {
   const { tx } = ctx;
+  if (ctx.store !== CHATBOT_STORE) return;
   if (hold.phone === null || hold.phone.trim() === "" || unitIds.length === 0)
     return;
   const from = hold.phone.trim().replace(/^\+/, "");
@@ -895,6 +905,7 @@ async function tellSoldOver(
   const sold = await tx.unit.findMany({
     where: {
       id: { in: [...unitIds] },
+      storeId: ctx.store,
       status: "TERJUAL",
       soldOrderItem: {
         order: {
@@ -912,7 +923,7 @@ async function tellSoldOver(
     const unit = [u.sku.name, u.sku.variantLabel].filter(Boolean).join(" ");
     const summary = `Perlu kabari — ${unit} sudah terjual ke pembeli lain`;
     const customer = await tx.customer.findFirst({
-      where: { phone: { in: [from, `+${from}`] } },
+      where: { phone: { in: [from, `+${from}`] }, storeId: ctx.store },
       select: { id: true },
     });
     const common = {
@@ -948,10 +959,11 @@ async function tellSoldOver(
  * promises "an Air M2 8/256", and which one goes out is picked at the till).
  */
 async function reservationLine(
-  tx: WriteContext["tx"],
+  ctx: WriteContext,
   reservationId: string,
   item: { readonly serial?: string; readonly skuId?: string },
 ): Promise<{ unitId: string | null; skuId: string }> {
+  const { tx } = ctx;
   if ((item.serial === undefined) === (item.skuId === undefined)) {
     throw new StoreValidationError(
       "Item reservasi harus menyebut satu unit atau satu produk.",
@@ -961,7 +973,7 @@ async function reservationLine(
   }
   if (item.serial !== undefined) {
     const unit = await tx.unit.findFirst({
-      where: { serial: item.serial, archivedAt: null },
+      where: { serial: item.serial, storeId: ctx.store, archivedAt: null },
       select: { id: true, skuId: true },
     });
     if (unit === null) {
@@ -974,7 +986,7 @@ async function reservationLine(
     return { unitId: unit.id, skuId: unit.skuId };
   }
   const sku = await tx.sku.findUnique({
-    where: { id: item.skuId },
+    where: { id: item.skuId, storeId: ctx.store },
     select: { id: true, archived: true },
   });
   if (sku === null || sku.archived) {
@@ -989,9 +1001,9 @@ async function reservationLine(
 
 export const reservations: Adapter<"reservations"> = {
   collection: "reservations",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.reservation.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "reservations") },
       orderBy: [{ createdAt: "desc" }, { code: "desc" }],
       include: {
         items: {
@@ -1069,7 +1081,7 @@ export const reservations: Adapter<"reservations"> = {
         n.customerId === ""
           ? null
           : await tx.customer.findUnique({
-              where: { id: n.customerId },
+              where: { id: n.customerId, storeId: ctx.store },
               select: { name: true, phone: true },
             });
       const data = {
@@ -1103,7 +1115,7 @@ export const reservations: Adapter<"reservations"> = {
         const left = new Map(existing.map((i) => [i.id, i]));
         for (const [sortOrder, item] of n.items.entries()) {
           const line = {
-            ...(await reservationLine(tx, n.id, item)),
+            ...(await reservationLine(ctx, n.id, item)),
             qty: 1,
             sortOrder,
             removedAt: null,
@@ -1346,7 +1358,7 @@ async function syncCountedLines(ctx: WriteContext, sale: Sale): Promise<void> {
   const left = new Set(existing.map((i) => i.id));
   const lines = sale.lines ?? [];
   const skus = await tx.sku.findMany({
-    where: { id: { in: lines.map((l) => l.skuId) } },
+    where: { id: { in: lines.map((l) => l.skuId) }, storeId: ctx.store },
     select: { id: true, name: true, variantLabel: true },
   });
   const skuOf = new Map(skus.map((s) => [s.id, s]));
@@ -1551,7 +1563,7 @@ async function adoptDp(
       sale.id,
     );
   const dp = await tx.payment.findUnique({
-    where: { id: paymentId },
+    where: { id: paymentId, storeId: ctx.store },
     select: {
       reservationId: true,
       orderId: true,
@@ -1669,7 +1681,7 @@ async function syncOrderAdjustments(
 async function cancelSale(ctx: WriteContext, id: string): Promise<void> {
   const { tx } = ctx;
   const order = await tx.order.findUnique({
-    where: { id },
+    where: { id, storeId: ctx.store },
     select: {
       id: true,
       code: true,
@@ -1823,6 +1835,7 @@ async function restoreUnitOffSale(
   if (unit.status === "DIRESERVASI") {
     const holds = await tx.reservation.findMany({
       where: {
+        storeId: ctx.store,
         status: "SELESAI",
         items: { some: { unitId, removedAt: null } },
       },
@@ -1840,11 +1853,15 @@ async function restoreUnitOffSale(
 
 export const orders: Adapter<"orders"> = {
   collection: "orders",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.order.findMany({
       // A deleted sale (`cancelSale`) is projected nowhere — the browser
       // removed it, and every screen reads the projection.
-      where: { ...byId(keys), status: { not: "BATAL" } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "orders"),
+        status: { not: "BATAL" },
+      },
       orderBy: [{ ts: "desc" }, { code: "desc" }],
       include: {
         items: {
@@ -2013,7 +2030,11 @@ export const orders: Adapter<"orders"> = {
       }
 
       const unitRows = await tx.unit.findMany({
-        where: { serial: { in: n.serials }, archivedAt: null },
+        where: {
+          serial: { in: n.serials },
+          storeId: ctx.store,
+          archivedAt: null,
+        },
         select: {
           id: true,
           serial: true,
@@ -2087,7 +2108,7 @@ export const orders: Adapter<"orders"> = {
         n.customerId === null
           ? null
           : await tx.customer.findUnique({
-              where: { id: n.customerId },
+              where: { id: n.customerId, storeId: ctx.store },
               select: { name: true, phone: true },
             });
       const data = {
@@ -2132,9 +2153,10 @@ export const orders: Adapter<"orders"> = {
         // Chatbot v2: a sale ends the customer's 🔥 lead (owner, 2026-10-14:
         // "it will clear at sale"). Their WhatsApp thread is keyed by the
         // bare digits of the number on the order; nothing happens for a
-        // customer who never wrote in.
+        // customer who never wrote in. The chatbot is Gading Serpong's, and
+        // so are its leads: another store's sale leaves them alone.
         const waId = customer?.phone?.replace(/\D/g, "") ?? "";
-        if (waId) {
+        if (waId && ctx.store === CHATBOT_STORE) {
           await tx.waThreadMemory.updateMany({
             where: { from: waId },
             data: { leadClearedAt: ctx.now },
@@ -2251,9 +2273,13 @@ export const orders: Adapter<"orders"> = {
 
 export const returns: Adapter<"returns"> = {
   collection: "returns",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.unitReturn.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "returns"),
+        unit: { archivedAt: null },
+      },
       orderBy: [{ date: "desc" }, { code: "desc" }],
       include: {
         unit: { select: { serial: true } },
@@ -2463,9 +2489,13 @@ async function syncScope<T extends string>(
 
 export const opnames: Adapter<"opnames"> = {
   collection: "opnames",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.opnameSession.findMany({
-      where: { ...byId(keys), NOT: { status: "BATAL" } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "opnames"),
+        NOT: { status: "BATAL" },
+      },
       orderBy: [{ startedAt: "desc" }, { code: "desc" }],
       include: {
         scopeLocations: {
@@ -2542,7 +2572,7 @@ export const opnames: Adapter<"opnames"> = {
         // A draft count is cancelled, not deleted — the owner decision left
         // open on 2026-09-01, taken the soft way (docs/store-on-postgres.md).
         const session = await tx.opnameSession.findUnique({
-          where: { id: r.key },
+          where: { id: r.key, storeId: ctx.store },
           select: { status: true },
         });
         if (session === null) continue;
@@ -2565,7 +2595,7 @@ export const opnames: Adapter<"opnames"> = {
         r.base === undefined
           ? null
           : await tx.opnameSession.findUnique({
-              where: { id: n.id },
+              where: { id: n.id, storeId: ctx.store },
               select: { closedAt: true },
             });
       const data = {
@@ -2775,7 +2805,7 @@ function removeServiceFeesLater(
     const { tx } = ctx;
     if (feeIds.length > 0) {
       const paid = await tx.expense.findMany({
-        where: { serviceFeeId: { in: [...feeIds] } },
+        where: { serviceFeeId: { in: [...feeIds] }, storeId: ctx.store },
         select: { id: true, date: true },
       });
       const until = booksClosedUntil();
@@ -2820,7 +2850,7 @@ function syncFeeExpenseLater(
 ): void {
   ctx.later.push(async () => {
     const e = await ctx.tx.expense.findUnique({
-      where: { serviceFeeId: feeId },
+      where: { serviceFeeId: feeId, storeId: ctx.store },
       select: { id: true, amount: true },
     });
     if (e === null || e.amount === amount) return;
@@ -2834,7 +2864,7 @@ async function removeServiceVisit(
   id: string,
 ): Promise<void> {
   const visit = await ctx.tx.serviceVisit.findUnique({
-    where: { id },
+    where: { id, storeId: ctx.store },
     select: { openedAt: true, fees: { select: { id: true, at: true } } },
   });
   if (visit === null) return;
@@ -2851,9 +2881,13 @@ async function removeServiceVisit(
 
 export const services: Adapter<"services"> = {
   collection: "services",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.serviceVisit.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "services"),
+        unit: { archivedAt: null },
+      },
       orderBy: [{ openedAt: "desc" }, { id: "asc" }],
       include: {
         unit: { select: { serial: true } },
@@ -2971,9 +3005,9 @@ export const services: Adapter<"services"> = {
 
 export const settlements: Adapter<"settlements"> = {
   collection: "settlements",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.settlement.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "settlements") },
       orderBy: [{ at: "desc" }, { id: "asc" }],
       include: {
         staff: { select: { name: true } },
@@ -3070,9 +3104,9 @@ export const settlements: Adapter<"settlements"> = {
 
 export const paymentLog: Adapter<"paymentLog"> = {
   collection: "paymentLog",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.paymentLog.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "paymentLog") },
       orderBy: [{ at: "asc" }, { id: "asc" }],
       include: { staff: { select: { name: true } } },
     });
@@ -3108,14 +3142,15 @@ export const paymentLog: Adapter<"paymentLog"> = {
       if (n === undefined) throw refuseRemoval("paymentLog", r.key);
       if (r.base !== undefined) throw refuseEdit("paymentLog", r.key);
       const payment = await tx.payment.findUnique({
-        where: { id: n.paymentId },
+        where: { id: n.paymentId, storeId: ctx.store },
         select: { id: true },
       });
       if (payment === null) {
         // A sale recorded before payments were a list has one IMPLIED payment
         // (`legacyPayments` in lib/salePayments.ts, id `<order>-legacy`). An
         // edit that removed it names a payment no row ever held; the row is
-        // written now, already voided, so the log can point at it.
+        // written now, already voided, so the log can point at it. The sale
+        // is this store's: `<order>-legacy` is no row the gate can see.
         const orderId = n.paymentId.endsWith("-legacy")
           ? n.paymentId.slice(0, -"-legacy".length)
           : undefined;
@@ -3123,7 +3158,7 @@ export const paymentLog: Adapter<"paymentLog"> = {
           orderId === undefined
             ? null
             : await tx.order.findUnique({
-                where: { id: orderId },
+                where: { id: orderId, storeId: ctx.store },
                 select: { id: true, payMethodId: true, total: true },
               });
         if (order === null) {
@@ -3172,9 +3207,9 @@ export const paymentLog: Adapter<"paymentLog"> = {
 
 export const settlementLog: Adapter<"settlementLog"> = {
   collection: "settlementLog",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.settlementLog.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "settlementLog") },
       orderBy: [{ at: "asc" }, { id: "asc" }],
       include: { staff: { select: { name: true } } },
     });

@@ -32,7 +32,7 @@ import {
   refuseRemoval,
   sameApartFrom,
 } from "../context.js";
-import { stampOf } from "../scope.js";
+import { scopeWhere, stampOf } from "../scope.js";
 
 const byId = (keys?: readonly string[]) =>
   keys === undefined ? {} : { id: { in: [...keys] } };
@@ -62,7 +62,7 @@ async function correctMove(
     );
   }
   await ctx.tx.stockMove.update({
-    where: { id: next.id },
+    where: { id: next.id, storeId: ctx.store },
     data: {
       at: instantOf(next.at),
       reasonId: next.reasonId ?? null,
@@ -74,9 +74,9 @@ async function correctMove(
 
 export const stockMoves: Adapter<"stockMoves"> = {
   collection: "stockMoves",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.stockMove.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "stockMoves") },
       orderBy: [{ at: "asc" }, { id: "asc" }],
       include: { staff: { select: { name: true } } },
     });
@@ -120,6 +120,8 @@ export const stockMoves: Adapter<"stockMoves"> = {
       fresh.push(r.next);
     }
     if (undone.length > 0) {
+      // Every id is a key of the changeset, which the commit's gate has
+      // already refused if it named a move of the other store.
       const ids = undone.map((m) => m.id);
       const [res] = await tx.$queryRaw<{ n: number }[]>`
         SELECT stock_move_drop_adjustment(${ids}::text[]) AS n`;
@@ -133,7 +135,7 @@ export const stockMoves: Adapter<"stockMoves"> = {
     // Counted variants only.
     const skuIds = [...new Set([...fresh, ...undone].map((m) => m.skuId))];
     const skus = await tx.sku.findMany({
-      where: { id: { in: skuIds } },
+      where: { id: { in: skuIds }, storeId: ctx.store },
       select: {
         id: true,
         code: true,
@@ -231,7 +233,7 @@ export const stockMoves: Adapter<"stockMoves"> = {
       ].map((k) => k.split(" ") as [string, string]);
       for (const [skuId, locationId] of pairs) {
         const held = await tx.stockMove.aggregate({
-          where: { skuId, locationId },
+          where: { skuId, locationId, storeId: ctx.store },
           _sum: { qty: true },
         });
         if ((held._sum.qty ?? 0) < 0) {

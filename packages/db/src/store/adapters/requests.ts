@@ -13,10 +13,16 @@
  *   thread is a replacement, and any other `cancelledAt` is a person's no.
  * - `dpProofAt` — the thread has a `Perlu verifikasi DP` task raised or
  *   refreshed since the request was filed: the customer says they paid.
+ *
+ * The chatbot's, so projected in Gading Serpong alone (`visibleIn`); the
+ * units its items name are read from Gading Serpong's stock, as every
+ * chatbot read of a store's table is.
  */
 import { DP_PROOF_PREFIX } from "../../reservationRequests.js";
+import { CHATBOT_STORE } from "../../stores.js";
 import { type Adapter, isoOf, optionalIso } from "../context.js";
 import { StoreValidationError } from "../errors.js";
+import { scopeWhere } from "../scope.js";
 
 const readOnly = async () => {
   throw new StoreValidationError(
@@ -26,12 +32,16 @@ const readOnly = async () => {
 
 export const reservationRequests: Adapter<"reservationRequests"> = {
   collection: "reservationRequests",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.reservationProposal.findMany({
-      where: keys === undefined ? {} : { id: { in: [...keys] } },
+      where: {
+        ...scopeWhere(ctx, "reservationRequests"),
+        ...(keys === undefined ? {} : { id: { in: [...keys] } }),
+      },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       include: {
         items: {
+          where: { unit: { storeId: CHATBOT_STORE } },
           orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
           include: { unit: { select: { serial: true } } },
         },

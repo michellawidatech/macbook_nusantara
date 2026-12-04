@@ -8,7 +8,9 @@
  *     issued and two commits never interleave — and refuse a changeset that
  *     names a row of the other store (`assertChangesetInStore`);
  *  2. number the documents: every provisional code (`SI-2026/09-Tk3x9q2a`)
- *     gets the next real one from `next_doc_code`, everywhere it was written;
+ *     gets the next real one of the commit's store from `next_doc_code`
+ *     (`SI-2026/09-000094`, Pagedangan's `SI-PGD-2026/09-000001`),
+ *     everywhere it was written;
  *  3. lock the rows the changeset touches, and every unit an event names;
  *  4. on a till, refuse the commit if any row is no longer what the browser
  *     based its change on (409) — skipped for the B2Soft import, which only
@@ -38,6 +40,7 @@ import {
   type SingletonName,
 } from "@nusantara/store";
 import { Prisma, type PrismaClient, type Tx } from "../client.js";
+import { nextDocCode } from "../docCodes.js";
 import type { StoreKey } from "../stores.js";
 import { adapterOf } from "./adapters/index.js";
 import {
@@ -325,16 +328,22 @@ function renamesIn(plans: readonly Plan[]): Map<string, string> {
   return out;
 }
 
+/** The commit's store's units — a serial names one unit in each store. */
 async function verifyLedger(ctx: WriteContext): Promise<void> {
   const serials = new Set([...ctx.unitsWritten, ...ctx.ledgerAfter.keys()]);
   for (const s of ctx.archivedSerials) serials.delete(s);
   if (serials.size === 0) return;
   const units = await ctx.tx.unit.findMany({
-    where: { serial: { in: [...serials] }, archivedAt: null },
+    where: {
+      serial: { in: [...serials] },
+      storeId: ctx.store,
+      archivedAt: null,
+    },
     select: { id: true, serial: true, status: true, locationId: true },
   });
   const lasts = await lastEvents(
     ctx.tx,
+    ctx.store,
     units.map((u) => u.id),
   );
   for (const u of units) {
@@ -446,14 +455,12 @@ export async function commitStore(
         );
         for (const [from, to] of serialRenames) ctx.serialRenames.set(from, to);
 
-        // 2. Numbers.
+        // 2. Numbers — the store's own: Pagedangan's carry its mark.
         const codes: Record<string, string> = {};
         for (const code of provisional) {
           const prefix = PROVISIONAL_CODE.exec(code)?.[1];
           if (prefix === undefined) continue;
-          const [row] = await tx.$queryRaw<{ code: string }[]>`
-            SELECT next_doc_code(${prefix}) AS code`;
-          if (row !== undefined) codes[code] = row.code;
+          codes[code] = await nextDocCode(tx, prefix, ctx.store);
         }
         if (Object.keys(codes).length > 0) {
           for (const p of plans) {
@@ -496,7 +503,11 @@ export async function commitStore(
         ]);
         if (touchedSerials.size > 0) {
           const before = await tx.unit.findMany({
-            where: { serial: { in: [...touchedSerials] }, archivedAt: null },
+            where: {
+              serial: { in: [...touchedSerials] },
+              storeId: ctx.store,
+              archivedAt: null,
+            },
             select: { id: true, serial: true, status: true, locationId: true },
           });
           for (const u of before) {
