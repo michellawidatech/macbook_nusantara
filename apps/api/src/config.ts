@@ -7,6 +7,8 @@
  * that once already.
  */
 
+import { configuredStores, type StoreKey } from "@nusantara/db";
+
 export interface LoginLimitConfig {
   /** Failures allowed inside the window before the delay starts growing. */
   readonly maxAttempts: number;
@@ -79,13 +81,11 @@ export interface ApiConfig {
    */
   readonly igHumanAgent: boolean;
   /**
-   * Whether this install has a chatbot at all (2026-12-04). The second shop
-   * on the Mac mini (dashboard.macbooknusantara.com) runs the same release
-   * with `CHATBOT=off` in its api.env: no worker, no webhook, and the web
-   * app hides every chatbot screen because the session says so
-   * (`chatbot` on the staff answer). On unless switched off.
+   * The stores this server serves (2026-12-04, `@nusantara/db` stores.ts):
+   * `main` always, `store2` when `STORE2_DATABASE_URL` is set. A session may
+   * only be on one of these.
    */
-  readonly chatbot: boolean;
+  readonly stores: readonly StoreKey[];
 }
 
 const TWELVE_HOURS = 12 * 60 * 60 * 1000;
@@ -137,7 +137,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
           }
         : null,
     igHumanAgent: env["IG_HUMAN_AGENT"]?.trim() === "1",
-    chatbot: env["CHATBOT"]?.trim().toLowerCase() !== "off",
+    stores: configuredStores(env),
     chakra: env["CHAKRA_API_KEY"]?.trim()
       ? {
           apiKey: env["CHAKRA_API_KEY"].trim(),

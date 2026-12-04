@@ -38,6 +38,7 @@ import {
   SERVICE_ACCOUNT_USERNAMES,
   UNUSABLE_PASSWORD_HASH,
   type PrismaClient,
+  type StoreKey,
 } from "@nusantara/db";
 import {
   APPROVAL_ADMIN_USERNAME,
@@ -51,7 +52,13 @@ import type { AuthenticatedStaff } from "../auth/middleware.js";
 import type { LoginLimiter } from "../auth/rateLimit.js";
 
 export interface StaffRouterDeps {
+  /** The main store's database — where accounts live. */
   readonly db: PrismaClient;
+  /**
+   * Every store's database (2026-12-04): an account written here is copied
+   * into the others, whose rows name staff by foreign key.
+   */
+  readonly stores?: Partial<Record<StoreKey, PrismaClient>>;
   readonly logger: Logger;
   readonly limiter: LoginLimiter;
   /** Passed in so the mount says who may reach this (see routes/kontrol.ts). */
