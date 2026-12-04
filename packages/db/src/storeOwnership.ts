@@ -82,6 +82,7 @@ export const OWNERSHIP: { readonly [M in Prisma.ModelName]: Ownership } = {
   DiscountSku: child("discountId", "Discount"),
   Staff: account,
   StaffSession: account,
+  StaffStore: account,
   Shift: store,
   ReservationSource: master,
   Reservation: store,

@@ -43,21 +43,22 @@ model Location {
   active    Boolean
   sortOrder Int
 
-  purchaseOrders PurchaseOrder[]
-  units          Unit[]
-  unitEventsFrom UnitEvent[]           @relation("UnitEventFromLocation")
-  unitEventsTo   UnitEvent[]           @relation("UnitEventToLocation")
-  opnameSessions OpnameSession[]
-  orders         Order[]
-  shifts         Shift[]
-  racks          Rack[]
-  stockIns       StockIn[]
-  opnameScopes   OpnameScopeLocation[]
-  opnameSurplus  OpnameSurplus[]
-  serviceFrom    ServiceVisit[]        @relation("ServiceVisitFrom")
-  serviceTo      ServiceVisit[]        @relation("ServiceVisitTo")
-  staffDefaults  Staff[]               @relation("StaffDefaultLocation")
-  stockMoves     StockMove[]
+  purchaseOrders     PurchaseOrder[]
+  units              Unit[]
+  unitEventsFrom     UnitEvent[]           @relation("UnitEventFromLocation")
+  unitEventsTo       UnitEvent[]           @relation("UnitEventToLocation")
+  opnameSessions     OpnameSession[]
+  orders             Order[]
+  shifts             Shift[]
+  racks              Rack[]
+  stockIns           StockIn[]
+  opnameScopes       OpnameScopeLocation[]
+  opnameSurplus      OpnameSurplus[]
+  serviceFrom        ServiceVisit[]        @relation("ServiceVisitFrom")
+  serviceTo          ServiceVisit[]        @relation("ServiceVisitTo")
+  staffDefaults      Staff[]               @relation("StaffDefaultLocation")
+  staffStoreDefaults StaffStore[]
+  stockMoves         StockMove[]
 
   @@index([storeId])
 }
@@ -1289,6 +1290,7 @@ model Staff {
 
   defaultLocation Location? @relation("StaffDefaultLocation", fields: [defaultLocationId], references: [id], onDelete: Restrict)
 
+  storeAccess              StaffStore[]
   sessions                 StaffSession[]
   purchaseOrders           PurchaseOrder[]
   arrivalPhotos            ArrivalPhoto[]
@@ -2453,6 +2455,13 @@ model IgSettings {
 // ============================================================================
 // Enums (34)
 // ============================================================================
+
+/// What an account is in one store (2026-12-04): a SUPERADMIN has a row in
+/// every store; an ADMIN has one for each store they run.
+enum StoreRole {
+  SUPERADMIN
+  ADMIN
+}
 
 enum Role {
   OWNER
@@ -3888,4 +3897,23 @@ enum ChangeRequestStatus {
   /// The record changed after the request was made, or the change no longer
   /// fits; the requester asks again.
   STALE
+}
+
+/// An account's role in one store (2026-12-04). Finance and Approve are per
+/// store, per person. Replaces Staff.homeStore/stores/canManageStores and
+/// OWNER/STAFF, which stay written in step until a later release drops them.
+model StaffStore {
+  staffId           String
+  store             String
+  role              StoreRole
+  canApprove        Boolean   @default(false)
+  canViewFinance    Boolean   @default(false)
+  /// This account's default warehouse in this store (a Location of the same store).
+  defaultLocationId String?
+
+  staff           Staff     @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  defaultLocation Location? @relation(fields: [defaultLocationId], references: [id], onDelete: Restrict)
+
+  @@id([staffId, store])
+  @@index([store])
 }
