@@ -4,10 +4,15 @@
 #
 #   sudo -u _nusantara /opt/nusantara/current/ops/run accounts --owner ersen
 #   sudo -u _nusantara /opt/nusantara/current/ops/run staff \
-#     --username ersen --name 'Ersen' --role OWNER --initial
+#     --username yopi --name 'Yopi' --role ADMIN --store store2 --initial
+#   sudo -u _nusantara /opt/nusantara/current/ops/run staff --list
 #
-# `accounts` gives every salesperson a login on the shop's initial password;
-# `staff` creates or resets one account (a password on stdin, or --initial).
+# `accounts` gives every salesperson a login on the shop's initial password,
+# as an admin of their store, and makes --owner a superadmin of every store;
+# `staff` creates or resets one account (a password on stdin, or --initial)
+# and sets its role in a store: `--role SUPERADMIN|ADMIN [--store main|store2]
+# [--finance on|off] [--approve on|off]` (ADMIN needs --store; --approve on is
+# widatech's alone). `staff --list` prints every account's role per store.
 # Both force a new password at the next sign-in when they hand out the initial
 # one. `knowledge <file> --by ersen` loads the owner's answer sheet into the
 # chatbot (docs/chatbot-rag.md), and `chatbot` walks the whole WhatsApp path

@@ -1,11 +1,24 @@
 /**
- * /api/staff — the owner's account screen (owner ask 2026-09-18: "Ersen can
- * manage all the password account").
+ * /api/staff — the Account tab: the session store's people and their role
+ * there (owner ask 2026-09-18: "Ersen can manage all the password account";
+ * one database, two stores, 2026-12-04: "a role per store").
  *
- * List, create, edit, deactivate, and reset a password back to the shop's
- * initial one. Owner-only by the guard passed in at the mount (08 §9 puts
- * "staff management" on the owner's list), and server-side per endpoint: the
- * SPA hiding the tab is a courtesy.
+ * Every answer is about `req.store`. Anybody signed in reads the list — an
+ * admin sees its store's Account tab, read-only — and every write is a
+ * superadmin's (`requireSuperadmin`, per endpoint: the SPA hiding a button is
+ * a courtesy, never a control).
+ *
+ *  - `POST /`             a new person: ADMIN of this store, or SUPERADMIN of
+ *                         every store, on the shop's initial password.
+ *  - `PATCH /:id`         name, signed-in on/off.
+ *  - `PUT /:id/access`    role, Approve and Finance in this store — adds an
+ *                         existing account to it, too.
+ *  - `DELETE /:id/access` takes this store away.
+ *  - `POST /:id/reset-password` back to the initial password.
+ *
+ * Role and both switches live in `StaffStore` (packages/db/src/staffAccess.ts),
+ * audited per row as `StaffStore` `<staffId>:<store>`; the account itself
+ * (name, sign-in, password) stays `Staff`.
  *
  * What this router deliberately cannot do:
  *
@@ -15,31 +28,32 @@
  *    on each request — and keeps the history attributable.
  *  - **See or set anyone's password.** A reset puts the account back on the
  *    shop's initial password with `mustChangePassword`, so the person chooses
- *    their own at the next sign-in. The owner never learns it, and nothing here
- *    ever returns a hash.
+ *    their own at the next sign-in. Nothing here ever returns a hash.
  *  - **Touch a service account** (the chat agent, the system row, the B2Soft
- *    import's author). A password on one of those would be a login carrying the
- *    agent's authority; they are not even listed.
+ *    import's author). They have no store and are not even listed.
  *  - **Let anybody but `widatech` change who approves** (2026-11-13: "make a
- *    toggle where only I have access to change the access"). `canApprove` is
- *    who may commit an edit or a delete of money, and who decides everybody
- *    else's requests (routes/changeRequests.ts). An owner is no longer
- *    forced to approve, and an owner who is not that account cannot switch
- *    it on for themselves.
- *  - **Lock the shop out of itself.** The last active owner cannot be demoted
- *    or deactivated, and nobody can demote or deactivate themselves — the
- *    classic way a one-owner shop loses its only admin is one mis-tap.
+ *    toggle where only I have access to change the access"), in any store, by
+ *    any route — a new account, a switch, a promotion that would carry the
+ *    switch into the other store, a store taken away (auth/storeAccounts.ts).
+ *  - **Lock the shop out of itself.** Nobody demotes, deactivates or removes
+ *    themselves; the one asking is a superadmin, so one always remains.
  */
 
-import { Router, type RequestHandler } from "express";
+import { Router, type Request, type RequestHandler } from "express";
 import { z } from "zod";
 import {
+  accessOf,
   isServiceAccount,
-  STORES,
+  removeStoreAccess,
+  setStoreAccess,
   SERVICE_ACCOUNT_USERNAMES,
+  STORES,
+  StoreAccessError,
   UNUSABLE_PASSWORD_HASH,
   type PrismaClient,
+  type StoreAccess,
   type StoreKey,
+  type StoreRole,
 } from "@nusantara/db";
 import {
   APPROVAL_ADMIN_USERNAME,
@@ -51,138 +65,201 @@ import { ApiError, notFound } from "../errors.js";
 import { hashPassword } from "../auth/credentials.js";
 import type { AuthenticatedStaff } from "../auth/middleware.js";
 import type { LoginLimiter } from "../auth/rateLimit.js";
+import { approvalChanged, auditAccess } from "../auth/storeAccounts.js";
 
 export interface StaffRouterDeps {
-  /** The one database — accounts are global (2026-12-04). */
+  /** The one database — accounts are global, their roles per store. */
   readonly db: PrismaClient;
   readonly logger: Logger;
   readonly limiter: LoginLimiter;
-  /** Passed in so the mount says who may reach this (see routes/kontrol.ts). */
+  /** Passed in so the mount says who may write here (see routes/kontrol.ts). */
   readonly requireSuperadmin: RequestHandler;
 }
 
-const ROLES = ["OWNER", "STAFF"] as const;
-const STORE_KEYS = STORES.map((x) => x.key) as [StoreKey, ...StoreKey[]];
-const storesField = z
-  .array(z.enum(STORE_KEYS))
-  .min(1)
-  .transform((list) => STORE_KEYS.filter((k) => list.includes(k)));
+const ROLES = ["SUPERADMIN", "ADMIN"] as const;
 
-const createSchema = z.object({
-  username: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(USERNAME_PATTERN, "Nama pengguna tidak valid."),
-  name: z.string().trim().min(1).max(80),
-  role: z.enum(ROLES).default("STAFF"),
-  canApprove: z.boolean().optional(),
-  canViewFinance: z.boolean().optional(),
-  homeStore: z.enum(STORE_KEYS).optional(),
-  stores: storesField.optional(),
-});
+const createSchema = z
+  .object({
+    username: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(USERNAME_PATTERN, "Nama pengguna tidak valid."),
+    name: z.string().trim().min(1).max(80),
+    role: z.enum(ROLES),
+    canApprove: z.boolean().optional(),
+    canViewFinance: z.boolean().optional(),
+  })
+  .strict();
 
+/** The account itself. Role and the switches are `PUT /:id/access`. */
 const patchSchema = z
   .object({
     name: z.string().trim().min(1).max(80).optional(),
-    role: z.enum(ROLES).optional(),
-    canApprove: z.boolean().optional(),
-    canViewFinance: z.boolean().optional(),
     active: z.boolean().optional(),
-    homeStore: z.enum(STORE_KEYS).optional(),
-    stores: storesField.optional(),
   })
+  .strict()
   .refine((p) => Object.keys(p).length > 0, "Tidak ada yang diubah.");
+
+const accessSchema = z
+  .object({
+    role: z.enum(ROLES),
+    canApprove: z.boolean(),
+    canViewFinance: z.boolean(),
+  })
+  .strict();
 
 const idParams = z.object({ id: z.string().min(1).max(64) });
 
-/** What the owner's table shows. Never the hash — only whether one is usable. */
-const LIST_SELECT = {
+/** What the table shows. Never the hash — only whether one is usable. */
+const ACCOUNT_SELECT = {
   id: true,
   username: true,
   name: true,
-  role: true,
-  canApprove: true,
-  canViewFinance: true,
   active: true,
   mustChangePassword: true,
   lastLoginAt: true,
   createdAt: true,
   passwordHash: true,
-  homeStore: true,
-  stores: true,
 } as const;
 
-type ListedRow = {
+type AccountRow = {
   id: string;
   username: string;
   name: string;
-  role: "OWNER" | "STAFF";
-  canApprove: boolean;
-  canViewFinance: boolean;
   active: boolean;
   mustChangePassword: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
   passwordHash: string;
-  homeStore: string;
-  stores: string[];
 };
 
-/**
- * The row as the owner sees it. `hasPassword` is false for an account that has
- * never been given one (the seed's placeholder, or a leftover Auth0-only
- * account): it cannot sign in until the owner resets it.
- */
-function present(row: ListedRow) {
+/** One person as the Account tab of `store` shows them. */
+export interface StoreAccount {
+  id: string;
+  username: string;
+  name: string;
+  active: boolean;
+  /**
+   * False for an account that has never been given a password (the seed's
+   * placeholder, or a leftover Auth0-only account): it cannot sign in until
+   * a superadmin resets it.
+   */
+  hasPassword: boolean;
+  mustChangePassword: boolean;
+  lastLoginAt: Date | null;
+  createdAt: Date;
+  role: StoreRole;
+  canApprove: boolean;
+  canViewFinance: boolean;
+  /** Every store the account has a row in, in `STORES` order. */
+  stores: StoreKey[];
+}
+
+function present(
+  row: AccountRow,
+  access: readonly StoreAccess[],
+  store: StoreKey,
+): StoreAccount {
+  const here = access.find((a) => a.store === store);
+  if (here === undefined) {
+    throw new Error(`Account ${row.id} has no row for store ${store}.`);
+  }
   const { passwordHash, ...rest } = row;
   return {
     ...rest,
     hasPassword:
       passwordHash !== UNUSABLE_PASSWORD_HASH &&
       passwordHash.startsWith("$argon2"),
+    role: here.role,
+    canApprove: here.canApprove,
+    canViewFinance: here.canViewFinance,
+    stores: access.map((a) => a.store),
   };
+}
+
+const ORDER = STORES.map((s) => s.key);
+
+const reject = (message: string, field?: string) =>
+  new ApiError(400, "VALIDASI", message, field ? { field } : {});
+
+const approvalAdminOnly = () =>
+  new ApiError(
+    403,
+    "AKSES_DITOLAK",
+    "Hanya akun widatech yang bisa mengubah siapa yang boleh menyetujui.",
+    { field: "canApprove" },
+  );
+
+/** The field a zod failure names — an unknown key included. */
+function fieldOf(error: z.ZodError): string | undefined {
+  const issue = error.issues[0];
+  if (issue === undefined) return undefined;
+  if (issue.path[0] !== undefined) return String(issue.path[0]);
+  if (issue.code === "unrecognized_keys") return issue.keys[0];
+  return undefined;
 }
 
 export function staffRouter(deps: StaffRouterDeps): Router {
   const { db, logger, limiter, requireSuperadmin } = deps;
-  const homeOutside = () =>
-    reject("Toko utama harus salah satu toko yang boleh dibuka.", "homeStore");
   const router = Router();
-  // Every account is a superadmin's to manage (2026-12-04).
-  router.use(requireSuperadmin);
 
-  const reject = (message: string, field?: string) =>
-    new ApiError(400, "VALIDASI", message, field ? { field } : {});
-  const approvalAdminOnly = () =>
-    new ApiError(
-      403,
-      "AKSES_DITOLAK",
-      "Hanya akun widatech yang bisa mengubah siapa yang boleh menyetujui.",
-      { field: "canApprove" },
-    );
+  const meta = (req: Request) => ({
+    requestId: req.get("x-request-id") ?? null,
+    ip: req.ip ?? null,
+  });
 
-  router.get("/", (_req, res, next) => {
+  /**
+   * A person of this store: a non-service account with a row for `store`.
+   * Anyone else — the other store's people included — is "not found".
+   */
+  async function personHere(id: string, store: StoreKey) {
+    const row = await db.staff.findUnique({
+      where: { id },
+      select: ACCOUNT_SELECT,
+    });
+    if (row === null || isServiceAccount(row.username)) return null;
+    const access = await accessOf(db, id);
+    if (!access.some((a) => a.store === store)) return null;
+    return { row, access };
+  }
+
+  router.get("/", (req, res, next) => {
     void (async () => {
       try {
+        const store = req.store as StoreKey;
         const rows = await db.staff.findMany({
-          where: { username: { notIn: [...SERVICE_ACCOUNT_USERNAMES] } },
-          select: LIST_SELECT,
-          orderBy: [{ active: "desc" }, { role: "asc" }, { name: "asc" }],
+          where: {
+            username: { notIn: [...SERVICE_ACCOUNT_USERNAMES] },
+            storeAccess: { some: { store } },
+          },
+          select: { ...ACCOUNT_SELECT, storeAccess: true },
+          orderBy: [{ active: "desc" }, { name: "asc" }],
         });
-        res.json({ accounts: rows.map(present) });
+        const accounts = rows.map(({ storeAccess, ...row }) => {
+          const access = storeAccess
+            .filter((a) => ORDER.includes(a.store as StoreKey))
+            .sort(
+              (a, b) =>
+                ORDER.indexOf(a.store as StoreKey) -
+                ORDER.indexOf(b.store as StoreKey),
+            )
+            .map((a) => ({ ...a, store: a.store as StoreKey }));
+          return present(row, access, store);
+        });
+        res.json({ accounts });
       } catch (error) {
         next(error);
       }
     })();
   });
 
-  router.post("/", (req, res, next) => {
+  router.post("/", requireSuperadmin, (req, res, next) => {
     void (async () => {
       try {
         const parsed = createSchema.safeParse(req.body);
         if (!parsed.success) {
-          const field = String(parsed.error.issues[0]?.path[0] ?? "username");
+          const field = fieldOf(parsed.error) ?? "username";
           next(
             reject(
               field === "username"
@@ -194,6 +271,8 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           return;
         }
         const { username, name, role } = parsed.data;
+        const canApprove = parsed.data.canApprove ?? false;
+        const canViewFinance = parsed.data.canViewFinance ?? false;
         if (isServiceAccount(username)) {
           next(reject("Nama pengguna ini dipakai sistem.", "username"));
           return;
@@ -210,21 +289,13 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           );
           return;
         }
-
         const me = req.staff as AuthenticatedStaff;
-        if (
-          parsed.data.canApprove === true &&
-          me.username !== APPROVAL_ADMIN_USERNAME
-        ) {
+        if (canApprove && me.username !== APPROVAL_ADMIN_USERNAME) {
           next(approvalAdminOnly());
           return;
         }
-        const stores = parsed.data.stores ?? ["main"];
-        const homeStore = parsed.data.homeStore ?? stores[0]!;
-        if (!stores.includes(homeStore)) {
-          next(homeOutside());
-          return;
-        }
+
+        const store = req.store as StoreKey;
         const passwordHash = await hashPassword(INITIAL_PASSWORD);
         const now = new Date();
         const created = await db.$transaction(async (tx) => {
@@ -232,134 +303,103 @@ export function staffRouter(deps: StaffRouterDeps): Router {
             data: {
               username,
               name,
-              role,
-              // Not implied by OWNER since 2026-11-13, and only widatech may
-              // set it (checked above).
-              canApprove: parsed.data.canApprove ?? false,
-              // Not implied by OWNER: the money is per person (2026-10-16).
-              canViewFinance: parsed.data.canViewFinance ?? false,
+              // The legacy columns: written in step by setStoreAccess.
+              role: "STAFF",
+              canApprove: false,
               active: true,
               passwordHash,
               mustChangePassword: true,
               createdAt: now,
-              homeStore,
-              stores,
             },
-            select: LIST_SELECT,
+            select: { id: true },
           });
+          await setStoreAccess(tx, {
+            staffId: row.id,
+            store,
+            role,
+            canApprove,
+            canViewFinance,
+          });
+          const access = await accessOf(tx, row.id);
           await tx.auditLog.create({
             data: {
-              storeId: req.store as StoreKey,
+              storeId: store,
               at: now,
               staffId: me.id,
               entity: "Staff",
               entityId: row.id,
               action: "CREATE",
-              after: `${row.username} ${row.role}`,
-              requestId: req.get("x-request-id") ?? null,
-              ip: req.ip ?? null,
+              after: `${username} ${role}`,
+              ...meta(req),
             },
           });
-          return row;
+          await auditAccess(tx, {
+            staffId: row.id,
+            before: [],
+            after: access,
+            actorId: me.id,
+            at: now,
+            ...meta(req),
+          });
+          const account = await tx.staff.findUniqueOrThrow({
+            where: { id: row.id },
+            select: ACCOUNT_SELECT,
+          });
+          return present(account, access, store);
         });
         logger.info(
-          { evt: "staff.created", ctx: { staffId: created.id, by: me.id } },
+          { evt: "staff.created", ctx: { staffId: created.id, by: me.id, store } },
           "akun staf dibuat",
         );
-        res.status(201).json({ account: present(created) });
+        res.status(201).json({ account: created });
       } catch (error) {
         next(error);
       }
     })();
   });
 
-  router.patch("/:id", (req, res, next) => {
+  router.patch("/:id", requireSuperadmin, (req, res, next) => {
     void (async () => {
       try {
         const params = idParams.safeParse(req.params);
         const parsed = patchSchema.safeParse(req.body);
         if (!params.success || !parsed.success) {
-          next(reject("Data akun tidak valid."));
-          return;
-        }
-        const me = req.staff as AuthenticatedStaff;
-        const id = params.data.id;
-        const patch = parsed.data;
-
-        const target = await db.staff.findUnique({
-          where: { id },
-          select: LIST_SELECT,
-        });
-        if (target === null || isServiceAccount(target.username)) {
-          next(notFound("Akun"));
-          return;
-        }
-
-        if (
-          patch.canApprove !== undefined &&
-          patch.canApprove !== target.canApprove &&
-          me.username !== APPROVAL_ADMIN_USERNAME
-        ) {
-          next(approvalAdminOnly());
-          return;
-        }
-
-        const nextStores = patch.stores ?? target.stores;
-        const nextHome = patch.homeStore ?? target.homeStore;
-        const storesMove =
-          nextHome !== target.homeStore ||
-          nextStores.join(",") !== target.stores.join(",");
-        if (!nextStores.includes(nextHome)) {
-          next(homeOutside());
-          return;
-        }
-
-        const demotes = patch.role === "STAFF" && target.role === "OWNER";
-        const deactivates = patch.active === false && target.active;
-        if (id === me.id && (demotes || deactivates)) {
           next(
             reject(
-              "Anda tidak bisa menonaktifkan atau menurunkan akun Anda sendiri.",
-              demotes ? "role" : "active",
+              "Data akun tidak valid.",
+              parsed.success ? undefined : fieldOf(parsed.error),
             ),
           );
           return;
         }
-        if ((demotes || deactivates) && target.role === "OWNER") {
-          const owners = await db.staff.count({
-            where: { role: "OWNER", active: true, id: { not: id } },
-          });
-          if (owners === 0) {
-            next(
-              reject(
-                "Ini satu-satunya pemilik yang aktif. Jadikan orang lain pemilik dulu.",
-                demotes ? "role" : "active",
-              ),
-            );
-            return;
-          }
-        }
+        const me = req.staff as AuthenticatedStaff;
+        const store = req.store as StoreKey;
+        const id = params.data.id;
+        const patch = parsed.data;
 
-        const data = {
-          ...(patch.name !== undefined ? { name: patch.name } : {}),
-          ...(patch.role !== undefined ? { role: patch.role } : {}),
-          ...(patch.active !== undefined ? { active: patch.active } : {}),
-          ...(patch.canViewFinance !== undefined
-            ? { canViewFinance: patch.canViewFinance }
-            : {}),
-          // A role change no longer touches it (2026-11-13).
-          ...(patch.canApprove !== undefined
-            ? { canApprove: patch.canApprove }
-            : {}),
-          ...(storesMove ? { homeStore: nextHome, stores: nextStores } : {}),
-        };
+        const found = await personHere(id, store);
+        if (found === null) {
+          next(notFound("Akun"));
+          return;
+        }
+        const target = found.row;
+        const deactivates = patch.active === false && target.active;
+        if (id === me.id && deactivates) {
+          next(
+            reject("Anda tidak bisa menonaktifkan akun Anda sendiri.", "active"),
+          );
+          return;
+        }
 
         const now = new Date();
         const updated = await db.$transaction(async (tx) => {
           const row = await tx.staff.update({
             where: { id },
-            data,
-            select: LIST_SELECT,
+            data: {
+              ...(patch.name !== undefined ? { name: patch.name } : {}),
+              ...(patch.active !== undefined ? { active: patch.active } : {}),
+            },
+            select: ACCOUNT_SELECT,
           });
           // Deactivated means out now, not at the session's expiry. requireAuth
           // already refuses an inactive account per request; revoking as well
@@ -371,45 +411,177 @@ export function staffRouter(deps: StaffRouterDeps): Router {
             });
           }
           // One audit row per field that actually moved, with both values —
-          // none of these are secrets.
+          // neither is a secret.
           const moved = (
             [
               ["name", target.name, row.name],
-              ["role", target.role, row.role],
-              ["canApprove", String(target.canApprove), String(row.canApprove)],
-              [
-                "canViewFinance",
-                String(target.canViewFinance),
-                String(row.canViewFinance),
-              ],
               ["active", String(target.active), String(row.active)],
-              ["homeStore", target.homeStore, row.homeStore],
-              ["stores", target.stores.join(","), row.stores.join(",")],
             ] as const
           ).filter(([, before, after]) => before !== after);
           for (const [field, before, after] of moved) {
             await tx.auditLog.create({
               data: {
-                storeId: req.store as StoreKey,
+                storeId: store,
                 at: now,
                 staffId: me.id,
                 entity: "Staff",
                 entityId: id,
                 action:
-                  field === "active" && after === "false"
-                    ? "ARCHIVE"
-                    : "UPDATE",
+                  field === "active" && after === "false" ? "ARCHIVE" : "UPDATE",
                 field,
                 before,
                 after,
-                requestId: req.get("x-request-id") ?? null,
-                ip: req.ip ?? null,
+                ...meta(req),
               },
             });
           }
           return row;
         });
-        res.json({ account: present(updated) });
+        res.json({ account: present(updated, found.access, store) });
+      } catch (error) {
+        next(error);
+      }
+    })();
+  });
+
+  /**
+   * Role, Approve and Finance in this store. An account without a row here
+   * gets one — how a person joins a second store. SUPERADMIN means every
+   * store (`setStoreAccess`); ADMIN on a superadmin leaves only this store.
+   */
+  router.put("/:id/access", requireSuperadmin, (req, res, next) => {
+    void (async () => {
+      try {
+        const params = idParams.safeParse(req.params);
+        const parsed = accessSchema.safeParse(req.body);
+        if (!params.success || !parsed.success) {
+          next(
+            reject(
+              "Data akses tidak valid.",
+              parsed.success ? undefined : fieldOf(parsed.error),
+            ),
+          );
+          return;
+        }
+        const me = req.staff as AuthenticatedStaff;
+        const store = req.store as StoreKey;
+        const id = params.data.id;
+        const target = await db.staff.findUnique({
+          where: { id },
+          select: ACCOUNT_SELECT,
+        });
+        if (target === null || isServiceAccount(target.username)) {
+          next(notFound("Akun"));
+          return;
+        }
+        if (id === me.id && parsed.data.role !== "SUPERADMIN") {
+          next(reject("Anda tidak bisa menurunkan akun Anda sendiri.", "role"));
+          return;
+        }
+
+        const now = new Date();
+        const access = await db.$transaction(async (tx) => {
+          const before = await accessOf(tx, id);
+          await setStoreAccess(tx, { staffId: id, store, ...parsed.data });
+          const after = await accessOf(tx, id);
+          // Thrown inside the transaction: nothing of the write survives.
+          if (
+            me.username !== APPROVAL_ADMIN_USERNAME &&
+            approvalChanged(before, after)
+          ) {
+            throw approvalAdminOnly();
+          }
+          await auditAccess(tx, {
+            staffId: id,
+            before,
+            after,
+            actorId: me.id,
+            at: now,
+            ...meta(req),
+          });
+          return after;
+        });
+        logger.info(
+          {
+            evt: "staff.access",
+            ctx: { staffId: id, by: me.id, store, role: parsed.data.role },
+          },
+          "akses toko akun diubah",
+        );
+        res.json({ account: present(target, access, store) });
+      } catch (error) {
+        next(error);
+      }
+    })();
+  });
+
+  /**
+   * Take this store away from an account. Never a superadmin's (they have
+   * every store — demote first), never an account's last store, never one's
+   * own. A session of theirs still in this store is moved on its next request
+   * (`requireAuth`).
+   */
+  router.delete("/:id/access", requireSuperadmin, (req, res, next) => {
+    void (async () => {
+      try {
+        const params = idParams.safeParse(req.params);
+        if (!params.success) {
+          next(reject("Id akun tidak valid."));
+          return;
+        }
+        const me = req.staff as AuthenticatedStaff;
+        const store = req.store as StoreKey;
+        const id = params.data.id;
+        const found = await personHere(id, store);
+        if (found === null) {
+          next(notFound("Akun"));
+          return;
+        }
+        if (id === me.id) {
+          next(
+            reject("Anda tidak bisa mengeluarkan akun Anda sendiri.", "id"),
+          );
+          return;
+        }
+
+        const now = new Date();
+        const after = await db.$transaction(async (tx) => {
+          const before = await accessOf(tx, id);
+          try {
+            await removeStoreAccess(tx, id, store);
+          } catch (error) {
+            if (error instanceof StoreAccessError) {
+              throw reject(
+                before.find((a) => a.store === store)?.role === "SUPERADMIN"
+                  ? "Superadmin ada di setiap toko. Turunkan dulu perannya."
+                  : "Ini satu-satunya toko akun ini.",
+                "id",
+              );
+            }
+            throw error;
+          }
+          const rows = await accessOf(tx, id);
+          if (
+            me.username !== APPROVAL_ADMIN_USERNAME &&
+            approvalChanged(before, rows)
+          ) {
+            throw approvalAdminOnly();
+          }
+          await auditAccess(tx, {
+            staffId: id,
+            before,
+            after: rows,
+            actorId: me.id,
+            at: now,
+            ...meta(req),
+          });
+          return rows;
+        });
+        logger.info(
+          { evt: "staff.access.removed", ctx: { staffId: id, by: me.id, store } },
+          "akun dikeluarkan dari toko",
+        );
+        res.json({ id, stores: after.map((a) => a.store) });
       } catch (error) {
         next(error);
       }
@@ -423,13 +595,13 @@ export function staffRouter(deps: StaffRouterDeps): Router {
    * as it — the forgetful owner of the account or somebody else — is out, and
    * the next sign-in has to choose a new password. The login throttle on that
    * username is forgotten too: a person locked out by their own typos should
-   * not wait five minutes after the owner has already vouched for them.
+   * not wait five minutes after a superadmin has already vouched for them.
    *
    * Not for your own account — that is Change password, which asks for the
-   * current one. An owner who has forgotten their own uses the staff CLI on
-   * the server, which is the one door that does not need a session.
+   * current one. A superadmin who has forgotten their own uses the staff CLI
+   * on the server, which is the one door that does not need a session.
    */
-  router.post("/:id/reset-password", (req, res, next) => {
+  router.post("/:id/reset-password", requireSuperadmin, (req, res, next) => {
     void (async () => {
       try {
         const params = idParams.safeParse(req.params);
@@ -438,6 +610,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           return;
         }
         const me = req.staff as AuthenticatedStaff;
+        const store = req.store as StoreKey;
         const id = params.data.id;
         if (id === me.id) {
           next(
@@ -445,11 +618,8 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           );
           return;
         }
-        const target = await db.staff.findUnique({
-          where: { id },
-          select: { id: true, username: true },
-        });
-        if (target === null || isServiceAccount(target.username)) {
+        const found = await personHere(id, store);
+        if (found === null) {
           next(notFound("Akun"));
           return;
         }
@@ -460,7 +630,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           const row = await tx.staff.update({
             where: { id },
             data: { passwordHash, mustChangePassword: true },
-            select: LIST_SELECT,
+            select: ACCOUNT_SELECT,
           });
           await tx.staffSession.updateMany({
             where: { staffId: id, revokedAt: null },
@@ -468,7 +638,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           });
           await tx.auditLog.create({
             data: {
-              storeId: req.store as StoreKey,
+              storeId: store,
               at: now,
               staffId: me.id,
               entity: "Staff",
@@ -476,18 +646,17 @@ export function staffRouter(deps: StaffRouterDeps): Router {
               action: "UPDATE",
               field: "passwordHash",
               after: "RESET",
-              requestId: req.get("x-request-id") ?? null,
-              ip: req.ip ?? null,
+              ...meta(req),
             },
           });
           return row;
         });
-        limiter.clearUser(target.username);
+        limiter.clearUser(found.row.username);
         logger.info(
           { evt: "staff.password.reset", ctx: { staffId: id, by: me.id } },
           "kata sandi akun direset",
         );
-        res.json({ account: present(updated) });
+        res.json({ account: present(updated, found.access, store) });
       } catch (error) {
         next(error);
       }

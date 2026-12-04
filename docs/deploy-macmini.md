@@ -284,7 +284,7 @@ for the shop's initial password, or a password on stdin:
 
 ```bash
 sudo -u _nusantara /opt/nusantara/current/ops/run staff \
-  --username ersen --name 'Ersen' --role OWNER --initial
+  --username ersen --name 'Ersen' --role SUPERADMIN --initial
 ```
 
 Sign in as the owner straight away and choose a password: until each person

@@ -421,6 +421,11 @@ async function writeReference(
         active: true,
         passwordHash: UNUSABLE_HASH,
         createdAt: now,
+        // Read only by the backfill below: the owner a superadmin of every
+        // store, the others admins of the store being seeded.
+        homeStore: store,
+        stores: [store],
+        canManageStores: s.role === "OWNER",
       })),
       {
         // The chat agent's principal. `UnitEvent.staffId` is NOT NULL, so a
@@ -450,6 +455,10 @@ async function writeReference(
       },
     ],
   });
+  // A role per store (2026-12-04): sign-in reads StaffStore, so the people
+  // get their rows the way the migration gave the live accounts theirs. The
+  // service accounts get none.
+  await db.$queryRaw`SELECT staff_store_backfill()`;
 
   // --- the catalogue -------------------------------------------------------
   for (const [i, c] of shop.categories.entries()) {

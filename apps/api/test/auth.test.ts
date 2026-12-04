@@ -418,17 +418,24 @@ describe("session lifecycle", () => {
 });
 
 describe("authorisation is server-side, per endpoint", () => {
+  // Adding a person is a superadmin's (2026-12-04); the list is anybody's.
   it("rejects an admin's token on a superadmin-only route", async () => {
     const cookie = await login("kasir");
-    const res = await request(app).get("/api/staff").set("Cookie", cookie);
+    const res = await request(app)
+      .post("/api/staff")
+      .set("Cookie", cookie)
+      .send({ username: "baru", name: "Baru", role: "ADMIN" });
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe("AKSES_DITOLAK");
   });
 
   it("admits a superadmin to the same route", async () => {
     const cookie = await login("pemilik");
-    const res = await request(app).get("/api/staff").set("Cookie", cookie);
-    expect(res.status).toBe(200);
+    const res = await request(app)
+      .post("/api/staff")
+      .set("Cookie", cookie)
+      .send({ username: "baru", name: "Baru", role: "ADMIN" });
+    expect(res.status).toBe(201);
   });
 
   it("rejects an anonymous caller before it even considers the role", async () => {

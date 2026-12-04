@@ -4988,9 +4988,12 @@ there is the comment/DM ingest this build has not written yet.
   fails 35 tests with errors that read like code bugs ("The column
   `Staff.defaultLocationId` does not exist").
 - `pnpm --filter @nusantara/api accounts --owner ersen` — a login for every
-  salesperson, on the initial password `password` with a forced change; Ersen
-  the owner. `… staff --username <u> --name '<n>' --role OWNER --initial` does
-  one account (or a password on stdin instead of `--initial`). The seed writes
+  salesperson (an admin of their store), on the initial password `password`
+  with a forced change; Ersen a superadmin of every store.
+  `… staff --username <u> --name '<n>' --role SUPERADMIN|ADMIN [--store main|store2] [--finance on|off] [--approve on|off] --initial`
+  does one account (or a password on stdin instead of `--initial`; ADMIN
+  needs `--store`; `--approve on` is widatech's alone); `… staff --list`
+  prints every account's role per store. The seed writes
   an unusable hash for every account, so one of these is the way into a fresh
   database. On the Mac mini: `sudo -u _nusantara /opt/nusantara/current/ops/run accounts|staff …`
 - `pnpm --filter @nusantara/api knowledge docs/chatbot/knowledge-2026-09-18.md --by ersen`
