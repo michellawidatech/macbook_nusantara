@@ -42,6 +42,8 @@ import {
   usernameFor,
 } from "@nusantara/domain";
 import { hashPassword } from "../auth/credentials.js";
+import { mirrorStaff } from "../auth/mirror.js";
+import { cliStores } from "./storeAccess.js";
 
 const USAGE = `usage: accounts [--owner <username>] [--owner-name <name>] [--dry-run]`;
 
@@ -275,6 +277,20 @@ async function main(): Promise<void> {
   // here must replace it at first sign-in anyway.
   const passwordHash = await hashPassword(INITIAL_PASSWORD);
   const lines = await seedAccounts(client, args, passwordHash);
+  // Copied into every other store's database (2026-12-04).
+  if (!args.dryRun) {
+    const stores = cliStores(client);
+    try {
+      const all = await client.staff.findMany({ select: { id: true } });
+      await mirrorStaff(
+        client,
+        stores,
+        all.map((x) => x.id),
+      );
+    } finally {
+      await stores.store2?.$disconnect();
+    }
+  }
 
   const width = Math.max(8, ...lines.map((l) => l.username.length));
   for (const l of lines) {

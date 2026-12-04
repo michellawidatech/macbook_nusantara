@@ -18,9 +18,7 @@
 # one file per process, so the API never holds the webhook's APP_SECRET.
 #
 # NUSANTARA_HOME is the install this release sits in — the directory holding
-# its releases/ — so /opt/nusantara for the shop and /opt/nusantara-dashboard
-# for the second shop (docs/dashboard.md), and the same command typed under
-# either path reads that install's configuration. Set it only to rehearse elsewhere.
+# its releases/ — /opt/nusantara. Set it only to rehearse elsewhere.
 setopt err_exit no_unset pipe_fail
 
 release=${0:A:h:h}   # the release this script shipped in, symlinks resolved
@@ -64,11 +62,9 @@ esac
 
 load $home/etc/common.env
 
-# Before anything else is read. The second shop's database (APP_ENV=dashboard,
-# docs/dashboard.md) began as a copy of the shop's — its customers' numbers and
-# its Outbox of replies not yet sent included — so a worker there would message
-# real people, some of them a second time; and it has no chatbot. Only prod
-# talks to WhatsApp — and the gateway IS the shop's WhatsApp number.
+# Before anything else is read. Only prod talks to WhatsApp — and the gateway
+# IS the shop's WhatsApp number. (It talks for Gading Serpong only:
+# Pagedangan, the second store, has no chatbot — docs/stores.md.)
 if [[ $proc == (worker|webhook|wa-gateway|chat-review) && ${APP_ENV:-} != prod ]]; then
   die "$proc runs on prod only; APP_ENV is '${APP_ENV:-}' in $home/etc/common.env"
 fi

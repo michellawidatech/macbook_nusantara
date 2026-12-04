@@ -292,26 +292,13 @@ describe("session lifecycle", () => {
     const res = await request(app).get("/api/auth/me").set("Cookie", cookie);
     expect(res.status).toBe(200);
     expect(res.body.staff).toMatchObject({ username: "kasir", role: "STAFF" });
-    // The install's chatbot switch rides on the staff answer; on by default.
-    expect(res.body.staff.chatbot).toBe(true);
-  });
-
-  it("tells every answer when the install has no chatbot (CHATBOT=off)", async () => {
-    const off = loadConfig({ ...CONFIG_ENV, CHATBOT: "off" });
-    const second = createApp({
-      db,
-      config: off,
-      logger: createLogger({ app: "api", env: "test", destination: sink }),
-      limiter: createLoginLimiter(off.login, () => clock),
+    // The store rides on the staff answer (2026-12-04): Gading Serpong, which
+    // has the chatbot.
+    expect(res.body.staff.store).toEqual({
+      key: "main",
+      name: "Gading Serpong",
     });
-    const signIn = await request(second)
-      .post("/api/auth/login")
-      .send({ username: "kasir", password: PASSWORD });
-    expect(signIn.status).toBe(200);
-    expect(signIn.body.staff.chatbot).toBe(false);
-    const cookie = (signIn.headers["set-cookie"] as unknown as string[])[0]!;
-    const me = await request(second).get("/api/auth/me").set("Cookie", cookie);
-    expect(me.body.staff.chatbot).toBe(false);
+    expect(res.body.staff.chatbot).toBe(true);
   });
 
   it("logs out, and the cookie stops working immediately", async () => {

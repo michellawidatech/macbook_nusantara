@@ -56,6 +56,53 @@ interface CreateValues {
   username: string;
   role: "OWNER" | "STAFF";
   canViewFinance: boolean;
+  /** A `StoreChoice` key; only offered to an account that may manage stores. */
+  store?: string;
+}
+
+/**
+ * Which store(s) an account belongs to, as one choice (2026-12-04): one
+ * store, or both with a home. `key` is what the Select holds.
+ */
+interface StoreChoice {
+  readonly key: string;
+  readonly label: string;
+  readonly homeStore: string;
+  readonly stores: string[];
+}
+
+function storeChoices(
+  stores: readonly { key: string; name: string }[],
+  bothLabel: (home: string) => string,
+): StoreChoice[] {
+  const one = stores.map((s) => ({
+    key: s.key,
+    label: s.name,
+    homeStore: s.key,
+    stores: [s.key],
+  }));
+  const all = stores.map((s) => s.key);
+  const both =
+    stores.length > 1
+      ? stores.map((s) => ({
+          key: `all:${s.key}`,
+          label: bothLabel(s.name),
+          homeStore: s.key,
+          stores: all,
+        }))
+      : [];
+  return [...one, ...both];
+}
+
+function choiceOf(
+  a: { homeStore?: string; stores?: readonly string[] },
+  choices: StoreChoice[],
+): string | undefined {
+  const home = a.homeStore ?? "main";
+  const stores = a.stores ?? ["main"];
+  return choices.find(
+    (c) => c.homeStore === home && c.stores.join(",") === stores.join(","),
+  )?.key;
 }
 
 export function StaffAccountsSettings({ me }: { me: Staff }) {
@@ -72,6 +119,13 @@ export function StaffAccountsSettings({ me }: { me: Staff }) {
   const [usernameTouched, setUsernameTouched] = useState(false);
 
   const taken = new Set((accounts.data ?? []).map((a) => a.username));
+  // Who may open which store (2026-12-04): shown and changed only by an
+  // account that may manage stores, and only where there is more than one.
+  const choices = storeChoices(me.stores ?? [], (home) =>
+    t("staff.storeBoth", "Both stores (home {{home}})", { home }),
+  );
+  const managesStores =
+    me.canManageStores === true && (me.stores ?? []).length > 1;
 
   const failed = (error: Error) =>
     message.error(
@@ -317,6 +371,39 @@ export function StaffAccountsSettings({ me }: { me: Staff }) {
               </Tooltip>
             ),
           },
+          ...(managesStores
+            ? [
+                {
+                  title: t("staff.store", "Store"),
+                  key: "store",
+                  render: (_: unknown, a: StaffAccount) => (
+                    <Select
+                      size="small"
+                      style={{ minWidth: 170 }}
+                      aria-label={t("staff.storeOf", "Store of {{name}}", {
+                        name: a.name,
+                      })}
+                      value={choiceOf(a, choices)}
+                      options={choices.map((c) => ({
+                        value: c.key,
+                        label: c.label,
+                      }))}
+                      onChange={(key: string) => {
+                        const c = choices.find((x) => x.key === key);
+                        if (c === undefined) return;
+                        update
+                          .mutateAsync({
+                            id: a.id,
+                            homeStore: c.homeStore,
+                            stores: c.stores,
+                          })
+                          .catch((e: Error) => failed(e));
+                      }}
+                    />
+                  ),
+                },
+              ]
+            : []),
           {
             title: t("staff.status", "Status"),
             key: "status",
@@ -381,7 +468,11 @@ export function StaffAccountsSettings({ me }: { me: Staff }) {
         <Form<CreateValues>
           form={form}
           layout="vertical"
-          initialValues={{ role: "STAFF", canViewFinance: false }}
+          initialValues={{
+            role: "STAFF",
+            canViewFinance: false,
+            store: me.store?.key ?? "main",
+          }}
           onValuesChange={(changed: Partial<CreateValues>) => {
             if (changed.name !== undefined && !usernameTouched)
               form.setFieldValue(
@@ -399,6 +490,14 @@ export function StaffAccountsSettings({ me }: { me: Staff }) {
                 // (2026-11-13) — never by role.
                 canApprove: false,
                 canViewFinance: values.canViewFinance,
+                ...(managesStores && values.store !== undefined
+                  ? (() => {
+                      const c = choices.find((x) => x.key === values.store);
+                      return c === undefined
+                        ? {}
+                        : { homeStore: c.homeStore, stores: c.stores };
+                    })()
+                  : {}),
               })
               .then(
                 ({ account }) => {
@@ -492,6 +591,13 @@ export function StaffAccountsSettings({ me }: { me: Staff }) {
           >
             <Switch />
           </Form.Item>
+          {managesStores && (
+            <Form.Item name="store" label={t("staff.store", "Store")}>
+              <Select
+                options={choices.map((c) => ({ value: c.key, label: c.label }))}
+              />
+            </Form.Item>
+          )}
           <Typography.Text type="secondary">
             {t(
               "staff.addFooter",

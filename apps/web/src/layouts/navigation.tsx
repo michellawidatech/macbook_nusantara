@@ -212,8 +212,8 @@ export function isFinancePath(pathname: string): boolean {
 export const TODAY_SECTION_KEY = "today";
 
 /**
- * Not offered on an install without a chatbot (`Staff.chatbot === false`,
- * 2026-12-04) — the second shop on dashboard.macbooknusantara.com.
+ * Not offered in a store without a chatbot (`Staff.chatbot === false`,
+ * 2026-12-04) — Pagedangan.
  */
 export const CHATBOT_SECTION_KEY = "chatbot";
 

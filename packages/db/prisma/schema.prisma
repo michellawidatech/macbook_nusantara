@@ -1226,6 +1226,17 @@ model Staff {
   createdAt          DateTime
   /// Signed-in account → default warehouse (owner rule: account A → warehouse X).
   defaultLocationId  String?
+  /// The store this account signs in to (2026-12-04, `stores.ts`): `main`
+  /// (Gading Serpong) or `store2` (Pagedangan). One of `stores` — a CHECK in
+  /// the migration.
+  homeStore          String    @default("main")
+  /// Every store this account may open. More than one draws the store
+  /// dropdown under the logo.
+  stores             String[]  @default(["main"])
+  /// May change any account's `homeStore`/`stores` (owner, 2026-12-04: Ersen
+  /// and Widatech only). Switched on by `staff --manage-stores on`, never by
+  /// the staff screen.
+  canManageStores    Boolean   @default(false)
 
   defaultLocation Location? @relation("StaffDefaultLocation", fields: [defaultLocationId], references: [id], onDelete: Restrict)
 
@@ -1297,6 +1308,9 @@ model StaffSession {
   revokedAt DateTime?
   ip        String?
   userAgent String?
+  /// The store this session is working in (2026-12-04): the account's
+  /// `homeStore` at sign-in, changed by POST /api/auth/store.
+  store     String    @default("main")
 
   staff Staff @relation(fields: [staffId], references: [id], onDelete: Restrict)
 }

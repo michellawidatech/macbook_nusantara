@@ -60,6 +60,22 @@ export function currentCorrelationId(): string | undefined {
   return lastRequestId;
 }
 
+/**
+ * The store this tab was loaded for (2026-12-04). Sent as `X-Store` on every
+ * request, so a tab left open after the session switched store is refused
+ * (409 TOKO_BERUBAH) instead of writing into the other store's books. Set
+ * from the staff answer; absent until then.
+ */
+let activeStore: string | undefined;
+
+export function setActiveStore(key: string | undefined): void {
+  activeStore = key;
+}
+
+export function activeStoreKey(): string | undefined {
+  return activeStore;
+}
+
 export interface ApiOptions {
   readonly method?: string;
   readonly body?: unknown;
@@ -78,6 +94,7 @@ export async function api<T>(
   if (body !== undefined) headers["content-type"] = "application/json";
   if (lastRequestId !== undefined) headers["x-correlation-id"] = lastRequestId;
   if (idempotencyKey !== undefined) headers["idempotency-key"] = idempotencyKey;
+  if (activeStore !== undefined) headers["x-store"] = activeStore;
 
   let response: Response;
   try {
@@ -115,7 +132,10 @@ export async function api<T>(
     // A wrong password at sign-in is a 401 too, and it says nothing about a
     // session — there is none yet.
     if (
-      (error.status === 401 || error.status === 403) &&
+      (error.status === 401 ||
+        error.status === 403 ||
+        // The tab is on the other store now (2026-12-04).
+        (error.status === 409 && error.code === "TOKO_BERUBAH")) &&
       !path.startsWith("/api/auth/login")
     ) {
       for (const listener of refusalListeners)

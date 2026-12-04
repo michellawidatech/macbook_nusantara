@@ -6,7 +6,7 @@
  */
 
 import type { RequestHandler } from "express";
-import type { PrismaClient } from "@nusantara/db";
+import { storeOf, type PrismaClient, type StoreKey } from "@nusantara/db";
 import { type Logger, setStaffId } from "@nusantara/logging";
 import type { ApiConfig } from "../config.js";
 import { ApiError, forbidden, unauthenticated } from "../errors.js";
@@ -30,12 +30,19 @@ export interface AuthenticatedStaff {
    * every business route away until it is false.
    */
   readonly mustChangePassword: boolean;
+  /** Where this account signs in to, and every store it may open (2026-12-04). */
+  readonly homeStore: string;
+  readonly stores: readonly string[];
+  /** May change who may open which store — Ersen and Widatech. */
+  readonly canManageStores: boolean;
 }
 
 declare module "express-serve-static-core" {
   interface Request {
     staff?: AuthenticatedStaff;
     sessionId?: string;
+    /** The store this session is working in. Set by `requireAuth`. */
+    store?: StoreKey;
   }
 }
 
@@ -69,6 +76,7 @@ export function requireAuth({ db, config }: AuthDeps): RequestHandler {
             id: true,
             expiresAt: true,
             revokedAt: true,
+            store: true,
             staff: {
               select: {
                 id: true,
@@ -80,6 +88,9 @@ export function requireAuth({ db, config }: AuthDeps): RequestHandler {
                 canViewAudit: true,
                 active: true,
                 mustChangePassword: true,
+                homeStore: true,
+                stores: true,
+                canManageStores: true,
               },
             },
           },
@@ -89,7 +100,12 @@ export function requireAuth({ db, config }: AuthDeps): RequestHandler {
           session === null ||
           session.revokedAt !== null ||
           session.expiresAt <= new Date() ||
-          !session.staff.active
+          !session.staff.active ||
+          // A session on a store this server no longer serves, or that the
+          // account may no longer open, is over.
+          !config.stores.includes(session.store as StoreKey) ||
+          storeOf(session.store) === undefined ||
+          !session.staff.stores.includes(session.store)
         ) {
           next(unauthenticated());
           return;
@@ -104,8 +120,12 @@ export function requireAuth({ db, config }: AuthDeps): RequestHandler {
           canViewFinance: session.staff.canViewFinance,
           canViewAudit: session.staff.canViewAudit,
           mustChangePassword: session.staff.mustChangePassword,
+          homeStore: session.staff.homeStore,
+          stores: session.staff.stores,
+          canManageStores: session.staff.canManageStores,
         };
         req.sessionId = session.id;
+        req.store = session.store as StoreKey;
 
         // From here every log line in this request carries sid (05 §2).
         setStaffId(session.staff.id);

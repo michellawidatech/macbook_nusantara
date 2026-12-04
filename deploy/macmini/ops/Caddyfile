@@ -7,11 +7,10 @@
 # pos.macbooknusantara.com (docs/public-domain.md); both connect from loopback,
 # and nothing on the shop's network can reach this port directly.
 #
-# ONE file serves both installs on the Mac mini. The NUSANTARA_* placeholders are
-# read from Caddy's environment when it parses this file; prod's plist sets
-# none of them, so prod reads the defaults written here, and the second shop's
-# (local.nusantara-dashboard.caddy, docs/dashboard.md) moves the port, the API
-# it proxies to, the directory it serves and the gate it imports.
+# The NUSANTARA_* placeholders are read from Caddy's environment when it parses
+# this file; prod's plist sets none of them, so prod reads the defaults written
+# here. (A second install used them from 2026-10-06 to 2026-12-04; both stores
+# are one install now, docs/stores.md.)
 {
 	auto_https off
 	# Two Caddys on one machine cannot share an admin port. Staging turns its

@@ -9,10 +9,10 @@ on:
     # it to the shop's Mac mini (docs/deploy-pipeline.md); cutting a tag is the
     # deliberate act a required-reviewer gate would otherwise be.
     tags: ["v*"]
-  # "Run workflow" on a v* tag redeploys that tag to BOTH shops — the
-  # pipeline's rollback. It reuses the tarball already attached to the tag's
-  # GitHub Release. On a branch it runs the checks and the tests, and deploys
-  # nothing: staging was retired on 2026-12-04 (docs/dashboard.md).
+  # "Run workflow" on a v* tag redeploys that tag — the pipeline's rollback.
+  # It reuses the tarball already attached to the tag's GitHub Release. On a
+  # branch it runs the checks and the tests, and deploys nothing: staging was
+  # retired on 2026-12-04.
   #
   # No pull_request trigger: every push is already checked, and a pull request
   # shows the checks of its head commit. Both at once ran every job twice
@@ -105,6 +105,8 @@ jobs:
       # task's passThroughEnv — turbo's strict env mode hands a task nothing
       # undeclared, and without that every suite silently used its fallback.
       TEST_DATABASE_URL: postgresql://nusantara:nusantara@localhost:5432/nusantara_pos_test
+      # The second store's (2026-12-04): apps/api/test/stores.test.ts opens both.
+      TEST_STORE2_DATABASE_URL: postgresql://nusantara:nusantara@localhost:5432/nusantara_pos_test_store2
       DATABASE_URL: postgresql://nusantara:nusantara@localhost:5432/nusantara_pos_test
 
     steps:
@@ -126,7 +128,8 @@ jobs:
           $$;
           SQL
           psql "$SUPERUSER_URL" -v ON_ERROR_STOP=1 \
-            -c 'CREATE DATABASE "nusantara_pos_test" OWNER nusantara'
+            -c 'CREATE DATABASE "nusantara_pos_test" OWNER nusantara' \
+            -c 'CREATE DATABASE "nusantara_pos_test_store2" OWNER nusantara'
 
       # roles.sql is not a migration by design: the grants migration aborts with
       # "missing database role(s)" unless these three already exist.
@@ -134,7 +137,9 @@ jobs:
         run: psql "$SUPERUSER_URL" -v ON_ERROR_STOP=1 -f packages/db/prisma/roles.sql
 
       - name: Apply migrations
-        run: pnpm --filter @nusantara/db exec prisma migrate deploy
+        run: |
+          pnpm --filter @nusantara/db exec prisma migrate deploy
+          DATABASE_URL="$TEST_STORE2_DATABASE_URL" pnpm --filter @nusantara/db exec prisma migrate deploy
 
       # `prisma migrate status` lies in this project: a recorded-but-unapplied
       # migration reports clean while the table is missing. The only honest
@@ -351,7 +356,10 @@ jobs:
 
       # Migrations before code, as the owner, through the same tunnel the
       # runbook uses by hand (docs/deploy-macmini.md §3). The deploy key may
-      # forward exactly this one port.
+      # forward exactly this one port. BOTH stores' databases (2026-12-04,
+      # docs/stores.md): Gading Serpong's, then Pagedangan's — the owner's
+      # password is the same (roles belong to the cluster), so its URL is
+      # prod's with the database renamed, never a second secret.
       - name: Migrate
         env:
           OWNER_URL: ${{ secrets.PROD_OWNER_DATABASE_URL }}
@@ -363,6 +371,11 @@ jobs:
           ssh -f -N -M -S "$RUNNER_TEMP/tunnel" -o ExitOnForwardFailure=yes \
             -L 55432:127.0.0.1:5432 mini
           DATABASE_URL="$OWNER_URL" pnpm --filter @nusantara/db exec prisma migrate deploy | tee migrate.txt
+          STORE2_URL="${OWNER_URL/nusantara_pos_prod/nusantara_pos_store2}"
+          echo "::add-mask::$STORE2_URL"
+          echo "STORE2_URL=$STORE2_URL" >> "$GITHUB_ENV"
+          echo "--- nusantara_pos_store2 (Pagedangan)" | tee -a migrate.txt
+          DATABASE_URL="$STORE2_URL" pnpm --filter @nusantara/db exec prisma migrate deploy | tee -a migrate.txt
 
       # `prisma migrate status` lies in this project, so the database is asked
       # directly: every migration this tag carries is applied and finished,
@@ -373,18 +386,24 @@ jobs:
         env:
           OWNER_URL: ${{ secrets.PROD_OWNER_DATABASE_URL }}
         run: |
-          q() { psql "$OWNER_URL" -v ON_ERROR_STOP=1 -tAc "$1"; }
           ls packages/db/prisma/migrations | grep '^[0-9]' | sort > expected.txt
-          q "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null order by 1" | sort > applied.txt
-          missing=$(comm -23 expected.txt applied.txt)
-          if [ -n "$missing" ]; then echo "::error::not applied: $missing"; exit 1; fi
-          extra=$(comm -13 expected.txt applied.txt)
-          if [ -n "$extra" ]; then echo "::notice::the database is ahead of this tag (a rollback?): $extra"; fi
-          failed=$(q "select count(*) from _prisma_migrations where finished_at is null and rolled_back_at is null")
-          if [ "$failed" != 0 ]; then echo "::error::$failed migration(s) started and never finished"; exit 1; fi
-          grants=$(q "select has_table_privilege('nusantara_app','\"Unit\"','SELECT'), has_table_privilege('nusantara_app','\"Unit\"','DELETE'), has_table_privilege('nusantara_app','\"UnitEvent\"','INSERT'), has_table_privilege('nusantara_app','\"UnitEvent\"','UPDATE'), has_table_privilege('nusantara_app','\"UnitNotePhoto\"','DELETE')")
-          if [ "$grants" != "t|f|t|f|t" ]; then echo "::error::nusantara_app's grants are $grants, not t|f|t|f|t — the ledger is not append-only"; exit 1; fi
-          echo "$(wc -l < applied.txt | tr -d ' ') migrations applied, grants t|f|t|f|t"
+          verify() {
+            local url=$1 name=$2
+            q() { psql "$url" -v ON_ERROR_STOP=1 -tAc "$1"; }
+            [ "$(q 'select current_database()')" = "$name" ] || { echo "::error::expected $name"; exit 1; }
+            q "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null order by 1" | sort > applied.txt
+            missing=$(comm -23 expected.txt applied.txt)
+            if [ -n "$missing" ]; then echo "::error::$name: not applied: $missing"; exit 1; fi
+            extra=$(comm -13 expected.txt applied.txt)
+            if [ -n "$extra" ]; then echo "::notice::$name is ahead of this tag (a rollback?): $extra"; fi
+            failed=$(q "select count(*) from _prisma_migrations where finished_at is null and rolled_back_at is null")
+            if [ "$failed" != 0 ]; then echo "::error::$name: $failed migration(s) started and never finished"; exit 1; fi
+            grants=$(q "select has_table_privilege('nusantara_app','\"Unit\"','SELECT'), has_table_privilege('nusantara_app','\"Unit\"','DELETE'), has_table_privilege('nusantara_app','\"UnitEvent\"','INSERT'), has_table_privilege('nusantara_app','\"UnitEvent\"','UPDATE'), has_table_privilege('nusantara_app','\"UnitNotePhoto\"','DELETE')")
+            if [ "$grants" != "t|f|t|f|t" ]; then echo "::error::$name: nusantara_app's grants are $grants, not t|f|t|f|t — the ledger is not append-only"; exit 1; fi
+            echo "$name: $(wc -l < applied.txt | tr -d ' ') migrations applied, grants t|f|t|f|t"
+          }
+          verify "$OWNER_URL" nusantara_pos_prod
+          verify "$STORE2_URL" nusantara_pos_store2
 
       - name: Close the tunnel
         if: always()
@@ -418,202 +437,6 @@ jobs:
         run: |
           {
             echo "### \`nusantara-$VERSION\` → Mac mini"
-            echo
-            echo "| | |"
-            echo "|---|---|"
-            echo "| Tag | \`$GITHUB_REF_NAME\` |"
-            echo "| Commit | \`${GITHUB_SHA:0:7}\` |"
-            echo "| Was live | \`$(sed -n 's/^current=//p' status.txt 2> /dev/null)\` |"
-            echo "| Backup | $(sed -n 's/^backup ok: //p' backup.txt 2> /dev/null) |"
-            echo
-            echo '```'
-            cat install.txt 2> /dev/null || echo "(not installed)"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # ---------------------------------------------------------------------------
-  # The second shop — docs/dashboard.md. dashboard.macbooknusantara.com is the
-  # SAME release on the same Mac mini (/opt/nusantara-dashboard, its own
-  # database, no chatbot), deployed by the same tag right after the shop's, so
-  # every fix reaches both. Its own key, pinned on the Mac mini to
-  # `nusantara-deploy --dashboard`, can never name the shop; everything else —
-  # the Tailscale identity, the host, the owner's password — is prod's.
-  #
-  # After `deploy`, never beside it: a release that fails on the shop stops
-  # here, and the second shop keeps the release it had.
-  # ⚠️ This mirrors `deploy` step for step; a change to one is almost always
-  # owed to the other.
-  # ---------------------------------------------------------------------------
-  deploy-dashboard:
-    name: Deploy to the second shop (dashboard)
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [release, deploy]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment:
-      name: prod
-      url: https://dashboard.macbooknusantara.com
-    # Its own group: the two shops never deploy at once, and a deploy is never
-    # cancelled halfway through a migration.
-    concurrency:
-      group: deploy-dashboard
-      cancel-in-progress: false
-    permissions:
-      contents: read # the release assets
-      id-token: write # Tailscale workload identity federation
-    env:
-      VERSION: ${{ needs.release.outputs.version }}
-      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
-      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'nusantara-deploy' }}
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - name: Check the prod environment is configured for the dashboard
-        env:
-          HAS_SSH_KEY: ${{ secrets.DASHBOARD_DEPLOY_SSH_KEY != '' }}
-          HAS_OWNER_URL: ${{ secrets.PROD_OWNER_DATABASE_URL != '' }}
-          HAS_TS_CLIENT: ${{ secrets.TS_OAUTH_CLIENT_ID != '' }}
-          HAS_TS_SECRET: ${{ secrets.TS_OAUTH_SECRET != '' }}
-          TS_AUDIENCE: ${{ vars.TS_AUDIENCE }}
-          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
-        run: |
-          missing=()
-          [ -n "$DEPLOY_HOST" ] || missing+=("variable DEPLOY_HOST")
-          [ -n "$DEPLOY_KNOWN_HOSTS" ] || missing+=("variable DEPLOY_KNOWN_HOSTS")
-          [ "$HAS_SSH_KEY" = true ] || missing+=("secret DASHBOARD_DEPLOY_SSH_KEY")
-          [ "$HAS_OWNER_URL" = true ] || missing+=("secret PROD_OWNER_DATABASE_URL")
-          [ "$HAS_TS_CLIENT" = true ] || missing+=("secret TS_OAUTH_CLIENT_ID")
-          [ -n "$TS_AUDIENCE" ] || [ "$HAS_TS_SECRET" = true ] ||
-            missing+=("variable TS_AUDIENCE (or secret TS_OAUTH_SECRET)")
-          if [ ${#missing[@]} -gt 0 ]; then
-            for m in "${missing[@]}"; do echo "::error::the prod environment has no $m (docs/dashboard.md)"; done
-            exit 1
-          fi
-
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-
-      - name: Download the release
-        run: |
-          gh release download "$GITHUB_REF_NAME" --dir release \
-            --pattern "nusantara-$VERSION.tar.gz" --pattern "nusantara-$VERSION.tar.gz.sha256"
-          (cd release && sha256sum -c "nusantara-$VERSION.tar.gz.sha256")
-
-      - name: Join the tailnet (workload identity)
-        if: vars.TS_AUDIENCE != ''
-        uses: tailscale/github-action@v4
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          audience: ${{ vars.TS_AUDIENCE }}
-          tags: tag:ci
-          ping: ${{ vars.DEPLOY_HOST }}
-
-      - name: Join the tailnet (OAuth client)
-        if: vars.TS_AUDIENCE == ''
-        uses: tailscale/github-action@v4
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          ping: ${{ vars.DEPLOY_HOST }}
-
-      - name: Set up SSH
-        env:
-          DEPLOY_SSH_KEY: ${{ secrets.DASHBOARD_DEPLOY_SSH_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
-        run: |
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy
-          chmod 600 ~/.ssh/deploy
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<EOF
-          Host mini
-            HostName $DEPLOY_HOST
-            User $DEPLOY_USER
-            IdentityFile ~/.ssh/deploy
-            IdentitiesOnly yes
-            StrictHostKeyChecking yes
-            UserKnownHostsFile ~/.ssh/known_hosts
-            ConnectTimeout 30
-            ConnectionAttempts 3
-            ServerAliveInterval 15
-            ServerAliveCountMax 8
-          EOF
-
-      # The dashboard's key arrives at the installer as `--dashboard status`.
-      # An installer before 4 answers that with its usage line.
-      - name: What is live on the dashboard now
-        run: |
-          if ! ssh mini status | tee status.txt; then
-            echo "::error::the Mac mini refused the dashboard key's status — run setup-dashboard there (docs/dashboard.md §1)"
-            exit 1
-          fi
-          if [ "$(sed -n 's/^target=//p' status.txt)" != dashboard ]; then
-            echo "::error::this key reached the installer for '$(sed -n 's/^target=//p' status.txt)', not dashboard — it must be pinned with setup-deploy-access --dashboard"
-            exit 1
-          fi
-
-      # The first deploy has no live release to run ops/backup from; the
-      # database is then the copy setup-dashboard made and backed up.
-      - name: Back up the database
-        run: |
-          if [ -z "$(sed -n 's/^current=//p' status.txt)" ]; then
-            echo "::notice::the first deploy to the dashboard — nothing live to back up with" | tee backup.txt
-          else
-            ssh mini backup "predeploy-$VERSION" | tee backup.txt
-          fi
-
-      # The owner's password is the shop's — roles belong to the cluster — so
-      # the URL is prod's with the database renamed, and never a second secret
-      # to keep in step.
-      - name: Migrate
-        env:
-          PROD_URL: ${{ secrets.PROD_OWNER_DATABASE_URL }}
-        run: |
-          case "$PROD_URL" in
-            *@127.0.0.1:55432/nusantara_pos_prod*) ;;
-            *) echo "::error::PROD_OWNER_DATABASE_URL must point at the tunnel: postgresql://nusantara:…@127.0.0.1:55432/nusantara_pos_prod"; exit 1 ;;
-          esac
-          OWNER_URL="${PROD_URL/nusantara_pos_prod/nusantara_pos_dashboard}"
-          echo "::add-mask::$OWNER_URL"
-          echo "OWNER_URL=$OWNER_URL" >> "$GITHUB_ENV"
-          ssh -f -N -M -S "$RUNNER_TEMP/tunnel" -o ExitOnForwardFailure=yes \
-            -L 55432:127.0.0.1:5432 mini
-          DATABASE_URL="$OWNER_URL" pnpm --filter @nusantara/db exec prisma migrate deploy | tee migrate.txt
-
-      - name: Verify the schema (ask the database, not Prisma)
-        run: |
-          q() { psql "$OWNER_URL" -v ON_ERROR_STOP=1 -tAc "$1"; }
-          [ "$(q 'select current_database()')" = nusantara_pos_dashboard ] ||
-            { echo "::error::the migration did not reach nusantara_pos_dashboard"; exit 1; }
-          ls packages/db/prisma/migrations | grep '^[0-9]' | sort > expected.txt
-          q "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null order by 1" | sort > applied.txt
-          missing=$(comm -23 expected.txt applied.txt)
-          if [ -n "$missing" ]; then echo "::error::not applied: $missing"; exit 1; fi
-          extra=$(comm -13 expected.txt applied.txt)
-          if [ -n "$extra" ]; then echo "::notice::the database is ahead of this tag (a rollback?): $extra"; fi
-          failed=$(q "select count(*) from _prisma_migrations where finished_at is null and rolled_back_at is null")
-          if [ "$failed" != 0 ]; then echo "::error::$failed migration(s) started and never finished"; exit 1; fi
-          grants=$(q "select has_table_privilege('nusantara_app','\"Unit\"','SELECT'), has_table_privilege('nusantara_app','\"Unit\"','DELETE'), has_table_privilege('nusantara_app','\"UnitEvent\"','INSERT'), has_table_privilege('nusantara_app','\"UnitEvent\"','UPDATE'), has_table_privilege('nusantara_app','\"UnitNotePhoto\"','DELETE')")
-          if [ "$grants" != "t|f|t|f|t" ]; then echo "::error::nusantara_app's grants are $grants, not t|f|t|f|t — the ledger is not append-only"; exit 1; fi
-          echo "$(wc -l < applied.txt | tr -d ' ') migrations applied, grants t|f|t|f|t"
-
-      - name: Close the tunnel
-        if: always()
-        run: ssh -S "$RUNNER_TEMP/tunnel" -O exit mini 2> /dev/null || true
-
-      - name: Install on the dashboard
-        run: |
-          set -o pipefail
-          sha=$(cut -d' ' -f1 "release/nusantara-$VERSION.tar.gz.sha256")
-          ssh mini install "$VERSION" "$sha" < "release/nusantara-$VERSION.tar.gz" | tee install.txt
-          grep -F "nusantara-$VERSION is live" install.txt
-
-      - name: Summary
-        if: always()
-        run: |
-          {
-            echo "### \`nusantara-$VERSION\` → dashboard.macbooknusantara.com"
             echo
             echo "| | |"
             echo "|---|---|"

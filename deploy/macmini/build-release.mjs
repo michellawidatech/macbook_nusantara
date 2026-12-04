@@ -310,7 +310,7 @@ for (const f of [
   "backup",
   "nusantara-deploy",
   "setup-deploy-access",
-  "setup-dashboard",
+  "setup-stores",
   "reset-transactions",
   "fix-skus",
   "void-sale",
@@ -328,6 +328,10 @@ writeFileSync(
     `built=${builtAt.toISOString()}`,
     `arch=${arch}`,
     `node=${process.version}`,
+    // Serves Gading Serpong and Pagedangan (2026-12-04, docs/stores.md). The
+    // installer will not roll back past a release without this line once an
+    // account lives in Pagedangan.
+    "stores=main,store2",
     "",
   ].join("\n"),
 );

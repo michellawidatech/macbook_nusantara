@@ -18,7 +18,13 @@ import {
   type Response,
 } from "express";
 import { z } from "zod";
-import type { PrismaClient, Tx } from "@nusantara/db";
+import {
+  STORES,
+  storeOf,
+  type PrismaClient,
+  type StoreKey,
+  type Tx,
+} from "@nusantara/db";
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -76,6 +82,28 @@ export const STAFF_PUBLIC_SELECT = {
   mustChangePassword: true,
 } as const;
 
+const storeSchema = z.object({ store: z.string().min(1).max(32) });
+
+/**
+ * What every staff answer carries about stores (2026-12-04): the store this
+ * session is in, the ones this account may open on THIS server (a dropdown
+ * when more than one), and whether the current store has a chatbot.
+ */
+export function storeAnswer(
+  config: ApiConfig,
+  account: { readonly stores: readonly string[] },
+  current: StoreKey,
+) {
+  const here = storeOf(current) ?? STORES[0]!;
+  return {
+    store: { key: here.key, name: here.name },
+    stores: STORES.filter(
+      (s) => config.stores.includes(s.key) && account.stores.includes(s.key),
+    ).map((s) => ({ key: s.key, name: s.name })),
+    chatbot: here.chatbot,
+  };
+}
+
 /**
  * Why a new password was refused, for the cashier's screen. The SPA shows its
  * own bilingual copy from the same `passwordProblem`; this is what an older
@@ -111,6 +139,7 @@ async function openSession(
   config: ApiConfig,
   staffId: string,
   req: Request,
+  store: StoreKey,
 ): Promise<{ raw: string; expiresAt: Date }> {
   const raw = newSessionToken();
   const now = new Date();
@@ -123,6 +152,7 @@ async function openSession(
       expiresAt,
       ip: req.ip ?? null,
       userAgent: req.get("user-agent") ?? null,
+      store,
     },
   });
   return { raw, expiresAt };
@@ -247,9 +277,24 @@ export function authRouter(deps: AuthRouterDeps): Router {
 
         limiter.recordSuccess(username, ip);
 
+        // The account's home store, or no session at all: a Pagedangan
+        // cashier on a server without Pagedangan must not land in Gading
+        // Serpong (2026-12-04).
+        const home = staff.homeStore as StoreKey;
+        if (!config.stores.includes(home) || storeOf(home) === undefined) {
+          next(
+            new ApiError(
+              403,
+              "TOKO_TIDAK_ADA",
+              "Toko akun ini belum tersedia di server ini.",
+            ),
+          );
+          return;
+        }
+
         const now = new Date();
         const session = await db.$transaction(async (tx) => {
-          const opened = await openSession(tx, config, staff.id, req);
+          const opened = await openSession(tx, config, staff.id, req, home);
           await tx.staff.update({
             where: { id: staff.id },
             data: { lastLoginAt: now },
@@ -293,7 +338,7 @@ export function authRouter(deps: AuthRouterDeps): Router {
             canViewFinance: staff.canViewFinance,
             canViewAudit: staff.canViewAudit,
             mustChangePassword: staff.mustChangePassword,
-            chatbot: config.chatbot,
+            ...storeAnswer(config, staff, home),
           },
           expiresAt: session.expiresAt,
         });
@@ -307,9 +352,69 @@ export function authRouter(deps: AuthRouterDeps): Router {
   const auth = requireAuth({ db, config });
 
   router.get("/me", auth, (req, res) => {
-    // `chatbot` is the install's, not the person's: it rides on the staff
-    // answer because that is what the web app already asks for on every load.
-    res.json({ staff: { ...req.staff, chatbot: config.chatbot } });
+    const me = req.staff as AuthenticatedStaff;
+    res.json({
+      staff: { ...me, ...storeAnswer(config, me, req.store as StoreKey) },
+    });
+  });
+
+  /**
+   * Switch this session to another store (2026-12-04) — the dropdown under
+   * the logo. Only a store this account may open and this server serves. The
+   * web app reloads afterwards: everything it holds belongs to the old store.
+   */
+  router.post("/store", auth, (req, res, next) => {
+    void (async () => {
+      try {
+        const me = req.staff as AuthenticatedStaff;
+        const parsed = storeSchema.safeParse(req.body);
+        const want = parsed.success ? parsed.data.store : "";
+        if (
+          storeOf(want) === undefined ||
+          !config.stores.includes(want as StoreKey) ||
+          !me.stores.includes(want)
+        ) {
+          next(
+            new ApiError(
+              403,
+              "TOKO_DITOLAK",
+              "Akun ini tidak bisa membuka toko itu.",
+            ),
+          );
+          return;
+        }
+        const from = req.store as StoreKey;
+        await db.$transaction(async (tx) => {
+          await tx.staffSession.update({
+            where: { id: req.sessionId as string },
+            data: { store: want },
+          });
+          await tx.auditLog.create({
+            data: {
+              at: new Date(),
+              staffId: me.id,
+              entity: "StaffSession",
+              entityId: req.sessionId as string,
+              action: "UPDATE",
+              field: "store",
+              before: from,
+              after: want,
+              requestId: req.get("x-request-id") ?? null,
+              ip: clientIp(req.ip),
+            },
+          });
+        });
+        logger.info(
+          { evt: "auth.store", ctx: { staffId: me.id, from, to: want } },
+          "toko diganti",
+        );
+        res.json({
+          staff: { ...me, ...storeAnswer(config, me, want as StoreKey) },
+        });
+      } catch (error) {
+        next(error);
+      }
+    })();
   });
 
   /**
@@ -424,7 +529,14 @@ export function authRouter(deps: AuthRouterDeps): Router {
             where: { staffId: me.id, revokedAt: null },
             data: { revokedAt: now },
           });
-          const session = await openSession(tx, config, me.id, req);
+          // The new session stays in the store this one was in.
+          const session = await openSession(
+            tx,
+            config,
+            me.id,
+            req,
+            req.store as StoreKey,
+          );
           // Never the hash, before or after: the audit log says THAT it
           // changed and who did it, which is all anybody needs from it.
           await tx.auditLog.create({
@@ -449,7 +561,10 @@ export function authRouter(deps: AuthRouterDeps): Router {
           "kata sandi diganti",
         );
         res.json({
-          staff: { ...staff, chatbot: config.chatbot },
+          staff: {
+            ...staff,
+            ...storeAnswer(config, me, req.store as StoreKey),
+          },
           expiresAt: session.expiresAt,
         });
       } catch (error) {

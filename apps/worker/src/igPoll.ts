@@ -17,8 +17,13 @@
  * Instagram DM already stored, or `IG_POLL_BACKFILL_MS` before the first
  * poll when there is none, and only ever moves forward.
  *
- * The shop's own replies (sent from the phone or by the POS) are skipped:
- * a sender equal to the account id is us.
+ * The shop's own replies (a sender equal to the account id is us) are never
+ * stored as customer DMs. One the POS did NOT send — typed in the Instagram
+ * app on a phone — is recorded as the WhatsApp webhook records a phone echo
+ * (2026-12-04, owner: the "waiting for a person" notice must clear when a
+ * colleague answered from the phone): an already-SENT outbox row with
+ * `payload.source = "phone"`, the chat's waiting messages up to it marked
+ * DIJAWAB_STAF, its open tasks closed.
  */
 
 import type { PrismaClient } from "@nusantara/db";
@@ -95,7 +100,21 @@ export async function igPollPass(deps: IgPollDeps): Promise<IgPollResult> {
     for (const m of conv.messages) {
       if (m.createdAt <= cursor) continue;
       if (m.createdAt > newest) newest = m.createdAt;
-      if (m.fromId === creds.igUserId) continue; // the shop's own reply
+      if (m.fromId === creds.igUserId) {
+        // The shop's own reply: the customer is the conversation's other side.
+        const customer = conv.messages.find(
+          (x) => x.fromId !== creds.igUserId && /^\d{5,32}$/.test(x.fromId),
+        );
+        if (customer)
+          await recordPhoneReply(
+            deps.db,
+            igThreadKey(customer.fromId),
+            m.id,
+            m.text,
+            m.createdAt,
+          );
+        continue;
+      }
       if (!/^\d{5,32}$/.test(m.fromId)) continue;
       try {
         await deps.db.waMessage.create({
@@ -137,4 +156,80 @@ export async function igPollPass(deps: IgPollDeps): Promise<IgPollResult> {
       `stored ${stored} new Instagram DM(s) by polling`,
     );
   return { stored, skipped: false };
+}
+
+/** How near in time a POS-sent reply may be to a shop message it explains. */
+const OWN_SEND_WINDOW_MS = 10 * 60_000;
+
+/**
+ * A message from the shop's account that the POS did not send is a phone
+ * reply. The POS's own: its outbox row has this message's id, or — a reply
+ * split into parts keeps only the first part's id — a row sent to the same
+ * thread close in time whose body contains this text.
+ */
+async function recordPhoneReply(
+  db: PrismaClient,
+  thread: string,
+  mid: string,
+  text: string | null,
+  at: Date,
+): Promise<void> {
+  await db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`echo:${mid}`}))`;
+    if (
+      await tx.outbox.findFirst({
+        where: { providerMessageId: mid },
+        select: { id: true },
+      })
+    )
+      return;
+    const near = await tx.outbox.findMany({
+      where: {
+        status: "SENT",
+        payload: { path: ["to"], equals: thread },
+        sentAt: {
+          gte: new Date(at.getTime() - OWN_SEND_WINDOW_MS),
+          lte: new Date(at.getTime() + OWN_SEND_WINDOW_MS),
+        },
+      },
+      select: { payload: true },
+    });
+    const said = text?.trim() ?? "";
+    const ours = near.some((o) => {
+      const body = (o.payload as { body?: unknown }).body;
+      return said !== "" && typeof body === "string" && body.includes(said);
+    });
+    if (ours) return;
+    await tx.outbox.create({
+      data: {
+        kind: "IG_DM",
+        payload: {
+          to: thread,
+          body: text ?? "",
+          source: "phone",
+          echoType: "text",
+        },
+        status: "SENT",
+        attempts: 0,
+        nextAttemptAt: at,
+        createdAt: at,
+        sentAt: at,
+        providerMessageId: mid,
+        requestId: null,
+      },
+    });
+    await tx.waMessage.updateMany({
+      where: {
+        from: thread,
+        direction: "IN",
+        status: { in: ["BARU", "PERLU_STAF"] },
+        ts: { lte: at },
+      },
+      data: { status: "DIJAWAB_STAF", answeredAt: at, answeredByAgent: false },
+    });
+    await tx.chatAction.updateMany({
+      where: { from: thread, status: "OPEN" },
+      data: { status: "DONE", resolvedAt: at, updatedAt: at },
+    });
+  });
 }

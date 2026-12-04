@@ -40,7 +40,9 @@ type DiscountType = "PCT" | "NOMINAL" | "BUNDLE";
  * things of the user input will be saved locally"). Its date window is a pair
  * of dayjs values in the form and a pair of ISO days in storage.
  */
-const DISCOUNT_DRAFT = draftKey("discount.new");
+// A function, not a constant: the key carries this tab's store (2026-12-04),
+// which is not known when the module loads.
+const discountDraft = () => draftKey("discount.new");
 
 /**
  * A count typed into the form, as the number the store's contract demands.
@@ -112,7 +114,7 @@ function DiscountForm({ editing }: { editing?: Discount }) {
   // with a new discount's.
   const draftName =
     discountId === undefined
-      ? DISCOUNT_DRAFT
+      ? discountDraft()
       : draftKey(`discount.edit.${discountId}`);
   const [type, setType, clearType] = usePersistentState<DiscountType>(
     `${draftName}.type`,

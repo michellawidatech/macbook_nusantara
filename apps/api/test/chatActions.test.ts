@@ -311,6 +311,94 @@ describe("the chats waiting for a person (2026-10-28)", () => {
       .expect(200);
     expect(res.body).toEqual({ count: 2, oldest: "628111000001" });
   });
+
+  // Owner, 2026-12-04: "only display the notif if it has not been answered by
+  // human / from phone". A person's reply after the customer's last message
+  // ends the wait, whichever the bot's flag still says.
+  const waiting = async () =>
+    (
+      await request(app)
+        .get("/api/inbox/waiting")
+        .set("Cookie", staffCookie)
+        .expect(200)
+    ).body as { count: number; oldest: string | null };
+  const handOver = (id: string, from: string, ts: Date, extra = {}) =>
+    db.waMessage.create({
+      data: {
+        waMessageId: id,
+        from,
+        text: "mau chat sama admin",
+        msgType: "text",
+        ts,
+        direction: "IN",
+        status: "PERLU_STAF",
+        entities: {},
+        answeredByAgent: false,
+        ...extra,
+      },
+    });
+  const phoneReply = (to: string, sentAt: Date) =>
+    db.outbox.create({
+      data: {
+        id: `ob_${Math.random()}`,
+        kind: "WA_REPLY",
+        payload: { to, body: "siap kak", source: "phone", echoType: "text" },
+        status: "SENT",
+        attempts: 0,
+        nextAttemptAt: sentAt,
+        createdAt: sentAt,
+        sentAt,
+      },
+    });
+
+  it("does not count a chat a colleague answered from the shop's phone", async () => {
+    const t = Date.now() - 600_000;
+    await handOver("wamid.P1", "628111000011", new Date(t));
+    await phoneReply("628111000011", new Date(t + 7_000));
+    expect(await waiting()).toEqual({ count: 0, oldest: null });
+  });
+
+  it("does not count a chat a colleague answered in the POS", async () => {
+    const staff = await db.staff.findUniqueOrThrow({
+      where: { username: "chat-actions-staff" },
+    });
+    await handOver("wamid.P2", "628111000012", new Date(Date.now() - 600_000), {
+      answeredById: staff.id,
+      answeredAt: new Date(Date.now() - 500_000),
+      replyText: "Halo kak, unit tahun berapa?",
+    });
+    expect(await waiting()).toEqual({ count: 0, oldest: null });
+  });
+
+  it("counts it again when the customer writes after the reply", async () => {
+    const t = Date.now() - 600_000;
+    await handOver("wamid.P3", "628111000013", new Date(t));
+    await phoneReply("628111000013", new Date(t + 7_000));
+    await handOver("wamid.P4", "628111000013", new Date(t + 60_000));
+    expect(await waiting()).toEqual({ count: 1, oldest: "628111000013" });
+  });
+
+  it("still counts a chat whose only reply is the bot's holding line", async () => {
+    const t = Date.now() - 600_000;
+    await handOver("wamid.P5", "628111000014", new Date(t));
+    await db.outbox.create({
+      data: {
+        id: "ob_bot",
+        kind: "WA_REPLY",
+        payload: {
+          to: "628111000014",
+          body: "Sebentar ya kak",
+          inReplyTo: "x",
+        },
+        status: "SENT",
+        attempts: 0,
+        nextAttemptAt: new Date(t + 5_000),
+        createdAt: new Date(t + 5_000),
+        sentAt: new Date(t + 5_000),
+      },
+    });
+    expect(await waiting()).toEqual({ count: 1, oldest: "628111000014" });
+  });
 });
 
 describe("the tester numbers", () => {

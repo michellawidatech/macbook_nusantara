@@ -36,6 +36,11 @@ export type ErrorCode =
    * SPA can route to the change-password screen instead of an error page.
    */
   | "GANTI_SANDI"
+  /** The account's store is not served here, or it may not open that store (2026-12-04). */
+  | "TOKO_TIDAK_ADA"
+  | "TOKO_DITOLAK"
+  /** The tab was loaded for another store than the session is on now. */
+  | "TOKO_BERUBAH"
   | "AKSES_DITOLAK"
   | "TIDAK_DITEMUKAN"
   | "KONFLIK"
