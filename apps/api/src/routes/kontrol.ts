@@ -4,6 +4,9 @@
  * Per store (one database, two stores, 2026-12-04): any signed-in account
  * reads the rows of the store its session is in, and only those; clearing is
  * a superadmin's, and clears that store's rows only (`audit_log_clear(store)`).
+ * A row of a finance collection (`FINANCE_COLLECTIONS`) carries money in its
+ * before/after, so it is shown only to an account with finance in the store —
+ * the same rule `auth/financeScope.ts` applies to the store itself.
  *
  * This replaces a stub. The route existed since S6 and answered
  * `{ entries: [] }` unconditionally, which made the owner-only guard provable
@@ -30,6 +33,7 @@
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { Prisma, type PrismaClient, type StoreKey } from "@nusantara/db";
+import { FINANCE_COLLECTIONS } from "@nusantara/store";
 import { ApiError } from "../errors.js";
 
 /** Every member of `AuditAction`. Kept as a literal so an unknown value 400s. */
@@ -144,6 +148,11 @@ export function kontrolRouter({ db, requireSuperadmin }: KontrolDeps): Router {
 
         const where: Prisma.AuditLogWhereInput = {
           storeId: req.store as StoreKey,
+          // Whatever the filter asks for, money stays with those who may see
+          // it: `entity=expenses` without finance is an empty page.
+          ...(req.staff?.canViewFinance === true
+            ? {}
+            : { AND: [{ entity: { notIn: [...FINANCE_COLLECTIONS] } }] }),
           ...(entity !== undefined && entity !== "" ? { entity } : {}),
           ...(entityId !== undefined && entityId !== "" ? { entityId } : {}),
           ...(action.length > 0 ? { action: { in: action } } : {}),
