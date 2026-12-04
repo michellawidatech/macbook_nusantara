@@ -210,3 +210,13 @@ describe("Settings → Staff accounts, per store", () => {
     ).toBeNull();
   });
 });
+
+describe("drafts that never cross a switch", () => {
+  it("keeps the new purchase order's draft per store", async () => {
+    const { inboundDraftKey } = await import("../src/lib/inboundDraft.js");
+    setActiveStore("main");
+    expect(inboundDraftKey()).toBe("nusantara.inbound.draft.v2");
+    setActiveStore("store2");
+    expect(inboundDraftKey()).toBe("nusantara.inbound.draft.v2.store2");
+  });
+});

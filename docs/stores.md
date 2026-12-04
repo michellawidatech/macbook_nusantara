@@ -39,8 +39,20 @@ dashboard install, renames its database to `nusantara_pos_store2`, adds
 scp deploy/macmini/ops/{setup-stores,nusantara-deploy} mac@nusantara-mini:/tmp/ && ssh -t mac@nusantara-mini "sudo zsh /tmp/setup-stores"
 ```
 
-Then tag a release. Then give Ersen and Widatech both stores (the `staff`
-command above). GitHub: the `DASHBOARD_DEPLOY_SSH_KEY` secret is no longer
+Then tag a release. Then:
+
+1. Give Ersen and Widatech both stores (the `staff` command above).
+2. Clear what Pagedangan copied from Gading Serpong — customers, suppliers and
+   the chatbot's conversations (owner, 2026-12-04); one transaction, refused on
+   any other database. Back it up first:
+
+   ```bash
+   ssh mac@nusantara-mini '/opt/homebrew/opt/postgresql@16/bin/pg_dump --host=/tmp -Fc -d nusantara_pos_store2 -f ~/pagedangan-before-clear.dump'
+   scp deploy/macmini/ops/store2-clear-copied.sql mac@nusantara-mini:/tmp/ && ssh mac@nusantara-mini '/opt/homebrew/opt/postgresql@16/bin/psql -X --host=/tmp -d nusantara_pos_store2 -f /tmp/store2-clear-copied.sql'
+   ```
+
+3. Run `ops/run accounts --owner ersen` once if accounts were added between
+   the copy and the release — it copies every account into Pagedangan. GitHub: the `DASHBOARD_DEPLOY_SSH_KEY` secret is no longer
 used and can be deleted.
 
 ## Without Pagedangan

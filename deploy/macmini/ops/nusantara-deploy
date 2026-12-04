@@ -339,6 +339,11 @@ cmd_install() {
     return 0
   fi
 
+  # A release from before stores over one that has them — CI's "Run workflow"
+  # on an old tag is a rollback too — is refused while anybody lives in
+  # Pagedangan, exactly like `rollback`.
+  refuse_pre_stores $dest $was
+
   # 3. A Caddyfile that does not parse would take the whole site down on the
   #    restart below, so it is checked before anything is switched — read
   #    with the values this install's Caddy will read it with.
@@ -385,15 +390,22 @@ pagedangan_accounts() {
     --dbname=nusantara_pos_prod -c 'select count(*) from "Staff" where "homeStore" <> '"'"'main'"'"' and active' 2>/dev/null) || print -r -- "?"
 }
 
+# refuse_pre_stores <release going live> <release live now>
+refuse_pre_stores() {
+  local next=$1 now=${2:-}
+  [[ -n $now ]] || return 0
+  knows_stores $next && return 0
+  knows_stores $now || return 0
+  local n=$(pagedangan_accounts)
+  [[ $n == 0 ]] ||
+    die "${next:t} predates stores and ${n} account(s) live in Pagedangan — it would sign them into Gading Serpong. Move them home to Gading Serpong first, or deploy a fixed tag instead."
+}
+
 cmd_rollback() {
   local cur=$(target $home/current) prev=$(target $home/previous)
   [[ -n $prev && -d $prev ]] || die "no previous release is recorded"
   [[ $prev != $cur ]] || die "the previous release is the live one"
-  if ! knows_stores $prev && knows_stores $cur; then
-    local n=$(pagedangan_accounts)
-    [[ $n == 0 ]] ||
-      die "${prev:t} predates stores and ${n} account(s) live in Pagedangan — it would sign them into Gading Serpong. Move them home to Gading Serpong first, or deploy a fixed tag instead."
-  fi
+  refuse_pre_stores $prev $cur
   lock
   say "  switching back: ${cur:t} → ${prev:t}"
   activate $prev $cur

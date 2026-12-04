@@ -96,7 +96,7 @@ import {
 import { FORM_CENTRE } from "../../theme/tokens";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import {
-  INBOUND_DRAFT_KEY,
+  inboundDraftKey,
   inboundDraftHasContent,
   parseInboundDraft,
   type InboundDraft,
@@ -190,7 +190,7 @@ export function InboundFormPage() {
    * things.
    */
   const [stored, setStored, clearStored] =
-    usePersistentState<InboundDraft | null>(INBOUND_DRAFT_KEY, null, (raw) =>
+    usePersistentState<InboundDraft | null>(inboundDraftKey(), null, (raw) =>
       raw === null ? null : parseInboundDraft(raw),
     );
   // Read at mount and never again: `stored` changes on every keystroke once
