@@ -17,7 +17,8 @@
 # NUSANTARA_DB override both.
 #
 # GONE: every purchase invoice, its lines, expenses, payments and supplier
-# returns and deposits; every unit, its whole serial history, notes and photos,
+# returns and deposits; every unit, its whole serial history, notes, photos and
+# write-downs; purchases from customers; edit and delete requests;
 # and every counted-stock movement; every sale, its lines, fees, adjustments,
 # trade-ins, payments, payment log and shipments; customer returns;
 # reservations (and the chatbot's 30-minute booking proposals, which name
@@ -68,6 +69,8 @@ UNION ALL SELECT 'stock-moves', count(*) FROM "StockMove"
 UNION ALL SELECT 'inbound-invoices', count(*) FROM "PurchaseOrder"
 UNION ALL SELECT 'sales', count(*) FROM "Order"
 UNION ALL SELECT 'payments', count(*) FROM "Payment"
+UNION ALL SELECT 'customer-purchases', count(*) FROM "CustomerPurchase"
+UNION ALL SELECT 'change-requests', count(*) FROM "ChangeRequest"
 UNION ALL SELECT 'reservations', count(*) FROM "Reservation"
 UNION ALL SELECT 'customer-returns', count(*) FROM "UnitReturn"
 UNION ALL SELECT 'stock-takes', count(*) FROM "OpnameSession"
@@ -149,6 +152,11 @@ TRUNCATE TABLE
   "Reservation", "ReservationItem", "ReservationProposal",
   "ReservationProposalItem",
   "Shift", "PettyCashEntry",
+  -- Added 2026-12-04, when the second shop's reset found them missing:
+  -- purchases from a customer (2026-10-31), write-downs, and the edit and
+  -- delete requests (2026-11-13), which point at sales, invoices and money.
+  "CustomerPurchase", "CustomerPurchaseItem", "UnitWriteDown",
+  "ChangeRequest",
   "StoreChange", "IdempotencyKey"
   RESTART IDENTITY;
 
