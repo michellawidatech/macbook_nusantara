@@ -35,7 +35,7 @@ describe("resolveAppEnvironment", () => {
     expect(resolveAppEnvironment({ APP_ENV: "   " })).toBe("dev");
   });
 
-  it("accepts exactly the three environments", () => {
+  it("accepts exactly the known environments", () => {
     for (const name of APP_ENVIRONMENTS) {
       expect(resolveAppEnvironment({ APP_ENV: name })).toBe(name);
     }
@@ -47,7 +47,11 @@ describe("resolveAppEnvironment", () => {
     expect(() => resolveAppEnvironment({ APP_ENV: "production" })).toThrow(
       DatabaseEnvironmentError,
     );
-    // `stage` was retired on 2026-12-04; an old env file must not start.
+    // `stage` and `dashboard` were retired on 2026-12-04; an old env file
+    // must not start.
+    expect(() => resolveAppEnvironment({ APP_ENV: "dashboard" })).toThrow(
+      DatabaseEnvironmentError,
+    );
     expect(() => resolveAppEnvironment({ APP_ENV: "stage" })).toThrow(
       DatabaseEnvironmentError,
     );
@@ -59,8 +63,8 @@ describe("resolveAppEnvironment", () => {
 
 describe("databaseNameOf", () => {
   it("reads the database out of a connection string", () => {
-    expect(databaseNameOf(dsn("nusantara_pos_dashboard"))).toBe(
-      "nusantara_pos_dashboard",
+    expect(databaseNameOf(dsn("nusantara_pos_store2"))).toBe(
+      "nusantara_pos_store2",
     );
   });
 
@@ -111,16 +115,17 @@ describe("resolveDatabaseUrl", () => {
     // A deploy that writes one shop's sales into the other shop's books.
     expect(() =>
       resolveDatabaseUrl({
-        APP_ENV: "prod",
-        DATABASE_URL: dsn(ENVIRONMENT_DATABASE.dashboard),
-      }),
-    ).toThrow(/belongs to dashboard/);
-    expect(() =>
-      resolveDatabaseUrl({
-        APP_ENV: "dashboard",
+        APP_ENV: "dev",
         DATABASE_URL: dsn(ENVIRONMENT_DATABASE.prod),
       }),
     ).toThrow(/belongs to prod/);
+    // The second store's database named as the main one (2026-12-04).
+    expect(() =>
+      resolveDatabaseUrl({
+        APP_ENV: "prod",
+        DATABASE_URL: dsn("nusantara_pos_store2"),
+      }),
+    ).toThrow(/second store/);
   });
 
   it("refuses a missing DATABASE_URL rather than guessing one", () => {
