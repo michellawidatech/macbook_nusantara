@@ -25,10 +25,9 @@ import {
   rejectChangeRequest,
   type ChangeRequestRow,
   type PrismaClient,
-  MAIN_STORE,
 } from "@nusantara/db";
 import { ApiError, unauthenticated } from "../errors.js";
-import type { AuthenticatedStaff } from "../auth/middleware.js";
+import { storeOfRequest, type AuthenticatedStaff } from "../auth/middleware.js";
 
 const id = z.string().trim().min(1).max(64);
 
@@ -117,7 +116,7 @@ export function changeRequestsRouter(db: PrismaClient): Router {
       if (!staff) throw unauthenticated();
       const scope = req.query["status"] === "history" ? "history" : "pending";
       const rows = await listChangeRequests(db, {
-        store: MAIN_STORE, // store: Task 6
+        store: storeOfRequest(req),
         scope,
         ...(staff.canApprove ? {} : { requestedById: staff.id }),
       });
@@ -147,7 +146,7 @@ export function changeRequestsRouter(db: PrismaClient): Router {
       }
       const body = parsed.data;
       const row = await createChangeRequest(db, {
-        store: MAIN_STORE, // store: Task 6
+        store: storeOfRequest(req),
         staffId: staff.id,
         kind: body.kind,
         target: body.target,
@@ -168,7 +167,7 @@ export function changeRequestsRouter(db: PrismaClient): Router {
       const params = id.safeParse(req.params["id"]);
       if (!params.success) throw new ApiError(400, "VALIDASI", "Id salah.");
       const row = await approveChangeRequest(db, {
-        store: MAIN_STORE, // store: Task 6
+        store: storeOfRequest(req),
         id: params.data,
         staffId: staff.id,
         requestId: req.get("x-request-id") ?? null,
@@ -188,7 +187,7 @@ export function changeRequestsRouter(db: PrismaClient): Router {
       if (!params.success || !body.success)
         throw new ApiError(400, "VALIDASI", "Permintaan tidak valid.");
       const row = await rejectChangeRequest(db, {
-        store: MAIN_STORE, // store: Task 6
+        store: storeOfRequest(req),
         id: params.data,
         staffId: staff.id,
         reason: body.data.reason ?? null,

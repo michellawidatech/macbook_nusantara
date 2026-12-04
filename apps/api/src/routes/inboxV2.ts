@@ -25,6 +25,7 @@ import { realName } from "@nusantara/domain";
 import { currentRequestId } from "@nusantara/logging";
 import { recordSender } from "./inboxSent.js";
 import { ApiError, notFound } from "../errors.js";
+import { storeOfRequest } from "../auth/middleware.js";
 
 /** How many units one "attach media" may carry. */
 export const MAX_MEDIA_UNITS = 5;
@@ -515,6 +516,7 @@ export function registerInboxV2(router: Router, db: PrismaClient): void {
         if (count === 0) throw notFound("Permintaan stok");
         await tx.auditLog.create({
           data: {
+            storeId: storeOfRequest(req),
             at: now,
             staffId: staff.id,
             entity: "StockWatch",

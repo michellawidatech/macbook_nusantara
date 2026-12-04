@@ -22,6 +22,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { grantAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -39,7 +40,7 @@ beforeAll(async () => {
   db = new PrismaClient({ datasourceUrl: URL });
   await db.$connect();
 
-  await db.staff.upsert({
+  const tester = await db.staff.upsert({
     where: { username: "persona-test" },
     // The owner's: prompt writes are owner-only since 2026-10-28.
     update: {
@@ -58,6 +59,8 @@ beforeAll(async () => {
       createdAt: new Date(),
     },
   });
+  // The owner is a superadmin of Gading Serpong (2026-12-04).
+  await grantAccess(db, tester.id, "main", "SUPERADMIN");
 
   app = createApp({
     db,

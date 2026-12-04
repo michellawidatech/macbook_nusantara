@@ -6,12 +6,7 @@
  * arguments, which is what makes the app testable without a server.
  */
 
-import {
-  db as prisma,
-  disconnect,
-  PrismaClient,
-  resolveStoreDatabaseUrl,
-} from "@nusantara/db";
+import { db as prisma, disconnect } from "@nusantara/db";
 import { createLogger } from "@nusantara/logging";
 import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
@@ -56,17 +51,11 @@ export function main(): void {
       : "no Anthropic credential — the chat agent will stay switched off",
   );
 
+  // One database for both stores (2026-12-04): the session's store picks
+  // the rows.
   const client = prisma();
-  // The second store (Pagedangan, 2026-12-04), when STORE2_DATABASE_URL is
-  // set — checked by the same guard as the main one before it is opened.
-  const store2 = config.stores.includes("store2")
-    ? new PrismaClient({
-        datasourceUrl: resolveStoreDatabaseUrl(process.env, "store2").url,
-      })
-    : undefined;
   const server = createApp({
     db: client,
-    stores: store2 === undefined ? { main: client } : { main: client, store2 },
     config,
     logger,
     anthropic,
@@ -77,9 +66,7 @@ export function main(): void {
   const shutdown = (signal: string) => {
     logger.info({ evt: "api.stopping", ctx: { signal } }, "API berhenti");
     server.close(() => {
-      void Promise.all([disconnect(), store2?.$disconnect()]).then(() =>
-        process.exit(0),
-      );
+      void disconnect().then(() => process.exit(0));
     });
   };
 

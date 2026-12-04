@@ -15,6 +15,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -68,6 +69,7 @@ beforeEach(async () => {
       createdAt: new Date(),
     },
   });
+  await backfillAccess(owner);
   staffId = staff.id;
   const res = await request(app)
     .post("/api/auth/login")

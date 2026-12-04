@@ -51,20 +51,14 @@ import { ApiError, notFound } from "../errors.js";
 import { hashPassword } from "../auth/credentials.js";
 import type { AuthenticatedStaff } from "../auth/middleware.js";
 import type { LoginLimiter } from "../auth/rateLimit.js";
-import { mirrorStaff } from "../auth/mirror.js";
 
 export interface StaffRouterDeps {
-  /** The main store's database — where accounts live. */
+  /** The one database — accounts are global (2026-12-04). */
   readonly db: PrismaClient;
-  /**
-   * Every store's database (2026-12-04): an account written here is copied
-   * into the others, whose rows name staff by foreign key.
-   */
-  readonly stores?: Partial<Record<StoreKey, PrismaClient>>;
   readonly logger: Logger;
   readonly limiter: LoginLimiter;
   /** Passed in so the mount says who may reach this (see routes/kontrol.ts). */
-  readonly requireOwner: RequestHandler;
+  readonly requireSuperadmin: RequestHandler;
 }
 
 const ROLES = ["OWNER", "STAFF"] as const;
@@ -151,21 +145,12 @@ function present(row: ListedRow) {
 }
 
 export function staffRouter(deps: StaffRouterDeps): Router {
-  const { db, logger, limiter, requireOwner } = deps;
-  const mirror = (id: string) => mirrorStaff(db, deps.stores, [id]);
-  // Who may open which store is Ersen's and Widatech's to change (owner,
-  // 2026-12-04) — `Staff.canManageStores`, not the OWNER role.
-  const storesFenced = () =>
-    new ApiError(
-      403,
-      "TOKO_DITOLAK",
-      "Hanya Ersen dan Widatech yang bisa mengubah akses toko.",
-      { field: "stores" },
-    );
+  const { db, logger, limiter, requireSuperadmin } = deps;
   const homeOutside = () =>
     reject("Toko utama harus salah satu toko yang boleh dibuka.", "homeStore");
   const router = Router();
-  router.use(requireOwner);
+  // Every account is a superadmin's to manage (2026-12-04).
+  router.use(requireSuperadmin);
 
   const reject = (message: string, field?: string) =>
     new ApiError(400, "VALIDASI", message, field ? { field } : {});
@@ -236,15 +221,6 @@ export function staffRouter(deps: StaffRouterDeps): Router {
         }
         const stores = parsed.data.stores ?? ["main"];
         const homeStore = parsed.data.homeStore ?? stores[0]!;
-        if (
-          (parsed.data.stores !== undefined ||
-            parsed.data.homeStore !== undefined) &&
-          !(stores.length === 1 && stores[0] === "main") &&
-          !me.canManageStores
-        ) {
-          next(storesFenced());
-          return;
-        }
         if (!stores.includes(homeStore)) {
           next(homeOutside());
           return;
@@ -273,6 +249,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           });
           await tx.auditLog.create({
             data: {
+              storeId: req.store as StoreKey,
               at: now,
               staffId: me.id,
               entity: "Staff",
@@ -285,7 +262,6 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           });
           return row;
         });
-        await mirror(created.id);
         logger.info(
           { evt: "staff.created", ctx: { staffId: created.id, by: me.id } },
           "akun staf dibuat",
@@ -333,10 +309,6 @@ export function staffRouter(deps: StaffRouterDeps): Router {
         const storesMove =
           nextHome !== target.homeStore ||
           nextStores.join(",") !== target.stores.join(",");
-        if (storesMove && !me.canManageStores) {
-          next(storesFenced());
-          return;
-        }
         if (!nextStores.includes(nextHome)) {
           next(homeOutside());
           return;
@@ -418,6 +390,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           for (const [field, before, after] of moved) {
             await tx.auditLog.create({
               data: {
+                storeId: req.store as StoreKey,
                 at: now,
                 staffId: me.id,
                 entity: "Staff",
@@ -436,7 +409,6 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           }
           return row;
         });
-        await mirror(id);
         res.json({ account: present(updated) });
       } catch (error) {
         next(error);
@@ -496,6 +468,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           });
           await tx.auditLog.create({
             data: {
+              storeId: req.store as StoreKey,
               at: now,
               staffId: me.id,
               entity: "Staff",
@@ -510,7 +483,6 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           return row;
         });
         limiter.clearUser(target.username);
-        await mirror(id);
         logger.info(
           { evt: "staff.password.reset", ctx: { staffId: id, by: me.id } },
           "kata sandi akun direset",

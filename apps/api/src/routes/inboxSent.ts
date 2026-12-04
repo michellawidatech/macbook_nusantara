@@ -46,11 +46,17 @@ import {
   windowClosedMessage,
 } from "./threadWindow.js";
 import { isIgThread } from "@nusantara/domain";
-import { enqueueOutbox, type Prisma, type PrismaClient } from "@nusantara/db";
+import {
+  CHATBOT_STORE,
+  enqueueOutbox,
+  type Prisma,
+  type PrismaClient,
+} from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
 import { currentRequestId } from "@nusantara/logging";
 import { isWithinWindow } from "@nusantara/whatsapp";
 import { ApiError, notFound } from "../errors.js";
+import { storeOfRequest } from "../auth/middleware.js";
 import { callGateway, type GatewayTarget } from "../gatewayClient.js";
 import type { ChakraMediaConfig } from "./inboxMedia.js";
 
@@ -381,6 +387,8 @@ export async function recordSender(
 ): Promise<void> {
   await tx.auditLog.create({
     data: {
+      // A send from the chatbot's inbox, which only its store has.
+      storeId: CHATBOT_STORE,
       at: new Date(),
       staffId: input.staffId,
       entity: "Outbox",
@@ -689,6 +697,7 @@ export function registerInboxSent(
           throw new ApiError(409, "KONFLIK", "Pesan ini sudah ditarik.");
         await tx.auditLog.create({
           data: {
+            storeId: storeOfRequest(req),
             at,
             staffId: staff.id,
             entity: "Outbox",
@@ -779,6 +788,7 @@ export function registerInboxSent(
         }
         await tx.auditLog.create({
           data: {
+            storeId: storeOfRequest(req),
             at,
             staffId: staff.id,
             entity: "Outbox",
@@ -888,6 +898,7 @@ export function registerInboxSent(
         });
         await tx.auditLog.create({
           data: {
+            storeId: storeOfRequest(req),
             at,
             staffId: staff.id,
             entity: "Outbox",

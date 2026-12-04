@@ -29,6 +29,7 @@ import {
   reviewModelOf,
 } from "@nusantara/agent";
 import { ApiError, notFound } from "../errors.js";
+import { storeOfRequest } from "../auth/middleware.js";
 
 const CATEGORIES = [
   "WRONG_FACT",
@@ -497,6 +498,7 @@ export function auditRouter(deps: {
         }),
         db.auditLog.create({
           data: {
+            storeId: storeOfRequest(req),
             at: now,
             staffId: req.staff?.id ?? null,
             entity: "AppSetting",
@@ -605,6 +607,7 @@ export function auditRouter(deps: {
         }),
         db.auditLog.create({
           data: {
+            storeId: storeOfRequest(req),
             at: now,
             staffId: req.staff?.id ?? null,
             entity: "AppSetting",

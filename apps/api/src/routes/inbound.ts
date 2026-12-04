@@ -39,10 +39,10 @@ import {
   type Grade,
   type POStatus,
   type PrismaClient,
-  MAIN_STORE,
 } from "@nusantara/db";
 import { currentRequestId } from "@nusantara/logging";
 import { ApiError, unauthenticated } from "../errors.js";
+import { storeOfRequest } from "../auth/middleware.js";
 
 const badRequest = (field: string, message: string) =>
   new ApiError(400, "VALIDASI", message, { field });
@@ -173,17 +173,13 @@ export function inboundRouter(db: PrismaClient): Router {
           return;
         }
         const { q, status, closed, page, perPage } = parsed.data;
-        const result = await listPurchaseOrders(
-          db,
-          MAIN_STORE /* store: Task 6 */,
-          {
-            ...(q === undefined ? {} : { q }),
-            ...(status.length === 0 ? {} : { status }),
-            ...(closed === undefined ? {} : { closed }),
-            page,
-            perPage,
-          },
-        );
+        const result = await listPurchaseOrders(db, storeOfRequest(req), {
+          ...(q === undefined ? {} : { q }),
+          ...(status.length === 0 ? {} : { status }),
+          ...(closed === undefined ? {} : { closed }),
+          page,
+          perPage,
+        });
         res.json({ rows: result.rows, total: result.total, page, perPage });
       } catch (e) {
         next(e);
@@ -202,11 +198,7 @@ export function inboundRouter(db: PrismaClient): Router {
     void (async () => {
       try {
         const poId = String(req.params["poId"] ?? "");
-        const po = await purchaseOrderDetail(
-          db,
-          MAIN_STORE /* store: Task 6 */,
-          poId,
-        );
+        const po = await purchaseOrderDetail(db, storeOfRequest(req), poId);
         if (po === null) {
           next(new ApiError(404, "TIDAK_DITEMUKAN", "Faktur tidak ditemukan."));
           return;
@@ -232,8 +224,10 @@ export function inboundRouter(db: PrismaClient): Router {
       if (!req.staff) throw unauthenticated();
 
       const poId = String(req.params["poId"] ?? "");
-      const existing = await db.purchaseOrder.findUnique({
-        where: { id: poId },
+      const store = storeOfRequest(req);
+      // The other store's invoice is not found here.
+      const existing = await db.purchaseOrder.findFirst({
+        where: { id: poId, storeId: store },
         select: { id: true },
       });
       if (existing === null)
@@ -241,7 +235,7 @@ export function inboundRouter(db: PrismaClient): Router {
 
       const result = await db.$transaction(
         (tx) =>
-          setPurchaseOrderClosed(tx, MAIN_STORE /* store: Task 6 */, {
+          setPurchaseOrderClosed(tx, store, {
             id: poId,
             closed: parsed.data.closed,
           }),
@@ -269,7 +263,7 @@ export function inboundRouter(db: PrismaClient): Router {
       const unit = await db.$transaction(
         (tx) =>
           receiveUnit(tx, {
-            store: MAIN_STORE, // store: Task 6
+            store: storeOfRequest(req),
             serial: b.serial,
             skuId: b.skuId,
             buy: b.buy,
@@ -318,7 +312,7 @@ export function inboundRouter(db: PrismaClient): Router {
       const result = await db.$transaction(
         (tx) =>
           acceptUnits(tx, {
-            store: MAIN_STORE, // store: Task 6
+            store: storeOfRequest(req),
             units: b.units.map((u) => ({
               serial: u.serial,
               ...(u.grade === undefined ? {} : { grade: u.grade }),

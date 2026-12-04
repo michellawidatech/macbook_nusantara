@@ -21,6 +21,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -51,11 +52,13 @@ beforeAll(async () => {
   // Shape only — this suite is about AuditLog, which the seed does not fill.
   await seed(db, { referenceOnly: true });
 
+  // The owner is a superadmin (2026-12-04): clearing Activity is theirs.
   const owner = await db.staff.update({
     where: { username: "pemilik" },
-    data: { passwordHash: await hashPassword(PASSWORD) },
+    data: { passwordHash: await hashPassword(PASSWORD), canManageStores: true },
   });
   ownerId = owner.id;
+  await backfillAccess(db);
 
   app = createApp({
     db,
@@ -241,7 +244,7 @@ describe("GET /api/kontrol/audit", () => {
 
 // Last in the file on purpose: it empties the log the reader tests above use.
 describe("DELETE /api/kontrol/audit", () => {
-  it("refuses anybody but the owner, and leaves the log as it was", async () => {
+  it("refuses anybody but a superadmin, and leaves the log as it was", async () => {
     await db.staff.upsert({
       where: { username: "kasir-audit" },
       update: { passwordHash: await hashPassword(PASSWORD), active: true },
@@ -255,6 +258,7 @@ describe("DELETE /api/kontrol/audit", () => {
         createdAt: new Date(),
       },
     });
+    await backfillAccess(db);
     const login = await request(app)
       .post("/api/auth/login")
       .send({ username: "kasir-audit", password: PASSWORD });

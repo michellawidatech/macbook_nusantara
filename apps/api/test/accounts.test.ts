@@ -19,6 +19,7 @@ import { loadConfig } from "../src/config.js";
 import { hashPassword, verifyPassword } from "../src/auth/credentials.js";
 import { createLoginLimiter } from "../src/auth/rateLimit.js";
 import { seedAccounts } from "../src/cli/seed-accounts.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -81,6 +82,8 @@ beforeEach(async () => {
     name,
     role,
     canApprove: role === "OWNER",
+    // The owner is a superadmin (2026-12-04).
+    canManageStores: role === "OWNER",
     active: true,
     passwordHash,
     mustChangePassword,
@@ -105,6 +108,7 @@ beforeEach(async () => {
       },
     ],
   });
+  await backfillAccess(db);
 
   app = createApp({
     db,
@@ -244,7 +248,7 @@ describe("signing in", () => {
 });
 
 describe("the owner's account screen", () => {
-  it("is the owner's alone", async () => {
+  it("is a superadmin's alone", async () => {
     const cookie = await login("kasir", CHOSEN);
     const res = await request(app).get("/api/staff").set("Cookie", cookie);
     expect(res.status).toBe(403);
@@ -275,6 +279,8 @@ describe("the owner's account screen", () => {
       mustChangePassword: true,
       hasPassword: true,
     });
+    // Her row in the store: Task 7 gives the account screen's create one.
+    await backfillAccess(db);
 
     const first = await request(app)
       .post("/api/auth/login")
@@ -407,11 +413,13 @@ describe("the owner's account screen", () => {
         name: "Widatech",
         role: "OWNER",
         canApprove: false,
+        canManageStores: true,
         active: true,
         passwordHash: chosenHash,
         createdAt: new Date(),
       },
     });
+    await backfillAccess(db);
     const admin = await login("widatech", CHOSEN);
     const granted = await request(app)
       .patch("/api/staff/s_kasir")

@@ -8,7 +8,7 @@
 
 import { type RequestHandler, type Router } from "express";
 import { z } from "zod";
-import { Prisma, type PrismaClient } from "@nusantara/db";
+import { CHATBOT_STORE, Prisma, type PrismaClient } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
 import {
   AGENT_DEFINITIONS,
@@ -166,7 +166,7 @@ type Tx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
 async function withdrawEvaluation(
   tx: Tx,
   id: string,
-  staff: { id: string; role: "OWNER" | "STAFF" },
+  staff: { id: string; role: "SUPERADMIN" | "ADMIN" },
   meta: {
     requestId: string | null;
     ip: string | null;
@@ -194,7 +194,7 @@ async function withdrawEvaluation(
     );
   if (!meta.anyStatus && e.status !== "OPEN")
     throw new ApiError(409, "KONFLIK", "Penilaian ini sudah diproses.");
-  if (e.createdById !== staff.id && staff.role !== "OWNER")
+  if (e.createdById !== staff.id && staff.role !== "SUPERADMIN")
     throw new ApiError(
       403,
       "AKSES_DITOLAK",
@@ -207,6 +207,8 @@ async function withdrawEvaluation(
     throw new ApiError(409, "KONFLIK", "Penilaian ini sudah diproses.");
   await tx.auditLog.create({
     data: {
+      // The chatbot's evaluations, which only its store has.
+      storeId: CHATBOT_STORE,
       at: new Date(),
       staffId: staff.id,
       entity: "AgentEvaluation",

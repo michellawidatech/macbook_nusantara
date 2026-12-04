@@ -21,6 +21,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -101,6 +102,7 @@ async function seedShop(count = 2): Promise<string[]> {
       createdAt: NOW,
     },
   });
+  await backfillAccess(db);
   await db.location.create({
     data: {
       id: "loc_r",

@@ -79,6 +79,7 @@ const silentLogger = {
   debug() {},
 } as unknown as Logger;
 import { ApiError, forbidden, notFound } from "../errors.js";
+import { storeOfRequest } from "../auth/middleware.js";
 import {
   evaluationsFor,
   leadJson,
@@ -407,14 +408,14 @@ async function humanRepliedAt(
 export function inboxRouter(
   db: PrismaClient,
   sent: InboxSentDeps | null = null,
-  requireOwner?: RequestHandler,
+  requireSuperadmin?: RequestHandler,
 ): Router {
   const router = Router();
-  // Delete conversation is the owner's (2026-10-27). A router built without
-  // the guard — a test building it alone — refuses the route outright rather
-  // than letting anybody through.
+  // Delete conversation is a superadmin's (2026-10-27; roles 2026-12-04). A
+  // router built without the guard — a test building it alone — refuses the
+  // route outright rather than letting anybody through.
   const ownerOnly: RequestHandler =
-    requireOwner ?? ((_req, _res, next) => next(forbidden()));
+    requireSuperadmin ?? ((_req, _res, next) => next(forbidden()));
   const baileys = sent?.gateway != null;
   const igHumanAgent = sent?.igHumanAgent === true;
 
@@ -1546,6 +1547,7 @@ export function inboxRouter(
         });
         await tx.auditLog.create({
           data: {
+            storeId: storeOfRequest(req),
             at,
             staffId: staff.id,
             entity: "WaThread",
@@ -1642,6 +1644,7 @@ export function inboxRouter(
         await forgetProfile(tx, phone.data, at);
         await tx.auditLog.create({
           data: {
+            storeId: storeOfRequest(req),
             at,
             staffId: staff.id,
             entity: "WaThread",

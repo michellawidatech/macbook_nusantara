@@ -12,6 +12,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -34,9 +35,15 @@ beforeAll(async () => {
   await seed(db, { referenceOnly: true });
   const owner = await db.staff.update({
     where: { username: "pemilik" },
-    data: { passwordHash: await hashPassword(PASSWORD), canViewAudit: false },
+    // The owner is a superadmin (2026-12-04): the Staff screen is theirs.
+    data: {
+      passwordHash: await hashPassword(PASSWORD),
+      canViewAudit: false,
+      canManageStores: true,
+    },
   });
   ownerId = owner.id;
+  await backfillAccess(db);
   app = createApp({
     db,
     config,

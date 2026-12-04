@@ -125,10 +125,11 @@ export interface ChatRouterDeps {
   /** Injected, never read from `process.env` here — 01 §7. */
   readonly anthropic: AnthropicEnv;
   /**
-   * Guards the shop-wide switches. Optional so a test building the router on
-   * its own still works; absent, any signed-in staff member may change them.
+   * Guards the shop-wide switches — a superadmin's (2026-12-04). Optional so
+   * a test building the router on its own still works; absent, any signed-in
+   * staff member may change them.
    */
-  readonly requireOwner?: RequestHandler;
+  readonly requireSuperadmin?: RequestHandler;
 }
 
 /** The four switches on /chat. Each optional: PUT changes what it names. */
@@ -175,11 +176,11 @@ export function chatRouter({
   db,
   logger,
   anthropic,
-  requireOwner,
+  requireSuperadmin,
 }: ChatRouterDeps): Router {
   const router = Router();
   const ownerOnly: RequestHandler =
-    requireOwner ?? ((_req, _res, next) => next());
+    requireSuperadmin ?? ((_req, _res, next) => next());
 
   /**
    * GET /api/chat/capabilities — the four switches (owner ask 2026-09-29):
