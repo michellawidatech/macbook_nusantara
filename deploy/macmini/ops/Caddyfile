@@ -9,9 +9,9 @@
 #
 # ONE file serves both installs on the Mac mini. The NUSANTARA_* placeholders are
 # read from Caddy's environment when it parses this file; prod's plist sets
-# none of them, so prod reads the defaults written here, and staging's
-# (local.nusantara-stage.caddy, docs/staging.md) moves the port, the API it
-# proxies to, the directory it serves and the gate it imports.
+# none of them, so prod reads the defaults written here, and the second shop's
+# (local.nusantara-dashboard.caddy, docs/dashboard.md) moves the port, the API
+# it proxies to, the directory it serves and the gate it imports.
 {
 	auto_https off
 	# Two Caddys on one machine cannot share an admin port. Staging turns its

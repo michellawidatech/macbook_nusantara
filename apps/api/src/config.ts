@@ -78,6 +78,14 @@ export interface ApiConfig {
    * and 7 days after the customer's last message, tagged. Off, it stops at 24.
    */
   readonly igHumanAgent: boolean;
+  /**
+   * Whether this install has a chatbot at all (2026-12-04). The second shop
+   * on the Mac mini (dashboard.macbooknusantara.com) runs the same release
+   * with `CHATBOT=off` in its api.env: no worker, no webhook, and the web
+   * app hides every chatbot screen because the session says so
+   * (`chatbot` on the staff answer). On unless switched off.
+   */
+  readonly chatbot: boolean;
 }
 
 const TWELVE_HOURS = 12 * 60 * 60 * 1000;
@@ -129,6 +137,7 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
           }
         : null,
     igHumanAgent: env["IG_HUMAN_AGENT"]?.trim() === "1",
+    chatbot: env["CHATBOT"]?.trim().toLowerCase() !== "off",
     chakra: env["CHAKRA_API_KEY"]?.trim()
       ? {
           apiKey: env["CHAKRA_API_KEY"].trim(),

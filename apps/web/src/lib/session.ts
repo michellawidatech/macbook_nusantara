@@ -38,6 +38,18 @@ export interface Staff {
   readonly canViewAudit?: boolean;
   /** On a password somebody else chose: may do nothing but choose a new one. */
   readonly mustChangePassword: boolean;
+  /**
+   * Whether this INSTALL has a chatbot (2026-12-04) — the same for everybody
+   * signed in to it. The second shop (dashboard.macbooknusantara.com) runs
+   * with it off, and every chatbot screen, tab, bell and notice is hidden.
+   * Absent from an older API's answer, which reads as on.
+   */
+  readonly chatbot?: boolean;
+}
+
+/** Whether this install has a chatbot at all. Absent means on. */
+export function hasChatbot(staff: { readonly chatbot?: boolean }): boolean {
+  return staff.chatbot !== false;
 }
 
 export const sessionKey = ["auth", "me"] as const;

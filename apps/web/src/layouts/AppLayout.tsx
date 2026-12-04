@@ -72,7 +72,7 @@ import {
   Z,
 } from "../theme/tokens";
 import { navTheme } from "../theme/theme";
-import { useLogout, type Staff } from "../lib/session.js";
+import { hasChatbot, useLogout, type Staff } from "../lib/session.js";
 import { LANGUAGES } from "../i18n/catalogue.js";
 import { useLanguage } from "../i18n/useLanguage.js";
 import { useColorScheme } from "../theme/useColorScheme";
@@ -80,6 +80,8 @@ import { usePersistentState } from "../hooks/usePersistentState";
 import type { ColorSchemePreference } from "../theme/tokens";
 
 export function AppLayout({ staff }: { staff: Staff }) {
+  // An install without a chatbot (2026-12-04) shows none of its furniture.
+  const chatbot = hasChatbot(staff);
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const logout = useLogout();
@@ -483,7 +485,7 @@ export function AppLayout({ staff }: { staff: Staff }) {
           },
           { type: "divider" },
           // The chatbot audit (2026-11-18): only for the account it is for.
-          ...(staff.canViewAudit
+          ...(staff.canViewAudit && hasChatbot(staff)
             ? [
                 {
                   key: "audit",
@@ -731,8 +733,8 @@ export function AppLayout({ staff }: { staff: Staff }) {
                 somebody presses in a hurry, so it sits where the hand already
                 is rather than at the end of a scrolling list. */}
             {/* Chats waiting for a person, on every page (2026-10-28). */}
-            <ChatHealthNotice rail={railed} />
-            <ChatWaitingBell rail={railed} />
+            {chatbot && <ChatHealthNotice rail={railed} />}
+            {chatbot && <ChatWaitingBell rail={railed} />}
             {newTransactionButton(railed)}
             {/* The chip is a phrase — "Scanner ready" — and a rail has no
                 room for one. It is the account menu's own line in that state:
@@ -843,8 +845,8 @@ export function AppLayout({ staff }: { staff: Staff }) {
               />
               {brand}
               <ScannerChip />
-              <ChatHealthNotice rail />
-              <ChatWaitingBell rail />
+              {chatbot && <ChatHealthNotice rail />}
+              {chatbot && <ChatWaitingBell rail />}
             </Flex>
           </Layout.Header>
         )}

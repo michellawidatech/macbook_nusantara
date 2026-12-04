@@ -53,17 +53,28 @@ export function activeTab(pathname: string): TabKey {
   return "more";
 }
 
-/** The tabs this person gets: Sales only with finance access. */
-export function tabsFor(staff: { readonly canViewFinance: boolean }): TabKey[] {
+/**
+ * The tabs this person gets: Sales only with finance access, Chat only on an
+ * install with a chatbot (`Staff.chatbot`, absent means on).
+ */
+export function tabsFor(staff: {
+  readonly canViewFinance: boolean;
+  readonly chatbot?: boolean;
+}): TabKey[] {
   return (["sell", "stock", "sales", "chat", "more"] as const).filter(
-    (k) => k !== "sales" || staff.canViewFinance,
+    (k) =>
+      (k !== "sales" || staff.canViewFinance) &&
+      (k !== "chat" || staff.chatbot !== false),
   );
 }
 
 export function BottomTabBar({
   staff,
 }: {
-  readonly staff: { readonly canViewFinance: boolean };
+  readonly staff: {
+    readonly canViewFinance: boolean;
+    readonly chatbot?: boolean;
+  };
 }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();

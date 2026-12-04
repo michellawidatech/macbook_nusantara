@@ -1,0 +1,205 @@
+#!/bin/zsh
+# The second shop on the Mac mini (docs/dashboard.md), in one run, as an admin:
+#
+#   sudo zsh setup-dashboard 'ssh-ed25519 AAAA… github-actions-dashboard@nusantara'
+#
+# from a directory holding this script, nusantara-deploy, setup-deploy-access,
+# reset-transactions and backup side by side. In order:
+#
+#   1. retires STAGING — its two launchd jobs, their plists, its database and
+#      /opt/nusantara-stage (owner decision 2026-12-04: the dashboard takes its
+#      place and its ports);
+#   2. makes /opt/nusantara-dashboard and its configuration, FROM the shop's,
+#      so no password is typed: APP_ENV='dashboard', its own database,
+#      API :4001, CHATBOT='off';
+#   3. puts the shop's own password gate in front of it (a copy of the shop's
+#      gate file, or a new password if the shop has none);
+#   4. creates nusantara_pos_dashboard as a COPY of the shop's database — the
+#      same products, prices, suppliers, customers, settings and staff logins;
+#   5. pins the dashboard's deploy key and installs installer 4;
+#   6. empties the copy's transactions (ops/reset-transactions: stock, sales,
+#      inbound, payments …) so the second shop starts with master data only.
+#
+# Re-runnable. What is already there — the configuration, the gate, and above
+# all the DATABASE — is kept: once the second shop has sold something, its
+# database is never copied over or emptied again by this script.
+setopt err_exit no_unset pipe_fail
+umask 022
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+shop=/opt/nusantara
+home=/opt/nusantara-dashboard
+user=_nusantara
+address=https://dashboard.macbooknusantara.com
+src_db=nusantara_pos_prod
+dst_db=nusantara_pos_dashboard
+caddy=/opt/homebrew/bin/caddy
+pgdata=/opt/homebrew/var/postgresql@16
+pgbin=/opt/homebrew/opt/postgresql@16/bin
+daemons=/Library/LaunchDaemons
+here=${0:A:h}
+
+die() { print -u2 -- "✗ setup-dashboard: $*"; exit 1 }
+say() { print -r -- "$*" }
+
+(( EUID == 0 )) || die "run it with sudo"
+(( $# == 1 )) || die "usage: sudo zsh setup-dashboard 'ssh-ed25519 AAAA… comment'"
+for f in nusantara-deploy setup-deploy-access reset-transactions backup; do
+  [[ -f $here/$f ]] || die "$f must sit next to this script"
+done
+id $user >/dev/null 2>&1 || die "$user does not exist — the shop's install comes first (docs/deploy-macmini.md §2)"
+[[ -r $shop/etc/common.env ]] || die "$shop/etc/common.env is missing — the shop's install comes first"
+[[ -r $shop/etc/pgpass ]] || die "$shop/etc/pgpass is missing — the shop's backups need it, and so do these"
+[[ -x $caddy ]] || die "no Caddy at $caddy"
+pg_owner=$(stat -f %Su $pgdata 2>/dev/null) || die "cannot read $pgdata — is PostgreSQL there?"
+[[ -n $pg_owner && $pg_owner != root ]] || die "cannot tell who runs PostgreSQL ($pgdata)"
+
+# A PostgreSQL client as the cluster's superuser, over the socket — the one
+# login that may create and drop a database. `cd /` first, or the tools
+# complain they cannot read the directory sudo left them in.
+as_pg() {
+  local tool=$1
+  shift
+  (cd / && sudo -u $pg_owner $pgbin/$tool --host=/tmp "$@")
+}
+db_exists() {
+  [[ $(as_pg psql -X -tA --dbname=postgres -c "select 1 from pg_database where datname = '$1'") == 1 ]]
+}
+
+# 1. Staging goes. Its database was a copy of the shop's and holds nothing
+#    anybody keeps (docs/staging.md, "Nothing on it is kept").
+for svc in api caddy; do
+  if launchctl print system/local.nusantara-stage.$svc >/dev/null 2>&1; then
+    launchctl bootout system/local.nusantara-stage.$svc 2>/dev/null || true
+    say "✓ stopped local.nusantara-stage.$svc"
+  fi
+  if [[ -e $daemons/local.nusantara-stage.$svc.plist ]]; then
+    rm -f $daemons/local.nusantara-stage.$svc.plist
+    say "✓ removed local.nusantara-stage.$svc.plist"
+  fi
+done
+if db_exists nusantara_pos_stage; then
+  as_pg psql -X -q -v ON_ERROR_STOP=1 --dbname=postgres -c 'DROP DATABASE "nusantara_pos_stage" WITH (FORCE)'
+  say "✓ dropped nusantara_pos_stage"
+fi
+if [[ -d /opt/nusantara-stage ]]; then
+  rm -rf /opt/nusantara-stage
+  say "✓ removed /opt/nusantara-stage"
+fi
+
+# The dashboard's two ports must be free — unless the dashboard itself holds
+# them, on a re-run — or its first deploy health-checks whatever answers there.
+if ! launchctl print system/local.nusantara-dashboard.api >/dev/null 2>&1; then
+  sleep 2   # staging's processes, just told to stop
+  busy=$(lsof -nP -iTCP:4001 -iTCP:8081 -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 { print $1, $9 }' || true)
+  [[ -z $busy ]] || die "something already listens on 4001 or 8081:
+$busy"
+fi
+
+# 2. The install and its configuration.
+mkdir -p $home/etc/caddy $home/logs $home/var $home/releases $home/backups
+chown -R ${user}:staff $home
+chmod 700 $home
+say "✓ $home"
+
+if [[ -e $home/etc/common.env ]]; then
+  say "  common.env is already there — kept"
+else
+  # The shop's, with only APP_ENV and the database name changed: the
+  # nusantara_app password is the shop's (roles belong to the cluster).
+  sed -e "s/^APP_ENV=.*/APP_ENV='dashboard'/" -e "s#/$src_db#/$dst_db#" \
+    $shop/etc/common.env >$home/etc/common.env
+  grep -q "^APP_ENV='dashboard'" $home/etc/common.env || die "common.env did not get APP_ENV='dashboard'"
+  grep -q "/$dst_db" $home/etc/common.env || die "common.env does not name $dst_db"
+  ! grep -q "/$src_db" $home/etc/common.env || die "common.env still names $src_db"
+  say "✓ common.env (from the shop's: APP_ENV='dashboard', database $dst_db)"
+fi
+if [[ -e $home/etc/api.env ]]; then
+  say "  api.env is already there — kept"
+else
+  print -r -- "API_PORT='4001'
+CORS_ORIGIN='$address'
+# No chatbot on the second shop: the web app hides every chatbot screen.
+CHATBOT='off'" >$home/etc/api.env
+  say "✓ api.env (port 4001, $address, CHATBOT='off')"
+fi
+if [[ -e $home/etc/pgpass ]]; then
+  say "  pgpass is already there — kept"
+else
+  # The owner's line, for ops/backup and ops/reset-transactions. A line that
+  # names the shop's database names the dashboard's instead.
+  sed -e "s/:$src_db:/:$dst_db:/" $shop/etc/pgpass >$home/etc/pgpass
+  say "✓ pgpass (from the shop's)"
+fi
+chown ${user}:staff $home/etc/common.env $home/etc/api.env $home/etc/pgpass
+chmod 600 $home/etc/common.env $home/etc/api.env $home/etc/pgpass
+
+# 3. The gate — the shop's own, so staff type the same shop password at both
+#    addresses. A new one only if the shop has none.
+gates=($home/etc/caddy/*.caddy(N))
+if (( $#gates )); then
+  say "  the gate is already there — kept"
+else
+  shop_gates=($shop/etc/caddy/*.caddy(N))
+  if (( $#shop_gates )); then
+    cp $shop_gates $home/etc/caddy/
+    say "✓ the gate (the shop's: ${(j:, :)${shop_gates:t}})"
+  else
+    say "
+The shop has no gate file. The dashboard's: username 'nusantara', and a
+password you choose now."
+    hash=$($caddy hash-password) || die "no password was set"
+    [[ $hash == '$2'* ]] || die "caddy did not print a bcrypt hash"
+    print -r -- "# The shop-password gate for the dashboard (docs/dashboard.md §1).
+@public header Cf-Connecting-IP *
+basic_auth @public {
+	nusantara $hash
+}" >$home/etc/caddy/public-gate.caddy
+    say "✓ the gate"
+  fi
+  chown ${user}:staff $home/etc/caddy/*.caddy
+  chmod 644 $home/etc/caddy/*.caddy
+fi
+
+# 4. The database: a copy of the shop's, made ONCE. A consistent snapshot
+#    through pg_dump, so the till keeps selling while it runs; plain SQL
+#    through a pipe, replayed as one transaction or not at all. Owners,
+#    grants and the ledger's triggers come across with it.
+fresh=
+if db_exists $dst_db; then
+  say "  $dst_db already exists — kept (it is the second shop's own data now)"
+else
+  roles="nusantara, nusantara_app, nusantara_agent, nusantara_readonly"
+  say "  copying $src_db → $dst_db (as $pg_owner)"
+  as_pg psql -X -q -v ON_ERROR_STOP=1 --dbname=postgres \
+    -c "CREATE DATABASE \"$dst_db\" OWNER nusantara" \
+    -c "REVOKE ALL ON DATABASE \"$dst_db\" FROM PUBLIC" \
+    -c "GRANT CONNECT ON DATABASE \"$dst_db\" TO $roles"
+  if ! as_pg pg_dump --dbname=$src_db --format=plain |
+    as_pg psql -X -q -1 -v ON_ERROR_STOP=1 --dbname=$dst_db >/dev/null; then
+    as_pg psql -X -q --dbname=postgres -c "DROP DATABASE IF EXISTS \"$dst_db\"" || true
+    die "the copy failed — $dst_db was dropped again; nothing else changed"
+  fi
+  fresh=1
+  applied=$(as_pg psql -X -tA --dbname=$dst_db \
+    -c "select count(*) from _prisma_migrations where finished_at is not null and rolled_back_at is null")
+  say "✓ $dst_db is a copy of $src_db as of $(date '+%Y-%m-%d %H:%M %Z') — $applied migrations"
+fi
+
+# 5. The dashboard's key, and installer 4 (which the shop's deploys use too).
+zsh $here/setup-deploy-access --dashboard "$1" | sed -nE '/^(pinned|installed|created|added)/p'
+say "✓ installer $(sed -n 's/^INSTALLER_VERSION=//p' /usr/local/libexec/nusantara-deploy)"
+
+# 6. Master data only. It backs the copy up first and asks for the database's
+#    name before it deletes anything.
+if [[ -n $fresh ]]; then
+  say "
+Emptying the copy's transactions — the second shop starts with the shop's
+products, suppliers, customers, settings and staff logins, and no stock."
+  (cd / && sudo -u $user env HOME=$home/var NUSANTARA_HOME=$home NUSANTARA_DB=$dst_db \
+    zsh $here/reset-transactions)
+fi
+
+say "
+Done on the Mac mini. What is left is Cloudflare and the first deploy
+(docs/dashboard.md §3–4)."

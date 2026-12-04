@@ -15,6 +15,7 @@ import {
   NAV_SECTIONS,
   isFinancePath,
   navSectionsFor,
+  CHATBOT_SECTION_KEY,
 } from "../src/layouts/navigation.js";
 import { PAGE_ROUTES } from "../src/pages.js";
 import { FinanceLocked } from "../src/routes/finance/FinanceLocked.js";
@@ -97,6 +98,15 @@ describe("finance access", () => {
       FINANCE_SECTION_KEY,
     );
     expect(isFinancePath("/finances-elsewhere")).toBe(false);
+  });
+
+  it("offers no Chatbot section on an install without one", () => {
+    const keys = (chatbot?: boolean) =>
+      navSectionsFor({ ...staff(true), chatbot }).map((s) => s.key);
+    expect(keys(false)).not.toContain(CHATBOT_SECTION_KEY);
+    // An older API sends no `chatbot` at all: that is the shop, which has one.
+    expect(keys(undefined)).toContain(CHATBOT_SECTION_KEY);
+    expect(keys(true)).toContain(CHATBOT_SECTION_KEY);
   });
 
   it("tells a bookmark where access comes from", () => {

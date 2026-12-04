@@ -1,10 +1,13 @@
 /**
  * Which database this process is allowed to talk to.
  *
- * The shop runs three environments — dev, stage and prod — and they are three
- * databases on the same cluster, one migration history each. Nothing about a
- * connection string says which one you meant, so pointing stage at prod is a
- * single edited character and no error message.
+ * Three environments — dev, prod and dashboard — and they are three databases,
+ * one migration history each. prod and dashboard are TWO SHOPS on the same
+ * cluster on the same Mac mini (2026-12-04): Macbook Nusantara's own POS, and
+ * the second store's on dashboard.macbooknusantara.com, which replaced the
+ * staging install and runs the same release without a chatbot. Nothing about
+ * a connection string says which one you meant, so pointing one shop at the
+ * other's database is a single edited character and no error message.
  *
  * ## Why this is code and not a convention
  *
@@ -27,8 +30,8 @@
  * read from `process.env` at module scope (01 §7).
  */
 
-/** The three environments, in promotion order. */
-export const APP_ENVIRONMENTS = ["dev", "stage", "prod"] as const;
+/** The three environments. `stage` was retired on 2026-12-04. */
+export const APP_ENVIRONMENTS = ["dev", "prod", "dashboard"] as const;
 
 export type AppEnvironment = (typeof APP_ENVIRONMENTS)[number];
 
@@ -42,8 +45,8 @@ export type AppEnvironment = (typeof APP_ENVIRONMENTS)[number];
  */
 export const ENVIRONMENT_DATABASE: Readonly<Record<AppEnvironment, string>> = {
   dev: "nusantara_pos_rebuild",
-  stage: "nusantara_pos_stage",
   prod: "nusantara_pos_prod",
+  dashboard: "nusantara_pos_dashboard",
 };
 
 /**
@@ -119,8 +122,8 @@ export interface ResolvedDatabase {
  *      an unchecked target is the one case this function exists to prevent;
  *   3. the retired database, under any environment, always;
  *   4. a known environment database that disagrees with APP_ENV — `APP_ENV=prod`
- *      against stage's database is a deploy that silently writes to the wrong
- *      shop.
+ *      against the dashboard's database is a deploy that silently writes to
+ *      the wrong shop.
  *
  * A DSN naming none of the three is allowed through: that is CI against its
  * throwaway container, and the suites against `nusantara_pos_test`. Rule 3

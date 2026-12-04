@@ -310,7 +310,7 @@ for (const f of [
   "backup",
   "nusantara-deploy",
   "setup-deploy-access",
-  "setup-staging",
+  "setup-dashboard",
   "reset-transactions",
   "fix-skus",
   "void-sale",

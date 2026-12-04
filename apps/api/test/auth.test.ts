@@ -29,13 +29,14 @@ let app: Express;
 let clock = Date.parse("2026-08-15T00:00:00Z");
 
 /** The env is injected, never inherited: no test may read a developer .env. */
-const config = loadConfig({
+const CONFIG_ENV = {
   NODE_ENV: "test",
   SESSION_COOKIE_INSECURE: "1",
   LOGIN_MAX_ATTEMPTS: "3",
   LOGIN_WINDOW_MS: "60000",
   LOGIN_BASE_DELAY_MS: "1000",
-});
+};
+const config = loadConfig(CONFIG_ENV);
 
 /** Logs go nowhere visible, but the app still writes them. */
 const sink = new Writable({
@@ -291,6 +292,26 @@ describe("session lifecycle", () => {
     const res = await request(app).get("/api/auth/me").set("Cookie", cookie);
     expect(res.status).toBe(200);
     expect(res.body.staff).toMatchObject({ username: "kasir", role: "STAFF" });
+    // The install's chatbot switch rides on the staff answer; on by default.
+    expect(res.body.staff.chatbot).toBe(true);
+  });
+
+  it("tells every answer when the install has no chatbot (CHATBOT=off)", async () => {
+    const off = loadConfig({ ...CONFIG_ENV, CHATBOT: "off" });
+    const second = createApp({
+      db,
+      config: off,
+      logger: createLogger({ app: "api", env: "test", destination: sink }),
+      limiter: createLoginLimiter(off.login, () => clock),
+    });
+    const signIn = await request(second)
+      .post("/api/auth/login")
+      .send({ username: "kasir", password: PASSWORD });
+    expect(signIn.status).toBe(200);
+    expect(signIn.body.staff.chatbot).toBe(false);
+    const cookie = (signIn.headers["set-cookie"] as unknown as string[])[0]!;
+    const me = await request(second).get("/api/auth/me").set("Cookie", cookie);
+    expect(me.body.staff.chatbot).toBe(false);
   });
 
   it("logs out, and the cookie stops working immediately", async () => {

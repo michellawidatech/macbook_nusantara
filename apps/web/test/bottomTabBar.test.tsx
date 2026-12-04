@@ -77,6 +77,16 @@ describe("which tab is lit", () => {
     ]);
     expect(tabsFor({ canViewFinance: false })).not.toContain("sales");
   });
+
+  it("drops Chat on an install without a chatbot, and only there", () => {
+    expect(tabsFor({ canViewFinance: true, chatbot: false })).toEqual([
+      "sell",
+      "stock",
+      "sales",
+      "more",
+    ]);
+    expect(tabsFor({ canViewFinance: true, chatbot: true })).toContain("chat");
+  });
 });
 
 describe("the tab bar", () => {
