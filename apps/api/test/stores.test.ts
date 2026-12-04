@@ -211,3 +211,96 @@ describe("switching store", () => {
     expect(sw.status).toBe(403);
   });
 });
+
+describe("a request goes to the session's store", () => {
+  async function seedSuppliers() {
+    await main.supplier.create({
+      data: {
+        id: "sup_gs",
+        name: "ONLY GADING SERPONG",
+        active: true,
+        createdAt: new Date(),
+      },
+    });
+    await store2.supplier.create({
+      data: {
+        id: "sup_pg",
+        name: "ONLY PAGEDANGAN",
+        active: true,
+        createdAt: new Date(),
+      },
+    });
+  }
+
+  it("reads the main store's database for a Gading Serpong session", async () => {
+    await seedSuppliers();
+    const app = appWith(TWO);
+    const { cookie } = await signIn(app, "kasir");
+    const res = await request(app)
+      .get("/api/katalog/supplier")
+      .set("Cookie", cookie);
+    expect(res.body.map((s: { name: string }) => s.name)).toEqual([
+      "ONLY GADING SERPONG",
+    ]);
+  });
+
+  it("reads Pagedangan's database once the session is there", async () => {
+    await seedSuppliers();
+    const app = appWith(TWO);
+    const pgd = await signIn(app, "pgd");
+    const res = await request(app)
+      .get("/api/katalog/supplier")
+      .set("Cookie", pgd.cookie);
+    expect(res.body.map((s: { name: string }) => s.name)).toEqual([
+      "ONLY PAGEDANGAN",
+    ]);
+
+    const ersen = await signIn(app, "ersen");
+    await request(app)
+      .post("/api/auth/store")
+      .set("Cookie", ersen.cookie)
+      .send({ store: "store2" });
+    const after = await request(app)
+      .get("/api/katalog/supplier")
+      .set("Cookie", ersen.cookie);
+    expect(after.body.map((s: { name: string }) => s.name)).toEqual([
+      "ONLY PAGEDANGAN",
+    ]);
+  });
+
+  it("has no chatbot routes in Pagedangan", async () => {
+    const app = appWith(TWO);
+    const pgd = await signIn(app, "pgd");
+    for (const path of [
+      "/api/chat/capabilities",
+      "/api/inbox",
+      "/api/reservations/requests",
+      "/api/whatsapp/connection",
+      "/api/instagram/settings",
+      "/api/audit/runs",
+    ]) {
+      const res = await request(app).get(path).set("Cookie", pgd.cookie);
+      expect([path, res.status]).toEqual([path, 404]);
+    }
+  });
+
+  it("refuses a tab loaded for the other store, and writes nothing", async () => {
+    const app = appWith(TWO);
+    const ersen = await signIn(app, "ersen");
+    await request(app)
+      .post("/api/auth/store")
+      .set("Cookie", ersen.cookie)
+      .send({ store: "store2" });
+    const res = await request(app)
+      .get("/api/katalog/supplier")
+      .set("Cookie", ersen.cookie)
+      .set("X-Store", "main");
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("TOKO_BERUBAH");
+    const ok = await request(app)
+      .get("/api/katalog/supplier")
+      .set("Cookie", ersen.cookie)
+      .set("X-Store", "store2");
+    expect(ok.status).toBe(200);
+  });
+});
