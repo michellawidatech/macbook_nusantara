@@ -22,3 +22,5 @@ export * from "./store/index.js";
 export * from "./staffAccounts.js";
 export * from "./changeRequests.js";
 export * from "./stores.js";
+export * from "./storeOwnership.js";
+export * from "./docCodes.js";

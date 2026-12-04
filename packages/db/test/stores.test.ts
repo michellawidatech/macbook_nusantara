@@ -4,9 +4,11 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  CHATBOT_STORE,
   DatabaseEnvironmentError,
   STORES,
   configuredStores,
+  isStoreKey,
   resolveStoreDatabaseUrl,
   storeOf,
 } from "../src/index.js";
@@ -22,6 +24,13 @@ describe("the stores", () => {
     ]);
     expect(storeOf("store2")?.name).toBe("Pagedangan");
     expect(storeOf("nope")).toBeUndefined();
+    // Only Pagedangan's document numbers carry a mark (one database, 2026-12-04).
+    expect(STORES.map((s) => [s.key, s.short, s.docMark])).toEqual([
+      ["main", "GS", null],
+      ["store2", "PGD", "PGD"],
+    ]);
+    expect(CHATBOT_STORE).toBe("main");
+    expect(["main", "store2", "store3", ""].map(isStoreKey)).toEqual([true, true, false, false]);
   });
 
   it("is one store unless STORE2_DATABASE_URL is set", () => {
