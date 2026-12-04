@@ -156,6 +156,7 @@ async function seedShop(count = 2): Promise<string[]> {
     // A unit reaches TERSEDIA through the ledger, never by an UPDATE.
     await db.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main", // store: Task 10
         serial,
         type: "DITERIMA",
         staffId: AGENT_STAFF,
@@ -163,6 +164,7 @@ async function seedShop(count = 2): Promise<string[]> {
         toLocationId: "loc_t",
       });
       await appendUnitEvent(tx, {
+        store: "main", // store: Task 10
         serial,
         type: "QC_SELESAI",
         staffId: AGENT_STAFF,
@@ -438,6 +440,7 @@ describe("cancelling and moving", () => {
     const [serial] = await seedShop(1);
     await db.$transaction((tx) =>
       createHold(tx, {
+        store: "main", // store: Task 10
         serials: [serial!],
         staffId: AGENT_STAFF,
         customer: { phone: `+${SENDER}`, name: "Budi" },

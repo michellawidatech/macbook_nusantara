@@ -12,8 +12,10 @@
  *
  * - `(tx, input)` — the CALLER owns the transaction, so two services compose.
  * - The actor and the request id are parameters. Nothing here reads a session.
- * - No document number is ever passed: `code` is omitted so the column default
- *   `next_doc_code('RV')` fires. The application must not be the thing counting.
+ * - The document number is the database's: `next_doc_code('RV', store)` — GS
+ *   `RV-2026/12-…`, Pagedangan `RV-PGD-2026/12-…`. The column default only knows
+ *   Gading Serpong's, so the store's is asked for and passed; the application
+ *   must not be the thing counting.
  * - Errors are typed and Indonesian (see errors.ts). Nothing here imports
  *   `ApiError`; the agent and the worker call these too.
  *
@@ -22,7 +24,7 @@
  * Reservation rows by id first, THEN unit rows by serial ascending. Taking a
  * header lock after unit locks reintroduces exactly the deadlock `withUnitLocks`
  * exists to prevent. A caller composing two services takes one
- * `withUnitLocks(tx, union)` before invoking either — `heldSerials` is exported
+ * `withUnitLocks(tx, store, union)` before invoking either — `heldSerials` is exported
  * so it can build that union.
  */
 
@@ -43,12 +45,14 @@ import {
   DuplicateHoldError,
   HoldAlreadySettledError,
   HoldNotFoundError,
+  NotFoundError,
   OutsideStoreHoursError,
   UnitNotAvailableError,
   type UnavailableUnit,
 } from "./errors.js";
 import { recordStoreChanges } from "./store/context.js";
-import { MAIN_STORE } from "./stores.js";
+import type { StoreKey } from "./stores.js";
+import { nextDocCode } from "./docCodes.js";
 
 /** Who created a hold — a person or the bot. Not the channel. */
 export type HoldSource = "STAF" | "AGEN";
@@ -75,6 +79,8 @@ export type HoldCustomer =
   | { readonly phone: string; readonly name: string };
 
 export interface CreateHoldInput {
+  /** The store the hold is made in: its units, its customers, its numbers. */
+  readonly store: StoreKey;
   /** At least one, at most `MAX_HOLD_SERIALS`. Deduped and locked ascending. */
   readonly serials: readonly string[];
   readonly staffId: string;
@@ -126,6 +132,43 @@ export interface HoldResult {
  * a malformed request cannot park the table.
  */
 export const MAX_HOLD_SERIALS = 20;
+
+/**
+ * The customer a hold is for, in THIS store. Create-only on the phone branch: a
+ * bot may add a customer the shop has never met, and may never rewrite one a
+ * staff member maintains. A phone is looked up among the store's customers only
+ * — the other store's customer of the same number is not this store's.
+ */
+async function resolveCustomer(
+  tx: Tx,
+  store: StoreKey,
+  who: HoldCustomer,
+  at: Date,
+): Promise<{ id: string; name: string; phone: string | null }> {
+  const select = { id: true, name: true, phone: true } as const;
+  if ("customerId" in who) {
+    const found = await tx.customer.findFirst({
+      where: { id: who.customerId, storeId: store },
+      select,
+    });
+    if (found === null) throw new NotFoundError("Pelanggan", who.customerId);
+    return found;
+  }
+  const existing = await tx.customer.findFirst({
+    where: { storeId: store, phone: who.phone },
+    select,
+  });
+  if (existing !== null) return existing;
+  return tx.customer.create({
+    data: {
+      storeId: store,
+      phone: who.phone,
+      name: who.name,
+      createdAt: at,
+    },
+    select,
+  });
+}
 
 /** Serialise one sender's attempts without a schema, a migration, or a row. */
 async function advisoryLock(tx: Tx, key: string): Promise<void> {
@@ -206,7 +249,7 @@ export async function createHold(
 
   // 2. Serialise this sender's attempts, before the guard reads.
   if (input.duplicateScope) {
-    await advisoryLock(tx, `hold:${input.duplicateScope.phone}`);
+    await advisoryLock(tx, `hold:${input.store}:${input.duplicateScope.phone}`);
   }
 
   // 3. Idempotency across ticks: the model call may have succeeded and the
@@ -214,6 +257,7 @@ export async function createHold(
   if (input.duplicateScope) {
     const open = await tx.reservation.findFirst({
       where: {
+        storeId: input.store,
         phone: input.duplicateScope.phone,
         status: "TERJADWAL",
         source: input.duplicateScope.source,
@@ -225,7 +269,7 @@ export async function createHold(
 
   // 4. Every serial, ascending, in one statement — the documented deadlock fix.
   //    Throws UnknownSerialError naming each one that does not exist.
-  const locked = await withUnitLocks(tx, serials);
+  const locked = await withUnitLocks(tx, input.store, serials);
 
   // 5. Inspect them all and refuse ONCE, naming every offender. A five-serial
   //    hold where two machines have gone is one answer, not three round trips.
@@ -237,26 +281,16 @@ export async function createHold(
   // 6. Resolve the customer. Create-only on the phone branch: a bot may add a
   //    customer the shop has never met, and may never rewrite one a staff
   //    member maintains.
-  const customer =
-    "customerId" in input.customer
-      ? await tx.customer.findUniqueOrThrow({
-          where: { id: input.customer.customerId },
-          select: { id: true, name: true, phone: true },
-        })
-      : await tx.customer.upsert({
-          where: { phone: input.customer.phone },
-          update: {},
-          create: {
-            phone: input.customer.phone,
-            name: input.customer.name,
-            createdAt: input.at,
-          },
-          select: { id: true, name: true, phone: true },
-        });
+  const customer = await resolveCustomer(
+    tx,
+    input.store,
+    input.customer,
+    input.at,
+  );
 
   if (!("customerId" in input.customer)) {
     // A customer the bot met for the first time is a row every till lists.
-    await recordStoreChanges(tx, MAIN_STORE, [["customers", customer.id]]); // store: Task 5
+    await recordStoreChanges(tx, input.store, [["customers", customer.id]]);
   }
 
   // 7. The hold itself, BEFORE the events — they carry its id, and `UnitEvent`
@@ -264,6 +298,8 @@ export async function createHold(
   const note = input.note?.trim();
   const reservation = await tx.reservation.create({
     data: {
+      storeId: input.store,
+      code: await nextDocCode(tx, "RV", input.store),
       customerId: customer.id,
       // Denormalised from the RESOLVED row, never from the input's name. Both
       // of the agent's guards read Reservation.phone, so a hold made at the
@@ -280,14 +316,14 @@ export async function createHold(
         create: locked.map((u) => ({ skuId: u.skuId, unitId: u.id, qty: 1 })),
       },
     },
-    // `code` is never passed — next_doc_code('RV') is the column default.
     select: { id: true, code: true, scheduledFor: true },
   });
-  await recordStoreChanges(tx, MAIN_STORE, [["reservations", reservation.id]]); // store: Task 5
+  await recordStoreChanges(tx, input.store, [["reservations", reservation.id]]);
 
   // 8. The hold, on the ledger. Ascending, and the locks are already held.
   for (const unit of locked) {
     await appendUnitEvent(tx, {
+      store: input.store,
       serial: unit.serial,
       type: "DIRESERVASI",
       staffId: input.staffId,
@@ -310,6 +346,7 @@ export async function createHold(
 // --- a visit ---------------------------------------------------------------
 
 export interface CreateVisitInput {
+  readonly store: StoreKey;
   readonly customer: HoldCustomer;
   readonly scheduledFor: Date;
   /**
@@ -352,9 +389,10 @@ export async function createVisit(
   assertSchedule(input.scheduledFor, input.at, input.policy);
 
   if (input.duplicateScope) {
-    await advisoryLock(tx, `hold:${input.duplicateScope.phone}`);
+    await advisoryLock(tx, `hold:${input.store}:${input.duplicateScope.phone}`);
     const open = await tx.reservation.findFirst({
       where: {
+        storeId: input.store,
         phone: input.duplicateScope.phone,
         status: "TERJADWAL",
         source: input.duplicateScope.source,
@@ -364,24 +402,14 @@ export async function createVisit(
     if (open) throw new DuplicateHoldError(open.code, open.scheduledFor);
   }
 
-  const customer =
-    "customerId" in input.customer
-      ? await tx.customer.findUniqueOrThrow({
-          where: { id: input.customer.customerId },
-          select: { id: true, name: true, phone: true },
-        })
-      : await tx.customer.upsert({
-          where: { phone: input.customer.phone },
-          update: {},
-          create: {
-            phone: input.customer.phone,
-            name: input.customer.name,
-            createdAt: input.at,
-          },
-          select: { id: true, name: true, phone: true },
-        });
+  const customer = await resolveCustomer(
+    tx,
+    input.store,
+    input.customer,
+    input.at,
+  );
   if (!("customerId" in input.customer)) {
-    await recordStoreChanges(tx, MAIN_STORE, [["customers", customer.id]]); // store: Task 5
+    await recordStoreChanges(tx, input.store, [["customers", customer.id]]);
   }
 
   const own = input.note?.trim() ?? "";
@@ -394,6 +422,8 @@ export async function createVisit(
     .join(" · ");
   const visit = await tx.reservation.create({
     data: {
+      storeId: input.store,
+      code: await nextDocCode(tx, "RV", input.store),
       customerId: customer.id,
       custName: customer.name,
       phone: customer.phone,
@@ -405,7 +435,7 @@ export async function createVisit(
     },
     select: { id: true, code: true },
   });
-  await recordStoreChanges(tx, MAIN_STORE, [["reservations", visit.id]]); // store: Task 5
+  await recordStoreChanges(tx, input.store, [["reservations", visit.id]]);
   return { id: visit.id, code: visit.code, scheduledFor: input.scheduledFor };
 }
 
@@ -420,6 +450,7 @@ export type ReleaseTarget =
     };
 
 export interface ReleaseHoldInput {
+  readonly store: StoreKey;
   readonly target: ReleaseTarget;
   /** Omitted means every machine still on hold. */
   readonly serials?: readonly string[];
@@ -451,11 +482,12 @@ export type HoldReleased =
  */
 async function resolveTarget(
   tx: Tx,
+  store: StoreKey,
   target: ReleaseTarget,
 ): Promise<{ id: string; code: string; status: ReservationStatus }> {
   if ("reservationId" in target) {
-    const found = await tx.reservation.findUnique({
-      where: { id: target.reservationId },
+    const found = await tx.reservation.findFirst({
+      where: { id: target.reservationId, storeId: store },
       select: { id: true, code: true, status: true },
     });
     if (!found) throw new HoldNotFoundError(target.reservationId);
@@ -466,6 +498,7 @@ async function resolveTarget(
   // stranger's booking.
   const open = await tx.reservation.findMany({
     where: {
+      storeId: store,
       phone: target.phone,
       status: "TERJADWAL",
       ...(target.source ? { source: target.source } : {}),
@@ -483,6 +516,7 @@ async function resolveTarget(
     // existed, or it is theirs and already settled. Say which.
     const settled = await tx.reservation.findFirst({
       where: {
+        storeId: store,
         phone: target.phone,
         code: { equals: target.code, mode: "insensitive" as const },
       },
@@ -580,11 +614,11 @@ export async function releaseHold(
 ): Promise<HoldReleased> {
   // 1. Serialise one sender's attempts before resolving which hold they mean.
   if (!("reservationId" in input.target)) {
-    await advisoryLock(tx, `hold:${input.target.phone}`);
+    await advisoryLock(tx, `hold:${input.store}:${input.target.phone}`);
   }
 
   // 2. Which hold.
-  const target = await resolveTarget(tx, input.target);
+  const target = await resolveTarget(tx, input.store, input.target);
 
   // 3. Lock the header BEFORE any unit, and decide from the locked row.
   //    Prisma has no FOR UPDATE, so raw — same pattern as withUnitLocks.
@@ -609,7 +643,7 @@ export async function releaseHold(
   //    so the target set is derived from locked rows rather than a stale read.
   const items = await itemsOf(tx, locked.id);
   const lockable = items.flatMap((i) => (i.serial === null ? [] : [i.serial]));
-  const lockedUnits = await withUnitLocks(tx, lockable);
+  const lockedUnits = await withUnitLocks(tx, input.store, lockable);
 
   const holderOf = await heldByThisHold(
     tx,
@@ -628,6 +662,7 @@ export async function releaseHold(
   // 5. Release, ascending. The locks are already held.
   for (const serial of targets) {
     await appendUnitEvent(tx, {
+      store: input.store,
       serial,
       type: "RESERVASI_BATAL",
       staffId: input.staffId,
@@ -641,7 +676,7 @@ export async function releaseHold(
   // 6. The header, from a FRESH read taken after the appends. Projecting the
   //    step-4 snapshot would read every just-released machine as still held and
   //    write the hold back as open — with its units already back in stock.
-  const status = await reprojectHold(tx, locked.id);
+  const status = await reprojectHold(tx, input.store, locked.id);
 
   return {
     skipped: false,
@@ -656,6 +691,7 @@ export async function releaseHold(
 // --- moving ----------------------------------------------------------------
 
 export interface RescheduleHoldInput {
+  readonly store: StoreKey;
   /** The chat branch only: the sender's own phone, and optionally a code. */
   readonly target: { readonly phone: string; readonly code?: string };
   readonly scheduledFor: Date;
@@ -682,8 +718,8 @@ export async function rescheduleHold(
   input: RescheduleHoldInput,
 ): Promise<{ id: string; code: string; scheduledFor: Date }> {
   assertSchedule(input.scheduledFor, input.at, input.policy);
-  await advisoryLock(tx, `hold:${input.target.phone}`);
-  const target = await resolveTarget(tx, {
+  await advisoryLock(tx, `hold:${input.store}:${input.target.phone}`);
+  const target = await resolveTarget(tx, input.store, {
     phone: input.target.phone,
     ...(input.target.code ? { code: input.target.code } : {}),
   });
@@ -702,7 +738,7 @@ export async function rescheduleHold(
     where: { id: locked.id },
     data: { scheduledFor: input.scheduledFor },
   });
-  await recordStoreChanges(tx, MAIN_STORE, [["reservations", locked.id]]); // store: Task 5
+  await recordStoreChanges(tx, input.store, [["reservations", locked.id]]);
   return { id: locked.id, code: locked.code, scheduledFor: input.scheduledFor };
 }
 
@@ -717,10 +753,11 @@ export async function rescheduleHold(
  */
 export async function reprojectHold(
   tx: Tx,
+  store: StoreKey,
   reservationId: string,
 ): Promise<ReservationStatus> {
-  const hold = await tx.reservation.findUnique({
-    where: { id: reservationId },
+  const hold = await tx.reservation.findFirst({
+    where: { id: reservationId, storeId: store },
     select: {
       status: true,
       source: true,
@@ -775,7 +812,7 @@ export async function reprojectHold(
       where: { id: reservationId },
       data: { status: next },
     });
-    await recordStoreChanges(tx, MAIN_STORE, [["reservations", reservationId]]); // store: Task 5
+    await recordStoreChanges(tx, store, [["reservations", reservationId]]);
   }
   return next;
 }
@@ -793,16 +830,18 @@ export async function reprojectHold(
  */
 export async function reprojectHolds(
   tx: Tx,
+  store: StoreKey,
   input: { readonly serials: readonly string[] },
 ): Promise<number> {
   if (input.serials.length === 0) return 0;
   const touched = await tx.reservation.findMany({
     where: {
+      storeId: store,
       items: { some: { unit: { serial: { in: [...input.serials] } } } },
     },
     select: { id: true },
   });
-  for (const r of touched) await reprojectHold(tx, r.id);
+  for (const r of touched) await reprojectHold(tx, store, r.id);
   return touched.length;
 }
 
@@ -815,8 +854,14 @@ export async function reprojectHolds(
  */
 export async function heldSerials(
   tx: Tx,
+  store: StoreKey,
   reservationId: string,
 ): Promise<string[]> {
+  const own = await tx.reservation.findFirst({
+    where: { id: reservationId, storeId: store },
+    select: { id: true },
+  });
+  if (own === null) throw new HoldNotFoundError(reservationId);
   const items = await itemsOf(tx, reservationId);
   return items
     .flatMap((i) =>
@@ -949,6 +994,7 @@ function toRow(r: HoldWithJoins): HoldRow {
  */
 export async function listHolds(
   db: PrismaClient | Tx,
+  store: StoreKey,
   query: ListHoldsQuery = {},
 ): Promise<ListHoldsResult> {
   const page = Math.max(1, Math.trunc(query.page ?? 1));
@@ -963,6 +1009,7 @@ export async function listHolds(
 
   const q = query.q?.trim();
   const where: Prisma.ReservationWhereInput = {
+    storeId: store,
     ...(query.status?.length ? { status: { in: [...query.status] } } : {}),
     ...(query.customerId ? { customerId: query.customerId } : {}),
     ...(query.reservationSourceId?.length
@@ -1010,7 +1057,7 @@ export async function listHolds(
       take: perPage,
     }),
     db.reservation.count({ where }),
-    db.reservation.count(),
+    db.reservation.count({ where: { storeId: store } }),
   ]);
 
   return { rows: rows.map(toRow), page, perPage, total, totalUnfiltered };
@@ -1018,10 +1065,11 @@ export async function listHolds(
 
 export async function getHold(
   db: PrismaClient | Tx,
+  store: StoreKey,
   id: string,
 ): Promise<HoldRow> {
-  const found = await db.reservation.findUnique({
-    where: { id },
+  const found = await db.reservation.findFirst({
+    where: { id, storeId: store },
     include: HOLD_INCLUDE,
   });
   if (!found) throw new HoldNotFoundError(id);

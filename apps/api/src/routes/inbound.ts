@@ -39,6 +39,7 @@ import {
   type Grade,
   type POStatus,
   type PrismaClient,
+  MAIN_STORE,
 } from "@nusantara/db";
 import { currentRequestId } from "@nusantara/logging";
 import { ApiError, unauthenticated } from "../errors.js";
@@ -172,13 +173,17 @@ export function inboundRouter(db: PrismaClient): Router {
           return;
         }
         const { q, status, closed, page, perPage } = parsed.data;
-        const result = await listPurchaseOrders(db, {
-          ...(q === undefined ? {} : { q }),
-          ...(status.length === 0 ? {} : { status }),
-          ...(closed === undefined ? {} : { closed }),
-          page,
-          perPage,
-        });
+        const result = await listPurchaseOrders(
+          db,
+          MAIN_STORE /* store: Task 6 */,
+          {
+            ...(q === undefined ? {} : { q }),
+            ...(status.length === 0 ? {} : { status }),
+            ...(closed === undefined ? {} : { closed }),
+            page,
+            perPage,
+          },
+        );
         res.json({ rows: result.rows, total: result.total, page, perPage });
       } catch (e) {
         next(e);
@@ -197,7 +202,11 @@ export function inboundRouter(db: PrismaClient): Router {
     void (async () => {
       try {
         const poId = String(req.params["poId"] ?? "");
-        const po = await purchaseOrderDetail(db, poId);
+        const po = await purchaseOrderDetail(
+          db,
+          MAIN_STORE /* store: Task 6 */,
+          poId,
+        );
         if (po === null) {
           next(new ApiError(404, "TIDAK_DITEMUKAN", "Faktur tidak ditemukan."));
           return;
@@ -232,7 +241,10 @@ export function inboundRouter(db: PrismaClient): Router {
 
       const result = await db.$transaction(
         (tx) =>
-          setPurchaseOrderClosed(tx, { id: poId, closed: parsed.data.closed }),
+          setPurchaseOrderClosed(tx, MAIN_STORE /* store: Task 6 */, {
+            id: poId,
+            closed: parsed.data.closed,
+          }),
         TXN_TIMEOUTS,
       );
       res.json(result);
@@ -257,6 +269,7 @@ export function inboundRouter(db: PrismaClient): Router {
       const unit = await db.$transaction(
         (tx) =>
           receiveUnit(tx, {
+            store: MAIN_STORE, // store: Task 6
             serial: b.serial,
             skuId: b.skuId,
             buy: b.buy,
@@ -305,6 +318,7 @@ export function inboundRouter(db: PrismaClient): Router {
       const result = await db.$transaction(
         (tx) =>
           acceptUnits(tx, {
+            store: MAIN_STORE, // store: Task 6
             units: b.units.map((u) => ({
               serial: u.serial,
               ...(u.grade === undefined ? {} : { grade: u.grade }),

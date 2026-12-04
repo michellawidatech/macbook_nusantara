@@ -112,6 +112,7 @@ beforeEach(async () => {
     });
     await db.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main", // store: Task 10
         serial,
         type: "DITERIMA",
         staffId: AGENT_STAFF,
@@ -119,6 +120,7 @@ beforeEach(async () => {
         toLocationId: "loc_t",
       });
       await appendUnitEvent(tx, {
+        store: "main", // store: Task 10
         serial,
         type: "QC_SELESAI",
         staffId: AGENT_STAFF,

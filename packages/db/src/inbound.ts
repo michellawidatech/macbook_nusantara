@@ -32,8 +32,13 @@
 import type { Grade } from "../generated/client/index.js";
 import type { Tx } from "./client.js";
 import { appendUnitEvent } from "./appendUnitEvent.js";
+import { NotFoundError } from "./errors.js";
+import type { StoreKey } from "./stores.js";
+import { UnknownSerialError } from "./withUnitLocks.js";
 
 export interface ReceiveUnitInput {
+  /** The store the machine arrives in; its location and SKU must be the store's. */
+  readonly store: StoreKey;
   /** Apple's own barcode, already validated by the caller (lib/serialScan.ts). */
   readonly serial: string;
   readonly skuId: string;
@@ -67,6 +72,7 @@ export interface AcceptUnitInput {
 }
 
 export interface AcceptUnitsInput {
+  readonly store: StoreKey;
   readonly units: readonly AcceptUnitInput[];
   readonly staffId: string;
   readonly purchaseOrderId?: string | null;
@@ -92,8 +98,30 @@ export async function receiveUnit(
   tx: Tx,
   input: ReceiveUnitInput,
 ): Promise<{ id: string; serial: string }> {
+  // The location, the SKU and the invoice must all be this store's. One of the
+  // other store's reads as one that is not there — the same answer a stranger's
+  // id gets everywhere else.
+  const location = await tx.location.findFirst({
+    where: { id: input.locationId, storeId: input.store },
+    select: { id: true },
+  });
+  if (location === null) throw new NotFoundError("Gudang", input.locationId);
+  const sku = await tx.sku.findFirst({
+    where: { id: input.skuId, storeId: input.store },
+    select: { id: true },
+  });
+  if (sku === null) throw new NotFoundError("Produk", input.skuId);
+  if (input.purchaseOrderId != null) {
+    const po = await tx.purchaseOrder.findFirst({
+      where: { id: input.purchaseOrderId, storeId: input.store },
+      select: { id: true },
+    });
+    if (po === null) throw new NotFoundError("Invoice", input.purchaseOrderId);
+  }
+
   const unit = await tx.unit.create({
     data: {
+      storeId: input.store,
       serial: input.serial,
       skuId: input.skuId,
       status: "QC",
@@ -110,6 +138,7 @@ export async function receiveUnit(
   });
 
   await appendUnitEvent(tx, {
+    store: input.store,
     serial: input.serial,
     type: "DITERIMA",
     staffId: input.staffId,
@@ -151,8 +180,8 @@ export async function acceptUnits(
     // row that already carries the grade it was graded at. Both are in one
     // transaction, so no reader ever sees one without the other.
     if (u.grade !== undefined || u.description !== undefined) {
-      await tx.unit.update({
-        where: { serial: u.serial },
+      const { count } = await tx.unit.updateMany({
+        where: { serial: u.serial, storeId: input.store },
         data: {
           ...(u.grade === undefined ? {} : { grade: u.grade }),
           ...(u.description === undefined
@@ -160,9 +189,11 @@ export async function acceptUnits(
             : { description: u.description }),
         },
       });
+      if (count === 0) throw new UnknownSerialError([u.serial]);
     }
 
     await appendUnitEvent(tx, {
+      store: input.store,
       serial: u.serial,
       type: "QC_SELESAI",
       staffId: input.staffId,

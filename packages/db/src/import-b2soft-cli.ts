@@ -206,7 +206,7 @@ async function startBalanceAt(
         updatedAt: new Date(),
       },
     });
-    await recordStoreChanges(tx, MAIN_STORE, [["settings", "*"]]); // store: Task 5
+    await recordStoreChanges(tx, MAIN_STORE, [["settings", "*"]]); // B2Soft is Gading Serpong's books
     return true;
   });
 }
@@ -293,7 +293,8 @@ async function main(): Promise<void> {
     try {
       await commitStore(client, {
         staffId,
-        store: MAIN_STORE, // store: Task 5
+        // B2Soft is Gading Serpong's books (Pagedangan started empty).
+        store: MAIN_STORE,
         changes,
         mode: "import",
         timeoutMs: 1_800_000,

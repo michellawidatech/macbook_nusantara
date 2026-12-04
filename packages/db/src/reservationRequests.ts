@@ -20,6 +20,11 @@
  * queue a line too. The reason is kept on the audit row — the proposal has no
  * column for it.
  *
+ * **Only Gading Serpong has a chatbot** (owner, 2026-12-04), so these three
+ * work in `CHATBOT_STORE` and take no store: the proposal is the bot's, the
+ * hold it becomes is Gading Serpong's, and so is every unit and customer it
+ * touches.
+ *
  * Neither decides whether a WhatsApp line CAN be sent (the 24-hour window and
  * the transport are the route's — this package has no idea of either): it is
  * handed `tell` already decided.
@@ -37,6 +42,7 @@ import {
   RequestSettledError,
   UnitNotAvailableError,
 } from "./errors.js";
+import { nextDocCode } from "./docCodes.js";
 import { enqueueOutbox } from "./outbox.js";
 import { reprojectHold } from "./reservations.js";
 import { recordStoreChanges } from "./store/context.js";
@@ -184,7 +190,9 @@ export async function approveRequest(
     .sort();
 
   // Units, ascending, in one statement — and every one still on sale.
-  const locked = serials.length ? await withUnitLocks(tx, serials) : [];
+  const locked = serials.length
+    ? await withUnitLocks(tx, CHATBOT_STORE, serials)
+    : [];
   const gone = locked
     .filter((u) => u.status !== "TERSEDIA" || u.archivedAt !== null)
     .map((u) => ({ serial: u.serial, status: u.status, skuId: u.skuId }));
@@ -198,7 +206,7 @@ export async function approveRequest(
   const phone = instagram ? null : `+${p.from}`;
   const existing = phone
     ? await tx.customer.findFirst({
-        where: { phone: { in: [p.from, phone] } },
+        where: { storeId: CHATBOT_STORE, phone: { in: [p.from, phone] } },
         select: { id: true, name: true, phone: true },
       })
     : null;
@@ -206,7 +214,12 @@ export async function approveRequest(
     ? null
     : (existing ??
       (await tx.customer.create({
-        data: { phone, name: p.custName, createdAt: input.at },
+        data: {
+          storeId: CHATBOT_STORE,
+          phone,
+          name: p.custName,
+          createdAt: input.at,
+        },
         select: { id: true, name: true, phone: true },
       })));
   if (customer && !existing)
@@ -218,6 +231,8 @@ export async function approveRequest(
       : null;
   const reservation = await tx.reservation.create({
     data: {
+      storeId: CHATBOT_STORE,
+      code: await nextDocCode(tx, "RV", CHATBOT_STORE),
       customerId: customer?.id ?? null,
       custName: customer?.name || p.custName,
       phone: customer?.phone ?? null,
@@ -271,6 +286,7 @@ export async function approveRequest(
     });
     for (const u of locked) {
       await appendUnitEvent(tx, {
+        store: CHATBOT_STORE,
         serial: u.serial,
         type: "DIRESERVASI",
         staffId: input.staffId,
@@ -281,7 +297,7 @@ export async function approveRequest(
       });
     }
   }
-  if (locked.length > 0) await reprojectHold(tx, reservation.id);
+  if (locked.length > 0) await reprojectHold(tx, CHATBOT_STORE, reservation.id);
 
   const { count } = await tx.reservationProposal.updateMany({
     where: { id: p.id, confirmedAt: null, cancelledAt: null },
@@ -295,6 +311,7 @@ export async function approveRequest(
 
   await tx.auditLog.create({
     data: {
+      storeId: CHATBOT_STORE,
       at: input.at,
       staffId: input.staffId,
       entity: "ReservationProposal",
@@ -352,6 +369,7 @@ export async function rejectRequest(
   const told = await queueTell(tx, p.from, input.tell, input.requestId);
   await tx.auditLog.create({
     data: {
+      storeId: CHATBOT_STORE,
       at: input.at,
       staffId: input.staffId,
       entity: "ReservationProposal",

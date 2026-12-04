@@ -149,12 +149,18 @@ beforeEach(async () => {
     });
     await owner.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "DITERIMA",
         staffId,
         toLocationId: "loc_r",
       });
-      await appendUnitEvent(tx, { serial, type: "QC_SELESAI", staffId });
+      await appendUnitEvent(tx, {
+        store: "main",
+        serial,
+        type: "QC_SELESAI",
+        staffId,
+      });
     });
   }
 });
@@ -379,7 +385,12 @@ describe("approving a request", () => {
     await inbound();
     const p = await filed();
     await owner.$transaction((tx) =>
-      appendUnitEvent(tx, { serial: "SREQ1", type: "TERJUAL", staffId }),
+      appendUnitEvent(tx, {
+        store: "main",
+        serial: "SREQ1",
+        type: "TERJUAL",
+        staffId,
+      }),
     );
     await approve(p.id, {
       serials: ["SREQ1"],

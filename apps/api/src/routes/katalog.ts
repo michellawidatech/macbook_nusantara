@@ -20,6 +20,7 @@ import {
   type PrismaClient,
   type TimelineEvent,
   type UnitCard,
+  MAIN_STORE,
 } from "@nusantara/db";
 import { ApiError } from "../errors.js";
 
@@ -431,7 +432,11 @@ export function katalogRouter(db: PrismaClient): Router {
         }
         // UnknownSerialError from the service becomes a 404 naming the serial,
         // translated centrally in errorHandler.
-        const { unit, events } = await unitTimeline(db, parsed.data);
+        const { unit, events } = await unitTimeline(
+          db,
+          MAIN_STORE /* store: Task 6 */,
+          parsed.data,
+        );
         res.json({ unit: unitJson(unit), events: events.map(eventJson) });
       } catch (error) {
         next(error);
@@ -452,7 +457,13 @@ export function katalogRouter(db: PrismaClient): Router {
           );
           return;
         }
-        res.json({ units: await searchUnits(db, parsed.data) });
+        res.json({
+          units: await searchUnits(
+            db,
+            MAIN_STORE /* store: Task 6 */,
+            parsed.data,
+          ),
+        });
       } catch (error) {
         next(error);
       }

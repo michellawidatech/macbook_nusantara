@@ -3156,6 +3156,7 @@ async function bookVisit(args: Record<string, unknown>, ctx: ToolContext) {
     const subject = visitSubject(ordered);
     const visit = await write.$transaction(async (tx) => {
       const made = await createVisit(tx, {
+        store: CHATBOT_STORE, // store: Task 10
         customer: { phone: e164, name },
         scheduledFor: at,
         note: visitNote(subject),
@@ -3323,6 +3324,7 @@ async function cancelReservation(
     const result = await write.$transaction(
       (tx) =>
         releaseHold(tx, {
+          store: CHATBOT_STORE, // store: Task 10
           // No `source` filter, deliberately: a customer may cancel a hold a
           // staff member made for their number, and always could.
           target: { phone: e164, ...(code ? { code } : {}) },
@@ -3691,6 +3693,7 @@ async function rescheduleReservation(
     const moved = await ctx.reserve.write.$transaction(
       (tx) =>
         rescheduleHold(tx, {
+          store: CHATBOT_STORE, // store: Task 10
           target: { phone: toE164(ctx.from), ...(code ? { code } : {}) },
           scheduledFor: at,
           at: ctx.now,
@@ -4194,6 +4197,7 @@ async function confirmReservation(ctx: ToolContext) {
   try {
     const visit = await write.$transaction(async (tx) => {
       const made = await createVisit(tx, {
+        store: CHATBOT_STORE, // store: Task 10
         customer: { phone: e164, name: proposal.custName },
         scheduledFor: proposal.scheduledFor,
         note: visitNote(subject),

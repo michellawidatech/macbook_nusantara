@@ -22,7 +22,8 @@
  */
 import type { Prisma, PrismaClient } from "./client.js";
 import { commitStore } from "./store/commit.js";
-import { MAIN_STORE } from "./stores.js";
+import type { StoreKey } from "./stores.js";
+import { nextDocCode } from "./docCodes.js";
 import { StoreConflictError, StoreValidationError } from "./store/errors.js";
 
 export const CHANGE_REQUEST_KINDS = ["EDIT", "DELETE"] as const;
@@ -89,6 +90,8 @@ export type ChangeRequestRow = Prisma.ChangeRequestGetPayload<{
 }>;
 
 export interface CreateChangeRequestInput {
+  /** The store the request is made in; its target must be that store's. */
+  readonly store: StoreKey;
   readonly staffId: string;
   readonly kind: ChangeRequestKind;
   readonly target: ChangeRequestTarget;
@@ -168,22 +171,22 @@ export async function createChangeRequest(
 
   const exists =
     target.field === "orderId"
-      ? await db.order.findUnique({
-          where: { id: target.id },
+      ? await db.order.findFirst({
+          where: { id: target.id, storeId: input.store },
           select: { id: true },
         })
       : target.field === "purchaseOrderId"
-        ? await db.purchaseOrder.findUnique({
-            where: { id: target.id },
+        ? await db.purchaseOrder.findFirst({
+            where: { id: target.id, storeId: input.store },
             select: { id: true },
           })
         : target.field === "expenseId"
-          ? await db.expense.findUnique({
-              where: { id: target.id },
+          ? await db.expense.findFirst({
+              where: { id: target.id, storeId: input.store },
               select: { id: true },
             })
-          : await db.manualIncome.findUnique({
-              where: { id: target.id },
+          : await db.manualIncome.findFirst({
+              where: { id: target.id, storeId: input.store },
               select: { id: true },
             });
   if (exists === null) {
@@ -213,6 +216,10 @@ export async function createChangeRequest(
 
   return db.changeRequest.create({
     data: {
+      storeId: input.store,
+      // The store's own number — the column default only knows Gading
+      // Serpong's, and the database refuses a number with the wrong mark.
+      code: await nextDocCode(db, "CR", input.store),
       kind: input.kind,
       [target.field]: target.id,
       label: input.label,
@@ -227,6 +234,7 @@ export async function createChangeRequest(
 }
 
 export interface ListChangeRequestsInput {
+  readonly store: StoreKey;
   /** PENDING alone, or every decided one. */
   readonly scope: "pending" | "history";
   /** Only this person's requests — what a non-approver sees. */
@@ -240,6 +248,7 @@ export async function listChangeRequests(
 ): Promise<ChangeRequestRow[]> {
   return db.changeRequest.findMany({
     where: {
+      storeId: input.store,
       status:
         input.scope === "pending" ? "PENDING" : { not: "PENDING" as const },
       ...(input.requestedById === undefined
@@ -256,6 +265,8 @@ export async function listChangeRequests(
 }
 
 export interface DecideInput {
+  /** The store deciding: a request of the other store is not found. */
+  readonly store: StoreKey;
   readonly id: string;
   /** The approver. */
   readonly staffId: string;
@@ -266,11 +277,23 @@ export interface DecideInput {
 
 async function pendingOrThrow(
   db: PrismaClient,
+  store: StoreKey,
   id: string,
-): Promise<{ id: string; code: string; changeset: unknown }> {
-  const row = await db.changeRequest.findUnique({
-    where: { id },
-    select: { id: true, code: true, status: true, changeset: true },
+): Promise<{
+  id: string;
+  code: string;
+  storeId: string;
+  changeset: unknown;
+}> {
+  const row = await db.changeRequest.findFirst({
+    where: { id, storeId: store },
+    select: {
+      id: true,
+      code: true,
+      storeId: true,
+      status: true,
+      changeset: true,
+    },
   });
   if (row === null) {
     throw new ChangeRequestError("NOT_FOUND", "Permintaan tidak ditemukan.");
@@ -295,7 +318,7 @@ async function decide(
   const now = input.now ?? new Date();
   return db.$transaction(async (tx) => {
     const moved = await tx.changeRequest.updateMany({
-      where: { id: input.id, status: "PENDING" },
+      where: { id: input.id, storeId: input.store, status: "PENDING" },
       data: {
         status,
         decidedById: input.staffId,
@@ -311,6 +334,7 @@ async function decide(
     }
     await tx.auditLog.create({
       data: {
+        storeId: input.store,
         at: now,
         staffId: input.staffId,
         entity: "ChangeRequest",
@@ -343,11 +367,13 @@ export async function approveChangeRequest(
   db: PrismaClient,
   input: DecideInput,
 ): Promise<ChangeRequestRow> {
-  const request = await pendingOrThrow(db, input.id);
+  const request = await pendingOrThrow(db, input.store, input.id);
   try {
     await commitStore(db, {
       staffId: input.staffId,
-      store: MAIN_STORE, // store: Task 5
+      // The request's own store, which `pendingOrThrow` has just proven is
+      // the one deciding it.
+      store: input.store,
       changes: request.changeset,
       requestId: input.requestId ?? null,
       ip: input.ip ?? null,
@@ -375,7 +401,7 @@ export async function rejectChangeRequest(
   db: PrismaClient,
   input: DecideInput & { readonly reason?: string | null },
 ): Promise<ChangeRequestRow> {
-  const request = await pendingOrThrow(db, input.id);
+  const request = await pendingOrThrow(db, input.store, input.id);
   const reason = input.reason?.trim() ?? "";
   return decide(
     db,

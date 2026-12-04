@@ -36,7 +36,12 @@
  */
 
 import { dpDecisionTask } from "@nusantara/agent";
-import { releaseHold, TXN_TIMEOUTS, type PrismaClient } from "@nusantara/db";
+import {
+  CHATBOT_STORE,
+  releaseHold,
+  TXN_TIMEOUTS,
+  type PrismaClient,
+} from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
 import { upsertChatAction } from "./actions.js";
 
@@ -121,6 +126,7 @@ export async function expirePass(deps: ExpireDeps): Promise<ExpirePassResult> {
       const result = await db.$transaction(
         (tx) =>
           releaseHold(tx, {
+            store: CHATBOT_STORE, // store: Task 10
             target: { reservationId: reservation.id },
             staffId: deps.agentStaffId,
             at,
@@ -242,6 +248,7 @@ async function expireDpHolds(
     try {
       const n = await db.$transaction(async (tx) => {
         const result = await releaseHold(tx, {
+          store: CHATBOT_STORE, // store: Task 10
           target: { reservationId: hold.id },
           staffId: deps.agentStaffId,
           at,

@@ -23,6 +23,7 @@
 import type { UnitStatus } from "@nusantara/domain";
 import { type PrismaClient, type Tx } from "./client.js";
 import { UnknownSerialError } from "./withUnitLocks.js";
+import type { StoreKey } from "./stores.js";
 
 export interface TimelineEvent {
   readonly id: string;
@@ -183,10 +184,11 @@ const INCLUDE = {
  */
 export async function unitTimeline(
   db: PrismaClient | Tx,
+  store: StoreKey,
   serial: string,
 ): Promise<UnitTimeline> {
-  const unit = await db.unit.findUnique({
-    where: { serial },
+  const unit = await db.unit.findFirst({
+    where: { serial, storeId: store },
     include: INCLUDE,
   });
   if (!unit) throw new UnknownSerialError([serial]);
@@ -320,11 +322,13 @@ export interface UnitPickerRow {
  */
 export async function searchUnits(
   db: PrismaClient | Tx,
+  store: StoreKey,
   query: { readonly q?: string; readonly limit?: number } = {},
 ): Promise<readonly UnitPickerRow[]> {
   const q = query.q?.trim();
   const rows = await db.unit.findMany({
     where: {
+      storeId: store,
       archivedAt: null,
       ...(q
         ? {

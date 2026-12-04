@@ -130,6 +130,7 @@ async function seedShop() {
   });
   await db.$transaction(async (tx) => {
     await appendUnitEvent(tx, {
+      store: "main",
       serial: "EXP1",
       type: "DITERIMA",
       staffId: AGENT_STAFF,
@@ -137,6 +138,7 @@ async function seedShop() {
       toLocationId: "loc_e",
     });
     await appendUnitEvent(tx, {
+      store: "main",
       serial: "EXP1",
       type: "QC_SELESAI",
       staffId: AGENT_STAFF,
@@ -155,6 +157,7 @@ async function booking(opts: {
   if (opts.hold !== false) {
     await db.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main",
         serial: "EXP1",
         type: "DIRESERVASI",
         staffId: AGENT_STAFF,

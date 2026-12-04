@@ -167,6 +167,7 @@ async function seedShop(count = 2): Promise<string[]> {
     // A unit reaches TERSEDIA through the ledger, never by an UPDATE.
     await db.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "DITERIMA",
         staffId: STAFF,
@@ -174,6 +175,7 @@ async function seedShop(count = 2): Promise<string[]> {
         toLocationId: "loc_r",
       });
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "QC_SELESAI",
         staffId: STAFF,
@@ -453,6 +455,7 @@ describe("releasing", () => {
 
     await db.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main",
         serial: "RSV0",
         type: "TERJUAL",
         staffId: STAFF,

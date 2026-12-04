@@ -136,29 +136,35 @@ beforeEach(async () => {
 describe("withUnitLocks — 08 §3 ordered locking", () => {
   it("returns the units in ascending serial order, whatever order they were scanned", async () => {
     const rows = await db.$transaction((tx) =>
-      withUnitLocks(tx, ["SER-C", "SER-A", "SER-B"]),
+      withUnitLocks(tx, "main", ["SER-C", "SER-A", "SER-B"]),
     );
     expect(rows.map((r) => r.serial)).toEqual(["SER-A", "SER-B", "SER-C"]);
   });
 
   it("collapses a double scan of the same device", async () => {
     const rows = await db.$transaction((tx) =>
-      withUnitLocks(tx, ["SER-A", "SER-A"]),
+      withUnitLocks(tx, "main", ["SER-A", "SER-A"]),
     );
     expect(rows).toHaveLength(1);
   });
 
   it("locks nothing when asked for nothing", async () => {
-    expect(await db.$transaction((tx) => withUnitLocks(tx, []))).toEqual([]);
+    expect(
+      await db.$transaction((tx) => withUnitLocks(tx, "main", [])),
+    ).toEqual([]);
   });
 
   it("names every serial it could not find", async () => {
     await expect(
-      db.$transaction((tx) => withUnitLocks(tx, ["SER-A", "NOPE-1", "NOPE-2"])),
+      db.$transaction((tx) =>
+        withUnitLocks(tx, "main", ["SER-A", "NOPE-1", "NOPE-2"]),
+      ),
     ).rejects.toThrow(UnknownSerialError);
 
     try {
-      await db.$transaction((tx) => withUnitLocks(tx, ["NOPE-1", "NOPE-2"]));
+      await db.$transaction((tx) =>
+        withUnitLocks(tx, "main", ["NOPE-1", "NOPE-2"]),
+      );
       expect.unreachable("must reject an unknown serial");
     } catch (e) {
       expect((e as UnknownSerialError).serials).toEqual(["NOPE-1", "NOPE-2"]);
@@ -170,7 +176,7 @@ describe("withUnitLocks — 08 §3 ordered locking", () => {
     const hold = async (scanned: string[]) =>
       db.$transaction(
         async (tx) => {
-          const units = await withUnitLocks(tx, scanned);
+          const units = await withUnitLocks(tx, "main", scanned);
           // Hold both locks for long enough that the other side is definitely
           // inside its own transaction and waiting.
           await tx.$executeRaw`SELECT pg_sleep(0.05)`;
@@ -225,12 +231,14 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
   const intake = (serial: string) =>
     db.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "DITERIMA",
         staffId: STAFF,
         toLocationId: LOC,
       });
       return appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "QC_SELESAI",
         staffId: STAFF,
@@ -241,6 +249,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
     await expect(
       db.$transaction((tx) =>
         appendUnitEvent(tx, {
+          store: "main",
           serial: "SER-A",
           type: "TERJUAL",
           staffId: STAFF,
@@ -260,7 +269,12 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
     // TERJUAL -> TERJUAL would be illegal if the cache were trusted; the ledger
     // still says TERSEDIA, so the sale is allowed and the cache is repaired.
     const ev = await db.$transaction((tx) =>
-      appendUnitEvent(tx, { serial: "SER-A", type: "TERJUAL", staffId: STAFF }),
+      appendUnitEvent(tx, {
+        store: "main",
+        serial: "SER-A",
+        type: "TERJUAL",
+        staffId: STAFF,
+      }),
     );
     expect(ev.seq).toBe(3);
     expect(ev.toStatus).toBe("TERJUAL");
@@ -269,6 +283,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
   it("writes the event and the projection together", async () => {
     const ev = await db.$transaction((tx) =>
       appendUnitEvent(tx, {
+        store: "main",
         serial: "SER-A",
         type: "DITERIMA",
         staffId: STAFF,
@@ -290,6 +305,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
   it("moves the unit and records where it came from", async () => {
     await db.$transaction((tx) =>
       appendUnitEvent(tx, {
+        store: "main",
         serial: "SER-A",
         type: "DITERIMA",
         staffId: STAFF,
@@ -298,6 +314,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
     );
     await db.$transaction((tx) =>
       appendUnitEvent(tx, {
+        store: "main",
         serial: "SER-A",
         type: "DIPINDAH",
         staffId: STAFF,
@@ -323,12 +340,18 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
     await intake("SER-A");
 
     const note = await db.$transaction((tx) =>
-      appendUnitEvent(tx, { serial: "SER-A", type: "DICATAT", staffId: STAFF }),
+      appendUnitEvent(tx, {
+        store: "main",
+        serial: "SER-A",
+        type: "DICATAT",
+        staffId: STAFF,
+      }),
     );
     expect(note.code).toBeNull();
 
     const first = await db.$transaction((tx) =>
       appendUnitEvent(tx, {
+        store: "main",
         serial: "SER-A",
         type: "DIPINDAH",
         staffId: STAFF,
@@ -337,6 +360,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
     );
     const second = await db.$transaction((tx) =>
       appendUnitEvent(tx, {
+        store: "main",
         serial: "SER-B",
         type: "DITERIMA",
         staffId: STAFF,
@@ -347,6 +371,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
 
     await db.$transaction((tx) =>
       appendUnitEvent(tx, {
+        store: "main",
         serial: "SER-B",
         type: "DIPINDAH",
         staffId: STAFF,
@@ -369,7 +394,12 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
   it("carries the serial as an immutable copy", async () => {
     await intake("SER-A");
     await db.$transaction((tx) =>
-      appendUnitEvent(tx, { serial: "SER-A", type: "DICATAT", staffId: STAFF }),
+      appendUnitEvent(tx, {
+        store: "main",
+        serial: "SER-A",
+        type: "DICATAT",
+        staffId: STAFF,
+      }),
     );
     const ev = await db.unitEvent.findFirstOrThrow({
       where: { serial: "SER-A", seq: 3 },
@@ -382,12 +412,18 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
   it("refuses an illegal transition by name, and writes nothing", async () => {
     await intake("SER-A");
     await db.$transaction((tx) =>
-      appendUnitEvent(tx, { serial: "SER-A", type: "TERJUAL", staffId: STAFF }),
+      appendUnitEvent(tx, {
+        store: "main",
+        serial: "SER-A",
+        type: "TERJUAL",
+        staffId: STAFF,
+      }),
     );
 
     await expect(
       db.$transaction((tx) =>
         appendUnitEvent(tx, {
+          store: "main",
           serial: "SER-A",
           type: "TERJUAL",
           staffId: STAFF,
@@ -403,6 +439,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
     await expect(
       db.$transaction(async (tx) => {
         await appendUnitEvent(tx, {
+          store: "main",
           serial: "SER-A",
           type: "TERJUAL",
           staffId: STAFF,
@@ -429,6 +466,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
           db,
           (tx) =>
             appendUnitEvent(tx, {
+              store: "main",
               serial: "SER-A",
               type: "DICATAT",
               staffId: STAFF,
@@ -457,6 +495,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
       Array.from({ length: N }, () =>
         withRetry(db, (tx) =>
           appendUnitEvent(tx, {
+            store: "main",
             serial: "SER-B",
             type: "DICATAT",
             staffId: STAFF,

@@ -187,6 +187,7 @@ async function seedUnit(serial = "SERX") {
   });
   await owner.$transaction(async (tx) => {
     await appendUnitEvent(tx, {
+      store: "main",
       serial,
       type: "DITERIMA",
       staffId: AGENT_STAFF,
@@ -194,6 +195,7 @@ async function seedUnit(serial = "SERX") {
       toLocationId: "loc_t",
     });
     await appendUnitEvent(tx, {
+      store: "main",
       serial,
       type: "QC_SELESAI",
       staffId: AGENT_STAFF,
@@ -1423,6 +1425,7 @@ describe("selling, as nusantara_agent (2026-10-27)", () => {
     const later = new Date(NOW.getTime() + 86_400_000);
     await owner.$transaction((tx) =>
       appendUnitEvent(tx, {
+        store: "main",
         serial: "SERX",
         type: "DICATAT",
         staffId: AGENT_STAFF,
@@ -1522,6 +1525,7 @@ describe("a DP hold, as nusantara_agent (2026-10-27)", () => {
     });
     await owner.$transaction((tx) =>
       appendUnitEvent(tx, {
+        store: "main",
         serial: "SERX",
         type: "DIRESERVASI",
         staffId: AGENT_STAFF,

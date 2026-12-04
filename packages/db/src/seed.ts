@@ -49,6 +49,7 @@ import {
   type FixtureMoment,
 } from "@nusantara/fixture";
 import { appendUnitEvent } from "./appendUnitEvent.js";
+import { MAIN_STORE, storeOf, type StoreKey } from "./stores.js";
 import { type PrismaClient, type Tx } from "./client.js";
 import { UNUSABLE_PASSWORD_HASH } from "./staffAccounts.js";
 
@@ -65,6 +66,26 @@ export interface SeedOptions {
   /** Pin the clock. The fixture's dates are all relative to it. */
   readonly now?: number;
   readonly onProgress?: (message: string) => void;
+  /**
+   * The store the shop is written into (default `main`, Gading Serpong).
+   * Every store-owned row carries it, and a store with a document mark
+   * (Pagedangan's `PGD`) gets the fixture's document numbers marked — `PI-2026/…`
+   * becomes `PI-PGD-2026/…` — because the database refuses a number without
+   * its store's mark. Master rows (suppliers, payment methods, …) are shared.
+   * The reset is still of the WHOLE database.
+   */
+  readonly store?: StoreKey;
+}
+
+/**
+ * A fixture document number as the store writes it: Gading Serpong's unchanged,
+ * Pagedangan's with its mark (`PI-2026/12-000001` → `PI-PGD-2026/12-000001`).
+ */
+function markedCode(code: string, store: StoreKey): string {
+  const mark = storeOf(store)?.docMark ?? null;
+  return mark === null
+    ? code
+    : code.replace(/^([A-Z]{2,4})-(\d{4}\/\d{2}-)/, `$1-${mark}-$2`);
 }
 
 /** mulberry32 — small, fast, and deterministic given a seed. Volume only. */
@@ -314,9 +335,11 @@ async function writeReference(
   db: PrismaClient,
   shop: BuiltShop,
   now: Date,
+  store: StoreKey,
 ): Promise<void> {
   await db.location.createMany({
     data: shop.locations.map((l) => ({
+      storeId: store,
       id: l.id,
       code: l.code,
       name: l.name,
@@ -483,6 +506,7 @@ async function writeReference(
 
   await db.catalogModel.createMany({
     data: shop.models.map((m) => ({
+      storeId: store,
       id: m.id,
       categoryId: m.categoryId,
       name: m.name,
@@ -513,6 +537,7 @@ async function writeReference(
 
   await db.sku.createMany({
     data: shop.skus.map((s) => ({
+      storeId: store,
       id: s.id,
       modelId: s.modelId,
       code: s.code,
@@ -530,6 +555,7 @@ async function writeReference(
 
   await db.customer.createMany({
     data: shop.customers.map((c) => ({
+      storeId: store,
       id: c.id,
       name: c.name,
       phone: c.phone,
@@ -541,6 +567,7 @@ async function writeReference(
 
   await db.discount.createMany({
     data: DISCOUNTS.map((d) => ({
+      storeId: store,
       id: d.id,
       code: d.code,
       type: d.type,
@@ -558,10 +585,21 @@ async function writeReference(
   });
 
   await db.finSettings.create({
-    data: { id: "singleton", cash: 0n, equipment: 25_000_000n, updatedAt: now },
+    data: {
+      storeId: store,
+      id: "singleton",
+      cash: 0n,
+      equipment: 25_000_000n,
+      updatedAt: now,
+    },
   });
   await db.pettyCash.create({
-    data: { id: "singleton", opening: 1_000_000n, updatedAt: now },
+    data: {
+      storeId: store,
+      id: "singleton",
+      opening: 1_000_000n,
+      updatedAt: now,
+    },
   });
   await db.igSettings.create({
     data: {
@@ -590,6 +628,7 @@ export async function seed(
 ): Promise<SeedResult> {
   const log = options.onProgress ?? (() => undefined);
   const started = Date.now();
+  const store = options.store ?? MAIN_STORE;
   const shop = buildShop(options.now ?? Date.now());
   const now = new Date(shop.now);
   const when = (m: FixtureMoment) => dateOf(m, shop.now);
@@ -597,7 +636,7 @@ export async function seed(
   await truncateAll(db);
   log("reset");
 
-  await writeReference(db, shop, now);
+  await writeReference(db, shop, now, store);
   log(
     `referensi: ${shop.locations.length} lokasi, ${shop.models.length} model, ${shop.skus.length} sku`,
   );
@@ -627,8 +666,9 @@ export async function seed(
   for (const po of shop.purchaseOrders) {
     await db.purchaseOrder.create({
       data: {
+        storeId: store,
         id: po.id,
-        code: po.code,
+        code: markedCode(po.code, store),
         supplierId: po.supplierId,
         invoice: po.invoice,
         noInvoice: false,
@@ -678,6 +718,7 @@ export async function seed(
   // it actually is; `Unit.status` is a projection and never written by hand.
   await db.unit.createMany({
     data: shop.units.map((u) => ({
+      storeId: store,
       id: `u_${u.ref}`,
       serial: u.serial,
       skuId: u.skuId,
@@ -760,6 +801,7 @@ export async function seed(
   // --- the till, open since this morning -----------------------------------
   await db.shift.create({
     data: {
+      storeId: store,
       id: SHIFT_ID,
       staffId: "staff_kasir",
       locationId: "wh-1",
@@ -780,8 +822,9 @@ export async function seed(
     const customer = shop.customers.find((c) => c.id === r.customerId)!;
     await db.reservation.create({
       data: {
+        storeId: store,
         id: r.id,
-        code: r.code,
+        code: markedCode(r.code, store),
         customerId: r.customerId,
         custName: customer.name,
         phone: customer.phone,
@@ -818,8 +861,9 @@ export async function seed(
     const onShift = o.at.daysAgo === 0;
     await db.order.create({
       data: {
+        storeId: store,
         id: o.id,
-        code: o.code,
+        code: markedCode(o.code, store),
         ts: when(o.at),
         customerId: o.customerId,
         custName: customer.name,
@@ -908,6 +952,7 @@ export async function seed(
       const cash = p.method === "TUNAI";
       await db.payment.create({
         data: {
+          storeId: store,
           id: p.id,
           orderId: o.id,
           direction: p.direction,
@@ -931,6 +976,7 @@ export async function seed(
   // sum of these rows.
   await db.stockMove.createMany({
     data: shop.stockMoves.map((m) => ({
+      storeId: store,
       id: m.id,
       skuId: m.skuId,
       locationId: m.locationId,
@@ -940,9 +986,12 @@ export async function seed(
       at: when(m.at),
       refCode:
         m.orderId !== undefined
-          ? shop.orders.find((o) => o.id === m.orderId)!.code
+          ? markedCode(shop.orders.find((o) => o.id === m.orderId)!.code, store)
           : m.poId !== undefined
-            ? shop.purchaseOrders.find((p) => p.id === m.poId)!.code
+            ? markedCode(
+                shop.purchaseOrders.find((p) => p.id === m.poId)!.code,
+                store,
+              )
             : null,
       purchaseOrderId: m.poId ?? null,
       poItemId: m.poLineId ?? null,
@@ -958,6 +1007,7 @@ export async function seed(
     for (const p of po.payments) {
       await db.payment.create({
         data: {
+          storeId: store,
           id: p.id,
           poId: po.id,
           direction: "KELUAR",
@@ -978,8 +1028,9 @@ export async function seed(
     const unit = shop.units.find((u) => u.serial === r.serial)!;
     await db.supplierReturn.create({
       data: {
+        storeId: store,
         id: r.id,
-        code: r.code,
+        code: markedCode(r.code, store),
         supplierId: r.supplierId,
         poId: r.poId,
         status: "SELESAI",
@@ -1016,6 +1067,7 @@ export async function seed(
         for (const unit of chunk) {
           for (const e of shop.events.filter((x) => x.serial === unit.serial)) {
             await appendUnitEvent(tx, {
+              store,
               serial: e.serial,
               type: e.type as Parameters<typeof appendUnitEvent>[1]["type"],
               staffId: e.staffId,
@@ -1095,17 +1147,20 @@ export async function seedVolume(
 ): Promise<SeedResult> {
   const log = options.onProgress ?? (() => undefined);
   const started = Date.now();
+  // The load pile is Gading Serpong's.
+  const store = MAIN_STORE;
   const count = options.units ?? 5_000;
   const rand = rng(options.seed ?? 20260815);
   const shop = buildShop(options.now ?? Date.now());
   const now = new Date(shop.now);
 
   await truncateAll(db);
-  await writeReference(db, shop, now);
+  await writeReference(db, shop, now, store);
   log(`referensi: ${shop.skus.length} sku`);
 
   await db.shift.create({
     data: {
+      storeId: store,
       id: SHIFT_ID,
       staffId: "staff_kasir",
       locationId: "wh-1",
@@ -1155,6 +1210,7 @@ export async function seedVolume(
         let sales = 0;
         for (const unit of chunk) {
           await appendUnitEvent(tx, {
+            store,
             serial: unit.serial,
             type: "DITERIMA",
             staffId: SYSTEM_STAFF_ID,
@@ -1163,6 +1219,7 @@ export async function seedVolume(
             note: "backfill: migrasi",
           });
           await appendUnitEvent(tx, {
+            store,
             serial: unit.serial,
             type: "QC_SELESAI",
             staffId: SYSTEM_STAFF_ID,
@@ -1224,6 +1281,7 @@ export async function seedVolume(
               },
             });
             await appendUnitEvent(tx, {
+              store,
               serial: unit.serial,
               type: "TERJUAL",
               staffId: "staff_kasir",

@@ -64,6 +64,7 @@ beforeEach(async () => {
 const receive = (serial: string) =>
   db.$transaction((tx) =>
     receiveUnit(tx, {
+      store: "main",
       serial,
       skuId,
       buy: 10_000_000n,
@@ -120,6 +121,7 @@ describe("acceptUnits", () => {
 
     await db.$transaction((tx) =>
       acceptUnits(tx, {
+        store: "main",
         units: [
           {
             serial: "SC02AA004AAA",
@@ -155,6 +157,7 @@ describe("acceptUnits", () => {
     await receive("SC02AA005AAA");
     await db.$transaction((tx) =>
       acceptUnits(tx, {
+        store: "main",
         units: [{ serial: "SC02AA005AAA", grade: "NEW" }],
         staffId: SYSTEM_STAFF_ID,
       }),
@@ -176,6 +179,7 @@ describe("acceptUnits", () => {
     await expect(
       db.$transaction((tx) =>
         acceptUnits(tx, {
+          store: "main",
           units: [
             { serial: "SC02AA006AAA", grade: "A", description: "mulus" },
             // Never received, so appendUnitEvent cannot find it.
@@ -201,6 +205,7 @@ describe("the owner's complaint, as an assertion", () => {
     await receive("SC02AA008AAA");
     await db.$transaction((tx) =>
       acceptUnits(tx, {
+        store: "main",
         units: [{ serial: "SC02AA008AAA", grade: "A", description: "mulus" }],
         staffId: SYSTEM_STAFF_ID,
         refCode: "PO-0002",
@@ -208,13 +213,13 @@ describe("the owner's complaint, as an assertion", () => {
     );
 
     // searchUnits is what the tracker's picker calls...
-    const found = await searchUnits(db, { q: "SC02AA008" });
+    const found = await searchUnits(db, "main", { q: "SC02AA008" });
     expect(found.map((u) => u.serial)).toContain("SC02AA008AAA");
 
     // ...and unitTimeline is what it renders once you pick one.
     // Newest first — the order the screen reads in, so the machine's most
     // recent fact is the one at the top.
-    const timeline = await unitTimeline(db, "SC02AA008AAA");
+    const timeline = await unitTimeline(db, "main", "SC02AA008AAA");
     expect(timeline.unit.serial).toBe("SC02AA008AAA");
     expect(timeline.events.map((e) => e.type)).toEqual([
       "QC_SELESAI",
@@ -226,6 +231,7 @@ describe("the owner's complaint, as an assertion", () => {
     await receive("SC02AA009AAA");
     await db.$transaction((tx) =>
       acceptUnits(tx, {
+        store: "main",
         units: [{ serial: "SC02AA009AAA", grade: "A", description: "mulus" }],
         staffId: SYSTEM_STAFF_ID,
       }),

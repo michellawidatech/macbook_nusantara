@@ -24,6 +24,25 @@
 
 import type { ReservationStatus, UnitStatus } from "@nusantara/domain";
 
+/**
+ * A row that is not in this store — never existed, or belongs to the other
+ * store, and the two read the same ("a row of the other store is not found",
+ * one database, two stores). Indonesian, because it reaches the till.
+ */
+export class NotFoundError extends Error {
+  readonly ref: string | null;
+
+  constructor(what: string, ref: string | null = null) {
+    super(
+      ref === null
+        ? `${what} tidak ditemukan.`
+        : `${what} ${ref} tidak ditemukan.`,
+    );
+    this.name = "NotFoundError";
+    this.ref = ref;
+  }
+}
+
 /** One machine that cannot be held, and why. */
 export interface UnavailableUnit {
   readonly serial: string;
@@ -57,17 +76,11 @@ export class UnitNotAvailableError extends Error {
  * different sentences, so collapsing them would lose a distinction a customer
  * hears.
  */
-export class HoldNotFoundError extends Error {
-  readonly ref: string | null;
-
+export class HoldNotFoundError extends NotFoundError {
   constructor(ref: string | null = null) {
-    super(
-      ref === null
-        ? "Tidak ada reservasi aktif."
-        : `Reservasi ${ref} tidak ditemukan.`,
-    );
+    super("Reservasi", ref);
+    if (ref === null) this.message = "Tidak ada reservasi aktif.";
     this.name = "HoldNotFoundError";
-    this.ref = ref;
   }
 }
 
