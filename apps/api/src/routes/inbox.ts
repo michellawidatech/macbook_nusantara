@@ -357,6 +357,53 @@ export function readHandoff(
  * refused and never offered. Optional so a test building the router alone
  * still gets an inbox.
  */
+/**
+ * The newest reply a PERSON sent in each thread (2026-12-04): typed in the POS
+ * (`staffTypedReply` — never the bot's holding line under a staff id), or sent
+ * from the shop's phone (an already-SENT outbox row, `payload.source =
+ * "phone"`, written by the webhook's echoes).
+ */
+async function humanRepliedAt(
+  db: PrismaClient,
+  froms: readonly string[],
+): Promise<Map<string, Date>> {
+  const out = new Map<string, Date>();
+  if (froms.length === 0) return out;
+  const keep = (from: string, at: Date) => {
+    const prev = out.get(from);
+    if (prev === undefined || prev < at) out.set(from, at);
+  };
+  const typed = await db.waMessage.findMany({
+    where: {
+      from: { in: [...froms] },
+      direction: "IN",
+      answeredByAgent: false,
+      answeredById: { not: null },
+      replyText: { not: null },
+      answeredAt: { not: null },
+    },
+    select: {
+      from: true,
+      replyText: true,
+      answeredByAgent: true,
+      answeredById: true,
+      answeredAt: true,
+      entities: true,
+    },
+  });
+  for (const m of typed) if (staffTypedReply(m)) keep(m.from, m.answeredAt!);
+  const phone = await db.$queryRaw<Array<{ to: string; at: Date }>>(Prisma.sql`
+    SELECT o."payload"->>'to' AS "to", MAX(o."sentAt") AS "at"
+      FROM "Outbox" o
+     WHERE o."status" = 'SENT'
+       AND o."payload"->>'source' = 'phone'
+       AND o."payload"->>'to' = ANY(${[...froms]}::text[])
+     GROUP BY 1
+  `);
+  for (const p of phone) if (p.at !== null) keep(p.to, p.at);
+  return out;
+}
+
 export function inboxRouter(
   db: PrismaClient,
   sent: InboxSentDeps | null = null,
@@ -417,8 +464,10 @@ export function inboxRouter(
 
   router.get("/waiting", async (req, res, next) => {
     try {
-      const rows = await db.$queryRaw<Array<{ from: string }>>(Prisma.sql`
-        SELECT m."from"
+      const flagged = await db.$queryRaw<
+        Array<{ from: string; lastWait: Date }>
+      >(Prisma.sql`
+        SELECT m."from", MAX(m."ts") AS "lastWait"
           FROM "WaMessage" m
           LEFT JOIN "WaThreadMemory" t ON t."from" = m."from"
          WHERE m."direction" = 'IN'
@@ -428,6 +477,20 @@ export function inboxRouter(
          GROUP BY m."from"
          ORDER BY MIN(m."ts") ASC
       `);
+      // Only what a PERSON has not answered (owner, 2026-12-04: "only display
+      // the notif if it has not been answered by human / from phone"). A
+      // colleague's reply — typed in the POS or sent from the shop's phone —
+      // at or after the customer's last waiting message ends the wait,
+      // whatever the bot's flag still says: the bot can hand a chat over a
+      // moment AFTER a colleague answered it on the phone.
+      const answered = await humanRepliedAt(
+        db,
+        flagged.map((r) => r.from),
+      );
+      const rows = flagged.filter((r) => {
+        const at = answered.get(r.from);
+        return at === undefined || at < r.lastWait;
+      });
       // NEW Instagram comments are waiting on a person too (2026-11-16):
       // counted apart, so the notice can say which, and added by the client.
       // Asked for by `?instagram=1`, so the answer a caller that never asks

@@ -45,6 +45,9 @@ beforeAll(async () => {
 });
 async function clean() {
   await db.waMessage.deleteMany({ where: { from: { startsWith: "ig:" } } });
+  await db.outbox.deleteMany({
+    where: { payload: { path: ["to"], string_starts_with: "ig:" } },
+  });
   await db.igContact.deleteMany({ where: { igsid: CUST } });
 }
 afterAll(async () => {
@@ -149,6 +152,105 @@ describe("igPollPass", () => {
     expect(
       await db.waMessage.count({ where: { from: { startsWith: "ig:" } } }),
     ).toBe(1);
+  });
+
+  // Owner, 2026-12-04: the "waiting for a person" notice must clear when a
+  // colleague answered from the PHONE — the Instagram app included, whose
+  // replies reach the POS only through this poll.
+  it("records a reply typed in the Instagram app as a phone reply, and the chat as answered", async () => {
+    await db.waMessage.create({
+      data: {
+        waMessageId: "ig:mid.w",
+        from: `ig:${CUST}`,
+        text: "ada air m2?",
+        msgType: "text",
+        ts: new Date("2026-12-01T03:39:00Z"),
+        direction: "IN",
+        status: "PERLU_STAF",
+        entities: {},
+        answeredByAgent: false,
+      },
+    });
+    const fetchImpl = meta([
+      {
+        id: "mid.app",
+        from: SHOP,
+        text: "Ada kak, mau lihat?",
+        at: "2026-12-01T03:39:30+0000",
+      },
+      {
+        id: "mid.w",
+        from: CUST,
+        text: "ada air m2?",
+        at: "2026-12-01T03:39:00+0000",
+      },
+    ]);
+    await igPollPass({
+      db,
+      logger,
+      instagram,
+      token: igTokenState(instagram),
+      state: { lastPollAt: 0, cursor: new Date("2026-12-01T03:38:00Z") },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      now: () => NOW,
+    });
+    const phone = await db.outbox.findFirst({
+      where: { providerMessageId: "mid.app" },
+    });
+    expect(phone).toMatchObject({ status: "SENT" });
+    expect(phone?.payload).toMatchObject({
+      to: `ig:${CUST}`,
+      source: "phone",
+      body: "Ada kak, mau lihat?",
+    });
+    const waited = await db.waMessage.findUnique({
+      where: { waMessageId: "ig:mid.w" },
+    });
+    expect(waited?.status).toBe("DIJAWAB_STAF");
+  });
+
+  it("does not take the POS's own Instagram reply for a phone reply", async () => {
+    await db.outbox.create({
+      data: {
+        kind: "IG_DM",
+        payload: { to: `ig:${CUST}`, body: "Halo kak, ada. Mau lihat foto?" },
+        status: "SENT",
+        attempts: 1,
+        nextAttemptAt: new Date("2026-12-01T03:39:20Z"),
+        createdAt: new Date("2026-12-01T03:39:20Z"),
+        sentAt: new Date("2026-12-01T03:39:21Z"),
+        providerMessageId: "mid.first-part",
+      },
+    });
+    // The second part of a split reply carries an id the outbox never saw.
+    const fetchImpl = meta([
+      {
+        id: "mid.second-part",
+        from: SHOP,
+        text: "Mau lihat foto?",
+        at: "2026-12-01T03:39:22+0000",
+      },
+      {
+        id: "mid.c",
+        from: CUST,
+        text: "ada air m2?",
+        at: "2026-12-01T03:39:00+0000",
+      },
+    ]);
+    await igPollPass({
+      db,
+      logger,
+      instagram,
+      token: igTokenState(instagram),
+      state: { lastPollAt: 0, cursor: new Date("2026-12-01T03:38:00Z") },
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      now: () => NOW,
+    });
+    expect(
+      await db.outbox.count({
+        where: { payload: { path: ["source"], equals: "phone" } },
+      }),
+    ).toBe(0);
   });
 
   it("waits the interval between polls, and does nothing without a token", async () => {
