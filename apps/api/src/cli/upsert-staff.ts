@@ -29,6 +29,8 @@ import { createInterface } from "node:readline/promises";
 import { db, disconnect, isServiceAccount } from "@nusantara/db";
 import { INITIAL_PASSWORD } from "@nusantara/domain";
 import { hashPassword } from "../auth/credentials.js";
+import { mirrorStaff } from "../auth/mirror.js";
+import { cliStores, setStoreAccess } from "./storeAccess.js";
 
 interface Args {
   readonly username: string;
@@ -43,6 +45,7 @@ interface Args {
 
 const USAGE = `usage: staff --username <name> [--name <full name>] [--role OWNER|STAFF] [--approve] [--finance] [--initial]
        staff --username <name> --audit on|off
+       staff --username <name> [--stores main,store2] [--home main|store2] [--manage-stores on|off]
        the password is read from stdin, unless --initial gives the account the
        shop's initial password (changed at the next sign-in). --audit alone
        only switches the chatbot audit (/audit) on or off for an existing
@@ -170,6 +173,13 @@ async function setAudit(argv: readonly string[]): Promise<boolean> {
 
 async function main(): Promise<void> {
   if (await setAudit(process.argv.slice(2))) return;
+  // Which stores an account may open (2026-12-04) — on its own, like --audit.
+  const stores = cliStores(db());
+  try {
+    if (await setStoreAccess(stores, process.argv.slice(2))) return;
+  } finally {
+    await stores.store2?.$disconnect();
+  }
   const args = parseArgs(process.argv.slice(2));
   const password = args.initial ? INITIAL_PASSWORD : await readPassword();
 
@@ -241,6 +251,14 @@ async function main(): Promise<void> {
 
     return row;
   });
+
+  // Copied into every other store's database, whose rows name staff.
+  const mirrorTo = cliStores(client);
+  try {
+    await mirrorStaff(client, mirrorTo, [staff.id]);
+  } finally {
+    await mirrorTo.store2?.$disconnect();
+  }
 
   console.log(
     `${existing === null ? "dibuat" : "diperbarui"}: ${staff.username} (${staff.id}) role=${staff.role} canApprove=${String(staff.canApprove)} canViewFinance=${String(staff.canViewFinance)}` +

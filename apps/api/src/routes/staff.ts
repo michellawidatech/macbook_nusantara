@@ -35,6 +35,7 @@ import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import {
   isServiceAccount,
+  STORES,
   SERVICE_ACCOUNT_USERNAMES,
   UNUSABLE_PASSWORD_HASH,
   type PrismaClient,
@@ -50,6 +51,7 @@ import { ApiError, notFound } from "../errors.js";
 import { hashPassword } from "../auth/credentials.js";
 import type { AuthenticatedStaff } from "../auth/middleware.js";
 import type { LoginLimiter } from "../auth/rateLimit.js";
+import { mirrorStaff } from "../auth/mirror.js";
 
 export interface StaffRouterDeps {
   /** The main store's database — where accounts live. */
@@ -66,6 +68,11 @@ export interface StaffRouterDeps {
 }
 
 const ROLES = ["OWNER", "STAFF"] as const;
+const STORE_KEYS = STORES.map((x) => x.key) as [StoreKey, ...StoreKey[]];
+const storesField = z
+  .array(z.enum(STORE_KEYS))
+  .min(1)
+  .transform((list) => STORE_KEYS.filter((k) => list.includes(k)));
 
 const createSchema = z.object({
   username: z
@@ -77,6 +84,8 @@ const createSchema = z.object({
   role: z.enum(ROLES).default("STAFF"),
   canApprove: z.boolean().optional(),
   canViewFinance: z.boolean().optional(),
+  homeStore: z.enum(STORE_KEYS).optional(),
+  stores: storesField.optional(),
 });
 
 const patchSchema = z
@@ -86,6 +95,8 @@ const patchSchema = z
     canApprove: z.boolean().optional(),
     canViewFinance: z.boolean().optional(),
     active: z.boolean().optional(),
+    homeStore: z.enum(STORE_KEYS).optional(),
+    stores: storesField.optional(),
   })
   .refine((p) => Object.keys(p).length > 0, "Tidak ada yang diubah.");
 
@@ -104,6 +115,8 @@ const LIST_SELECT = {
   lastLoginAt: true,
   createdAt: true,
   passwordHash: true,
+  homeStore: true,
+  stores: true,
 } as const;
 
 type ListedRow = {
@@ -118,6 +131,8 @@ type ListedRow = {
   lastLoginAt: Date | null;
   createdAt: Date;
   passwordHash: string;
+  homeStore: string;
+  stores: string[];
 };
 
 /**
@@ -137,6 +152,18 @@ function present(row: ListedRow) {
 
 export function staffRouter(deps: StaffRouterDeps): Router {
   const { db, logger, limiter, requireOwner } = deps;
+  const mirror = (id: string) => mirrorStaff(db, deps.stores, [id]);
+  // Who may open which store is Ersen's and Widatech's to change (owner,
+  // 2026-12-04) — `Staff.canManageStores`, not the OWNER role.
+  const storesFenced = () =>
+    new ApiError(
+      403,
+      "TOKO_DITOLAK",
+      "Hanya Ersen dan Widatech yang bisa mengubah akses toko.",
+      { field: "stores" },
+    );
+  const homeOutside = () =>
+    reject("Toko utama harus salah satu toko yang boleh dibuka.", "homeStore");
   const router = Router();
   router.use(requireOwner);
 
@@ -207,6 +234,21 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           next(approvalAdminOnly());
           return;
         }
+        const stores = parsed.data.stores ?? ["main"];
+        const homeStore = parsed.data.homeStore ?? stores[0]!;
+        if (
+          (parsed.data.stores !== undefined ||
+            parsed.data.homeStore !== undefined) &&
+          !(stores.length === 1 && stores[0] === "main") &&
+          !me.canManageStores
+        ) {
+          next(storesFenced());
+          return;
+        }
+        if (!stores.includes(homeStore)) {
+          next(homeOutside());
+          return;
+        }
         const passwordHash = await hashPassword(INITIAL_PASSWORD);
         const now = new Date();
         const created = await db.$transaction(async (tx) => {
@@ -224,6 +266,8 @@ export function staffRouter(deps: StaffRouterDeps): Router {
               passwordHash,
               mustChangePassword: true,
               createdAt: now,
+              homeStore,
+              stores,
             },
             select: LIST_SELECT,
           });
@@ -241,6 +285,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           });
           return row;
         });
+        await mirror(created.id);
         logger.info(
           { evt: "staff.created", ctx: { staffId: created.id, by: me.id } },
           "akun staf dibuat",
@@ -283,6 +328,20 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           return;
         }
 
+        const nextStores = patch.stores ?? target.stores;
+        const nextHome = patch.homeStore ?? target.homeStore;
+        const storesMove =
+          nextHome !== target.homeStore ||
+          nextStores.join(",") !== target.stores.join(",");
+        if (storesMove && !me.canManageStores) {
+          next(storesFenced());
+          return;
+        }
+        if (!nextStores.includes(nextHome)) {
+          next(homeOutside());
+          return;
+        }
+
         const demotes = patch.role === "STAFF" && target.role === "OWNER";
         const deactivates = patch.active === false && target.active;
         if (id === me.id && (demotes || deactivates)) {
@@ -320,6 +379,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           ...(patch.canApprove !== undefined
             ? { canApprove: patch.canApprove }
             : {}),
+          ...(storesMove ? { homeStore: nextHome, stores: nextStores } : {}),
         };
 
         const now = new Date();
@@ -351,6 +411,8 @@ export function staffRouter(deps: StaffRouterDeps): Router {
                 String(row.canViewFinance),
               ],
               ["active", String(target.active), String(row.active)],
+              ["homeStore", target.homeStore, row.homeStore],
+              ["stores", target.stores.join(","), row.stores.join(",")],
             ] as const
           ).filter(([, before, after]) => before !== after);
           for (const [field, before, after] of moved) {
@@ -374,6 +436,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           }
           return row;
         });
+        await mirror(id);
         res.json({ account: present(updated) });
       } catch (error) {
         next(error);
@@ -447,6 +510,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           return row;
         });
         limiter.clearUser(target.username);
+        await mirror(id);
         logger.info(
           { evt: "staff.password.reset", ctx: { staffId: id, by: me.id } },
           "kata sandi akun direset",

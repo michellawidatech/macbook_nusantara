@@ -16,6 +16,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { setStoreAccess } from "../src/cli/storeAccess.js";
 import { createLoginLimiter } from "../src/auth/rateLimit.js";
 
 const URL =
@@ -75,12 +76,21 @@ beforeEach(async () => {
   await Promise.all([empty(main), empty(store2)]);
   const passwordHash = await hashPassword(PASSWORD);
   const people = [
-    // Ersen: both stores, home Gading Serpong.
+    // Ersen: both stores, home Gading Serpong, may grant stores.
     {
       id: "s_ersen",
       username: "ersen",
       role: "OWNER" as const,
       stores: ["main", "store2"],
+      homeStore: "main",
+      canManageStores: true,
+    },
+    // Dina: an owner of Gading Serpong who may NOT grant stores.
+    {
+      id: "s_dina",
+      username: "dina",
+      role: "OWNER" as const,
+      stores: ["main"],
       homeStore: "main",
     },
     // A Gading Serpong cashier.
@@ -302,5 +312,145 @@ describe("a request goes to the session's store", () => {
       .set("Cookie", ersen.cookie)
       .set("X-Store", "store2");
     expect(ok.status).toBe(200);
+  });
+});
+
+describe("who may open which store", () => {
+  it("is changed only by an account that may manage stores", async () => {
+    const app = appWith(TWO);
+    const dina = await signIn(app, "dina");
+    const own = await request(app)
+      .patch("/api/staff/s_dina")
+      .set("Cookie", dina.cookie)
+      .send({ stores: ["main", "store2"] });
+    expect(own.status).toBe(403);
+    expect(own.body.error.code).toBe("TOKO_DITOLAK");
+    const other = await request(app)
+      .patch("/api/staff/s_kasir")
+      .set("Cookie", dina.cookie)
+      .send({ homeStore: "store2", stores: ["store2"] });
+    expect(other.status).toBe(403);
+    // Dina may still rename people — only stores are fenced off.
+    const rename = await request(app)
+      .patch("/api/staff/s_kasir")
+      .set("Cookie", dina.cookie)
+      .send({ name: "Kasir Satu" });
+    expect(rename.status).toBe(200);
+  });
+
+  it("lets Ersen move an account, and copies it into Pagedangan's database", async () => {
+    const app = appWith(TWO);
+    const ersen = await signIn(app, "ersen");
+    const res = await request(app)
+      .patch("/api/staff/s_kasir")
+      .set("Cookie", ersen.cookie)
+      .send({
+        homeStore: "store2",
+        stores: ["store2"],
+        name: "Kasir Pagedangan",
+      });
+    expect(res.status).toBe(200);
+    expect(res.body.account).toMatchObject({
+      homeStore: "store2",
+      stores: ["store2"],
+    });
+    const copy = await store2.staff.findUnique({ where: { id: "s_kasir" } });
+    expect(copy).toMatchObject({
+      name: "Kasir Pagedangan",
+      homeStore: "store2",
+    });
+  });
+
+  it("refuses a home store the account may not open", async () => {
+    const app = appWith(TWO);
+    const ersen = await signIn(app, "ersen");
+    const res = await request(app)
+      .patch("/api/staff/s_kasir")
+      .set("Cookie", ersen.cookie)
+      .send({ homeStore: "store2", stores: ["main"] });
+    expect(res.status).toBe(400);
+  });
+
+  it("creates a Pagedangan account in both databases", async () => {
+    const app = appWith(TWO);
+    const ersen = await signIn(app, "ersen");
+    const res = await request(app)
+      .post("/api/staff")
+      .set("Cookie", ersen.cookie)
+      .send({
+        username: "budi",
+        name: "Budi",
+        homeStore: "store2",
+        stores: ["store2"],
+      });
+    expect(res.status).toBe(201);
+    const id = res.body.account.id as string;
+    expect(await store2.staff.findUnique({ where: { id } })).toMatchObject({
+      username: "budi",
+      homeStore: "store2",
+    });
+    const budi = await main.staff.findUnique({ where: { id } });
+    expect(budi?.stores).toEqual(["store2"]);
+  });
+
+  it("copies a new Gading Serpong account into Pagedangan's database too", async () => {
+    const app = appWith(TWO);
+    const dina = await signIn(app, "dina");
+    const res = await request(app)
+      .post("/api/staff")
+      .set("Cookie", dina.cookie)
+      .send({ username: "sari", name: "Sari" });
+    expect(res.status).toBe(201);
+    expect(await store2.staff.count({ where: { username: "sari" } })).toBe(1);
+  });
+});
+
+describe("the staff command's store switches", () => {
+  it("gives an account both stores and the right to grant them, and copies it", async () => {
+    const changed = await setStoreAccess({ main, store2 }, [
+      "--username",
+      "dina",
+      "--stores",
+      "main,store2",
+      "--home",
+      "main",
+      "--manage-stores",
+      "on",
+    ]);
+    expect(changed).toBe(true);
+    const dina = await main.staff.findUnique({ where: { id: "s_dina" } });
+    expect(dina).toMatchObject({
+      stores: ["main", "store2"],
+      homeStore: "main",
+      canManageStores: true,
+    });
+    expect(
+      await main.auditLog.count({
+        where: { entityId: "s_dina", field: "stores" },
+      }),
+    ).toBe(1);
+    expect(
+      (await store2.staff.findUnique({ where: { id: "s_dina" } }))?.stores,
+    ).toEqual(["main", "store2"]);
+  });
+
+  it("does nothing without a store switch, and refuses a home outside the stores", async () => {
+    expect(
+      await setStoreAccess({ main, store2 }, [
+        "--username",
+        "dina",
+        "--initial",
+      ]),
+    ).toBe(false);
+    await expect(
+      setStoreAccess({ main, store2 }, [
+        "--username",
+        "dina",
+        "--stores",
+        "main",
+        "--home",
+        "store2",
+      ]),
+    ).rejects.toThrow();
   });
 });
