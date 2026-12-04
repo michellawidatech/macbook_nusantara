@@ -2610,34 +2610,28 @@ Decisions that outlived those documents:
     `setup-deploy-access --stage`), so the key a branch can reach cannot name
     the shop. Roles are cluster-wide, though: staging's owner password IS the
     shop's.
-- **A second shop, and staging retired — 2026-12-04.** *"An exact clone of
-  the POS (without chatbot) for this store, same hosting on mac mini and same
-  domain, but it is for a new store"*, then *"if there are fixes and features,
-  do to both"*, *"it will be dashboard.macbooknusantara.com"*, *"I think can
-  remove the staging"*, and same name and logo. `docs/dashboard.md` is the
-  runbook. ONE codebase and ONE release for both shops — never a fork:
-  - **`/opt/nusantara-dashboard`**, API `:4001`, Caddy `:8081` (staging's),
-    launchd `local.nusantara-dashboard.{api,caddy,backup}`, database
-    `nusantara_pos_dashboard`, `APP_ENV=dashboard` (`packages/db`
-    environment.ts — `stage` is gone from it and now refused).
-  - **`CHATBOT=off`** in its api.env → `ApiConfig.chatbot` → `chatbot: false`
-    on every staff answer (login, `/me`, password) → `hasChatbot(staff)` in
-    the web app hides the Chatbot section, the Chat tab, the bell, the health
-    notice and the audit, and `/chat` redirects. Absent means ON, so an older
-    API reads as the shop. No worker/webhook/gateway for it: `ops/run` refuses
-    them off `prod`, the installer never loads them.
-  - **The deploy:** `deploy-dashboard` runs after `deploy` on the same tag, in
-    the `prod` environment (prod's Tailscale identity and owner password; the
-    owner URL is prod's with the database renamed) with its OWN key,
-    `DASHBOARD_DEPLOY_SSH_KEY`, pinned to `nusantara-deploy --dashboard`.
-    Installer **4**; `refresh` and `--stage` are gone.
-  - **Its data** began as a copy of the shop's, emptied by
-    `ops/reset-transactions` (`setup-dashboard` does both, ONCE — an existing
-    database is never copied over). `ops/backup` and `reset-transactions` now
-    find their install from where they sit and their database from its
-    common.env, so each shop dumps its own.
-  - ⚠️ A migration now runs on two databases that diverge from 2026-12-04 —
-    one that backfills from the shop's data must still hold on the second.
+- **Two stores in one POS, and staging retired — 2026-12-04.** *"This is a
+  major change. So I need this to be just 1 web … when we click the Macbook
+  Nusantara logo in the top left, they can choose the store (drop down), no
+  need different subdomain"*; *"when they login we must automatically map that
+  account to the appropriate store"*; option A, one app and two databases.
+  Gading Serpong (`main`, `DATABASE_URL`) and Pagedangan (`store2`,
+  `STORE2_DATABASE_URL`, `nusantara_pos_store2`, no chatbot). `docs/stores.md`
+  is the runbook, the spec is `docs/superpowers/specs/2026-12-04-store-switcher-design.md`.
+  The same day's `dashboard.macbooknusantara.com` second install was built,
+  deployed, never published, and removed.
+  - Accounts and sessions live ONLY in the main database (`Staff.homeStore`,
+    `stores`, `canManageStores`; `StaffSession.store`). `createApp` builds the
+    business routers once per store; chatbot routers exist only for `main`.
+  - Every account write copies the row into Pagedangan's database
+    (`auth/mirror.ts`) — its rows name staff by FK. Never `defaultLocationId`.
+  - The web app sends `X-Store`; a mismatch is 409 `TOKO_BERUBAH`. Drafts are
+    keyed per store (`draftKey`), Gading Serpong's keys unchanged.
+  - ⚠️ A migration runs on BOTH databases, which diverge from 2026-12-04 —
+    one that backfills from the shop's data must still hold on Pagedangan's.
+  - ⚠️ Per-store permissions do not exist: role, approve and finance are per
+    account and apply in every store it may open (owner: Pagedangan has staff
+    only for now).
 - **Four asks, 2026-10-08.**
   - **The till's catalogue is one row per variant AND grade** — *"per row is
     per unit with same grade and same spec, then the grade is on the left
@@ -5005,13 +4999,10 @@ there is the comment/DM ingest this build has not written yet.
   commit to the Mac mini (`docs/deploy-pipeline.md`). `v2026.09.18` itself is
   taken (a failed run at `f6f5f3c`). Rollback in seconds, on the Mac mini:
   `sudo /usr/local/libexec/nusantara-deploy rollback`
-- The same tag deploys the SECOND SHOP right after
-  (`dashboard.macbooknusantara.com`, `docs/dashboard.md`); its rollback is
-  `sudo /usr/local/libexec/nusantara-deploy --dashboard rollback`. There is
-  no staging any more (retired 2026-12-04).
+- A tag deploys both stores (`docs/stores.md`); there is no staging any more
+  (retired 2026-12-04).
 - Ports: web 3000, api 4000, webhook 3001, wa-gateway 3002 (loopback), monitor
-  4100; on the Mac mini, the second shop's api 4001 and Caddy 8081 beside the
-  shop's 4000 and 8080
+  4100; on the Mac mini, api 4000 and Caddy 8080
 - Database: `nusantara_pos_rebuild` on `localhost:5432`, role `nusantara`
 - Meta: App ID `2157052578394015`, WABA `1701973881546032`,
   `PHONE_NUMBER_ID` `1200651716467039`, Graph **v25.0** (one constant, both

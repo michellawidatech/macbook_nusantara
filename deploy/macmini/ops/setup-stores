@@ -1,0 +1,124 @@
+#!/bin/zsh
+# Two stores in one install (2026-12-04, docs/stores.md) — the one-time part on
+# the Mac mini, as an admin, BEFORE the first release that has stores:
+#
+#   sudo zsh setup-stores
+#
+# from a directory holding this script and nusantara-deploy side by side.
+#
+#   1. retires the same day's dashboard install — its three launchd jobs, their
+#      plists, /opt/nusantara-dashboard (its backups are kept, moved under
+#      /opt/nusantara/backups/pre-store2);
+#   2. renames its database nusantara_pos_dashboard → nusantara_pos_store2
+#      (Pagedangan's; data untouched);
+#   3. adds STORE2_DATABASE_URL to /opt/nusantara/etc/common.env — prod's
+#      DATABASE_URL with the database renamed, so no password is typed — and a
+#      pgpass line for it if pgpass names databases;
+#   4. installs installer 5 and drops the retired `--dashboard` / `--stage`
+#      deploy keys.
+#
+# Re-runnable: each step checks first and keeps what is already done. Gading
+# Serpong's install, database and services are read, never changed, except
+# common.env and pgpass gaining their Pagedangan lines.
+setopt err_exit no_unset pipe_fail
+umask 022
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+shop=/opt/nusantara
+old=/opt/nusantara-dashboard
+daemons=/Library/LaunchDaemons
+pgdata=/opt/homebrew/var/postgresql@16
+pgbin=/opt/homebrew/opt/postgresql@16/bin
+installer=/usr/local/libexec/nusantara-deploy
+keys=/var/nusantara-deploy/.ssh/authorized_keys
+here=${0:A:h}
+
+die() { print -u2 -- "✗ setup-stores: $*"; exit 1 }
+say() { print -r -- "$*" }
+
+(( EUID == 0 )) || die "run it with sudo"
+[[ -f $here/nusantara-deploy ]] || die "nusantara-deploy must sit next to this script"
+zsh -n $here/nusantara-deploy || die "$here/nusantara-deploy does not parse"
+[[ -r $shop/etc/common.env ]] || die "$shop/etc/common.env is missing"
+pg_owner=$(stat -f %Su $pgdata 2>/dev/null) || die "cannot read $pgdata — is PostgreSQL there?"
+[[ -n $pg_owner && $pg_owner != root ]] || die "cannot tell who runs PostgreSQL ($pgdata)"
+
+as_pg() {
+  local tool=$1
+  shift
+  (cd / && sudo -u $pg_owner $pgbin/$tool --host=/tmp "$@")
+}
+db_exists() {
+  [[ $(as_pg psql -X -tA --dbname=postgres -c "select 1 from pg_database where datname = '$1'") == 1 ]]
+}
+
+# 1. The dashboard install goes.
+for svc in api caddy backup; do
+  if launchctl print system/local.nusantara-dashboard.$svc >/dev/null 2>&1; then
+    launchctl bootout system/local.nusantara-dashboard.$svc 2>/dev/null || true
+    say "✓ stopped local.nusantara-dashboard.$svc"
+  fi
+  if [[ -e $daemons/local.nusantara-dashboard.$svc.plist ]]; then
+    rm -f $daemons/local.nusantara-dashboard.$svc.plist
+    say "✓ removed local.nusantara-dashboard.$svc.plist"
+  fi
+done
+if [[ -d $old ]]; then
+  if [[ -d $old/backups ]] && [[ -n $(ls -A $old/backups 2>/dev/null) ]]; then
+    mkdir -p $shop/backups/pre-store2
+    mv $old/backups/* $shop/backups/pre-store2/
+    chown -R _nusantara:staff $shop/backups/pre-store2
+    say "✓ kept the dashboard's backups in $shop/backups/pre-store2"
+  fi
+  rm -rf $old
+  say "✓ removed $old"
+fi
+
+# 2. Pagedangan's database, by its name.
+if db_exists nusantara_pos_store2; then
+  say "  nusantara_pos_store2 already exists — kept"
+elif db_exists nusantara_pos_dashboard; then
+  sleep 2   # the dashboard's API, just told to stop
+  as_pg psql -X -q -v ON_ERROR_STOP=1 --dbname=postgres \
+    -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'nusantara_pos_dashboard' AND pid <> pg_backend_pid()" \
+    -c 'ALTER DATABASE "nusantara_pos_dashboard" RENAME TO "nusantara_pos_store2"' >/dev/null
+  say "✓ renamed nusantara_pos_dashboard → nusantara_pos_store2"
+else
+  die "neither nusantara_pos_store2 nor nusantara_pos_dashboard exists — Pagedangan has no database"
+fi
+
+# 3. The API's way to it.
+env=$shop/etc/common.env
+if grep -q '^STORE2_DATABASE_URL=' $env; then
+  say "  STORE2_DATABASE_URL is already in common.env — kept"
+else
+  line=$(grep '^DATABASE_URL=' $env | head -n 1)
+  [[ $line == *'/nusantara_pos_prod'* ]] || die "common.env's DATABASE_URL does not name nusantara_pos_prod"
+  print -r -- "
+# Pagedangan, the second store (2026-12-04, docs/stores.md): the same login,
+# its own database.
+${${line/#DATABASE_URL=/STORE2_DATABASE_URL=}//nusantara_pos_prod/nusantara_pos_store2}" >>$env
+  say "✓ STORE2_DATABASE_URL in common.env"
+fi
+pgpass=$shop/etc/pgpass
+if [[ -r $pgpass ]] && grep -q ':nusantara_pos_prod:' $pgpass && ! grep -q ':nusantara_pos_store2:' $pgpass; then
+  grep ':nusantara_pos_prod:' $pgpass | sed 's/:nusantara_pos_prod:/:nusantara_pos_store2:/' >>$pgpass
+  say "✓ a pgpass line for nusantara_pos_store2"
+fi
+chown _nusantara:staff $env
+chmod 600 $env
+[[ -e $pgpass ]] && chmod 600 $pgpass
+
+# 4. Installer 5, and one deploy key.
+install -m 755 -o root -g wheel $here/nusantara-deploy $installer
+say "✓ installer $(sed -n 's/^INSTALLER_VERSION=//p' $installer | head -n 1)"
+if [[ -r $keys ]] && grep -q 'nusantara-deploy --' $keys; then
+  grep -v 'nusantara-deploy --' $keys | grep -v -E '^# GitHub Actions deploy key \((stage|dashboard)\)' >$keys.next || true
+  chown nusantara-deploy:staff $keys.next
+  chmod 600 $keys.next
+  mv -f $keys.next $keys
+  say "✓ dropped the retired deploy keys"
+fi
+
+say "
+Done on the Mac mini. Next: tag the release (docs/stores.md)."

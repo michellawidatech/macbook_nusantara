@@ -7,10 +7,9 @@
 #   sudo -u _nusantara /opt/nusantara/current/ops/reset-transactions --dry-run
 #   sudo -u _nusantara /opt/nusantara/current/ops/reset-transactions
 #
-# The second shop's (docs/dashboard.md) — its database began as a copy of the
-# shop's, and setup-dashboard runs this once to leave only the master data:
+# Pagedangan's (docs/stores.md) — its database began as a copy of the shop's:
 #
-#   sudo -u _nusantara /opt/nusantara-dashboard/current/ops/reset-transactions
+#   sudo -u _nusantara env NUSANTARA_DB=nusantara_pos_store2 /opt/nusantara/current/ops/reset-transactions
 #
 # The install is the one this script sits in (as ops/run finds it), and the
 # database the one that install's common.env names; NUSANTARA_HOME and
@@ -95,8 +94,7 @@ counts | column -t
 (( dry )) && { print "\n--dry-run: nothing changed."; exit 0 }
 
 print "\nBacking up first…"
-# The backup beside this script: before the dashboard's first deploy there is
-# no $home/current to find one in.
+# The backup beside this script, from the same release.
 zsh ${0:A:h}/backup before-reset
 
 print

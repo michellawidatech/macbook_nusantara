@@ -252,13 +252,12 @@ sudo grep auth.login.failed /opt/nusantara/logs/api.log | tail -1
 The `ip` must be the phone's carrier address, not `127.0.0.1` — otherwise
 every visitor shares one throttle bucket (step 6).
 
-## The second shop
+## The second store
 
-`dashboard.macbooknusantara.com` is a second route on the same tunnel, to
-`127.0.0.1:8081` — the second shop's own Caddy, behind a copy of the shop's
-gate (`docs/dashboard.md`). It replaced staging's `staging-pos` route on
-2026-12-04. One level deep, deliberately: the zone's free certificate is
-`*.macbooknusantara.com`, and `x.pos.…` would be refused by every browser.
+Pagedangan is served from this same address — the store dropdown under the
+logo (docs/stores.md). There is no second route: `staging-pos` and the
+never-published `dashboard.` route were retired on 2026-12-04; remove
+`staging-pos` from the tunnel's routes if it is still listed.
 
 ## What stays as it was
 

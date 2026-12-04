@@ -84,7 +84,7 @@ export function main(): void {
   };
 
   // Is the chatbot working? Checked every 2 minutes on the shop's own API
-  // only — the second shop (APP_ENV=dashboard) has no chatbot to watch.
+  // only, and for Gading Serpong only — Pagedangan has no chatbot.
   if (process.env["APP_ENV"] === "prod" && config.waGateway) {
     startChatHealthMonitor(client, { gateway: config.waGateway, logger });
   }

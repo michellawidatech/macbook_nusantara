@@ -28,12 +28,11 @@ the command line says: the deploy key has a forced command, so the job cannot
 open a shell there, and the script accepts four verbs — `status`, `backup`,
 `install` and `rollback` — and nothing else.
 
-**The second shop rides the same tag** (2026-12-04, `docs/dashboard.md`):
-after `deploy`, the `deploy-dashboard` job hands the SAME release to the same
-installer through a second key, `DASHBOARD_DEPLOY_SSH_KEY`, pinned to
-`nusantara-deploy --dashboard`, which acts on `/opt/nusantara-dashboard` and
-nothing else. Installer 4 is the one that knows it; staging (installer 2–3,
-`--stage`, 2026-10-06) is gone.
+**Both stores, one deploy** (2026-12-04, `docs/stores.md`): Gading Serpong
+and Pagedangan are two databases of the one install, so `deploy` backs up,
+migrates and verifies `nusantara_pos_prod` AND `nusantara_pos_store2` before
+it switches any code. Installer 5; staging (`--stage`) and the same day's
+`--dashboard` install are gone, and so is their key.
 
 ## Why it has this shape
 
@@ -231,4 +230,4 @@ once no deployed code reads the old shape.
 | `deploy/macmini/ops/setup-deploy-access` | the one-time setup on the Mac mini |
 | `deploy/macmini/ops/run` | exports `NUSANTARA_RELEASE`, which `/api/health` reports |
 | `deploy/macmini/ops/backup` | takes the `predeploy-<version>` label |
-| `docs/dashboard.md` | the `deploy-dashboard` job, `--dashboard` and `setup-dashboard` |
+| `docs/stores.md` | both stores' databases in `deploy`, `setup-stores`, the rollback guard |
