@@ -7,6 +7,7 @@ import { AppLayout } from "./layouts/AppLayout.js";
 import { hasChatbot, useSession, watchSession } from "./lib/session.js";
 import { LoginPage } from "./routes/LoginPage.js";
 import { ChangePasswordPage } from "./routes/ChangePasswordPage.js";
+import { StoreMovedPage } from "./routes/StoreMovedPage.js";
 import { PAGE_ROUTES } from "./pages.js";
 import { isChatbotPath, isFinancePath } from "./layouts/navigation.js";
 import { FinanceLocked } from "./routes/finance/FinanceLocked.js";
@@ -36,6 +37,11 @@ export function App() {
   // the address says (owner ask 2026-09-18). The API refuses the rest anyway.
   if (staff.mustChangePassword) {
     return <ChangePasswordPage staff={staff} />;
+  }
+  // This tab was loaded for the other store (2026-12-04): nothing more is
+  // saved from it until it is loaded again.
+  if (staff.storeMoved === true) {
+    return <StoreMovedPage />;
   }
   return (
     <Routes>

@@ -24,6 +24,9 @@ export interface StaffAccount {
   readonly createdAt: string;
   /** False: the account has no password at all and cannot sign in yet. */
   readonly hasPassword: boolean;
+  /** Where it signs in to, and every store it may open (2026-12-04). Absent from an older API. */
+  readonly homeStore?: string;
+  readonly stores?: readonly string[];
 }
 
 export const staffAccountsKey = ["staff", "accounts"] as const;
@@ -53,6 +56,8 @@ export function useCreateAccount() {
       role: "OWNER" | "STAFF";
       canApprove: boolean;
       canViewFinance: boolean;
+      homeStore?: string;
+      stores?: string[];
     }) =>
       api<{ account: StaffAccount }>("/api/staff", {
         method: "POST",
@@ -73,6 +78,8 @@ export function useUpdateAccount() {
       canApprove?: boolean;
       canViewFinance?: boolean;
       active?: boolean;
+      homeStore?: string;
+      stores?: string[];
     }) =>
       api<{ account: StaffAccount }>(`/api/staff/${encodeURIComponent(id)}`, {
         method: "PATCH",

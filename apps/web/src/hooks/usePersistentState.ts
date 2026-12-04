@@ -55,6 +55,7 @@
  * 2026-10-21) — has to be able to say "this will not survive a refresh"
  * rather than let the refresh say it.
  */
+import { activeStoreKey } from "../lib/api.js";
 import {
   useCallback,
   useEffect,
@@ -63,9 +64,17 @@ import {
   type SetStateAction,
 } from "react";
 
-/** Where a page keeps work in progress. One prefix, so it can be found. */
+/**
+ * Where a page keeps work in progress. One prefix, so it can be found — and,
+ * since 2026-12-04, one per store: Pagedangan's drafts carry `store2:`, so a
+ * basket started in one store is never offered in the other. Gading
+ * Serpong's keys are unchanged, so the drafts saved before stores existed are
+ * still found.
+ */
 export function draftKey(name: string): string {
-  return `nusantara.draft.${name}`;
+  const store = activeStoreKey();
+  const scope = store === undefined || store === "main" ? "" : `${store}:`;
+  return `nusantara.draft.${scope}${name}`;
 }
 
 function read<T>(

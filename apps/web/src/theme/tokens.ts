@@ -92,16 +92,18 @@ export const LAYOUT = {
    */
   headerHeight: 56,
   /**
-   * 224px expanded sider.
+   * 248px expanded sider.
    *
    * Was 208 — Ant Design Pro's width — until the brand mark landed beside the
    * product name on 2026-08-26 and left 125px for a wordmark that needs 153.
    * The extra 16px also un-truncates the longest nav leaf, "Inventory & Stock
    * Movement", which had been rendering as "Inventory & Stock…" since the
    * merge. `--nusantara-content-left` is published from this constant, so the
-   * footer toolbar follows it without being told.
+   * footer toolbar follows it without being told. 248 since 2026-12-04: the
+   * collapse button had come to share the brand row and the wordmark was cut
+   * to "Macbook N…" again; the store's location now sits under it.
    */
-  siderWidth: 224,
+  siderWidth: 248,
   /** 48px collapsed sider — icons only, matching Pro. */
   siderCollapsedWidth: 48,
   /** The sticky submit bar on long forms. */

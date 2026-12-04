@@ -36,6 +36,7 @@ import {
 } from "antd";
 import {
   CheckOutlined,
+  DownOutlined,
   DesktopOutlined,
   AuditOutlined,
   LogoutOutlined,
@@ -72,7 +73,12 @@ import {
   Z,
 } from "../theme/tokens";
 import { navTheme } from "../theme/theme";
-import { hasChatbot, useLogout, type Staff } from "../lib/session.js";
+import {
+  hasChatbot,
+  useLogout,
+  useSwitchStore,
+  type Staff,
+} from "../lib/session.js";
 import { LANGUAGES } from "../i18n/catalogue.js";
 import { useLanguage } from "../i18n/useLanguage.js";
 import { useColorScheme } from "../theme/useColorScheme";
@@ -238,31 +244,86 @@ export function AppLayout({ staff }: { staff: Staff }) {
     [t, staff],
   );
 
-  const brand = (
-    <Flex align="center" gap={SPACE.sm} style={{ minWidth: 0 }}>
-      {/* The mark carries its own green tile, which is what lets gold appear
-          on a light sidebar at all — see BrandMark. */}
-      <BrandMark size={24} />
-      {/*
-       * White, since the column went dark green (2026-09-01).
-       *
-       * The note this replaces was about the same problem read the other way
-       * round: on the old pale sider the wordmark was `colorPrimary` and
-       * measured 3.1:1, so it was changed to body text. Body text on
-       * `BRAND_DEEP` is 1.4:1 — worse — so the fix moves with the ground.
-       * White here is 12.6:1, and the mark beside it still carries the brand.
-       */}
+  /*
+   * The brand: "Macbook Nusantara", and under it the store this session is
+   * in (owner, 2026-12-04) — Gading Serpong or Pagedangan. In full: the
+   * wordmark used to be cut to "Macbook N…" once the collapse button shared
+   * its row; the sider is 248px and the wordmark 14px so it fits.
+   *
+   * White text, since the column went dark green (2026-09-01): body text on
+   * `BRAND_DEEP` is 1.4:1, white is 12.6:1.
+   */
+  const stores = staff.stores ?? [];
+  const multiStore = stores.length > 1;
+  const switchStore = useSwitchStore();
+  const brandText = (
+    <Flex vertical style={{ minWidth: 0, lineHeight: 1.2 }}>
       <Typography.Text
-        ellipsis
         style={{
-          fontSize: TYPE.lg,
+          fontSize: TYPE.md,
           fontWeight: WEIGHT.strong,
           color: NAV.textStrong,
+          whiteSpace: "nowrap",
         }}
       >
         {t("app.name", "Macbook Nusantara")}
       </Typography.Text>
+      {staff.store !== undefined && (
+        <Typography.Text
+          style={{ fontSize: TYPE.sm, color: NAV.text, whiteSpace: "nowrap" }}
+        >
+          {staff.store.name}
+          {multiStore && (
+            <DownOutlined style={{ fontSize: 10, marginInlineStart: 4 }} />
+          )}
+        </Typography.Text>
+      )}
     </Flex>
+  );
+  const brandBody = (
+    <Flex align="center" gap={SPACE.sm} style={{ minWidth: 0 }}>
+      {/* The mark carries its own green tile — see BrandMark. */}
+      <BrandMark size={24} />
+      {brandText}
+    </Flex>
+  );
+  // An account allowed into both stores switches from the brand itself.
+  const brand = multiStore ? (
+    <Dropdown
+      trigger={["click"]}
+      menu={{
+        selectable: true,
+        selectedKeys: staff.store ? [staff.store.key] : [],
+        items: stores.map((s) => ({
+          key: s.key,
+          label: s.name,
+          icon:
+            s.key === staff.store?.key ? (
+              <CheckOutlined />
+            ) : (
+              <span style={{ width: 14, display: "inline-block" }} />
+            ),
+        })),
+        onClick: ({ key }) => {
+          if (key !== staff.store?.key) switchStore.mutate(key);
+        },
+      }}
+    >
+      <button
+        type="button"
+        aria-label={t("store.switch", "Switch store")}
+        style={{
+          all: "unset",
+          cursor: "pointer",
+          minWidth: 0,
+          display: "flex",
+        }}
+      >
+        {brandBody}
+      </button>
+    </Dropdown>
+  ) : (
+    brandBody
   );
 
   /**

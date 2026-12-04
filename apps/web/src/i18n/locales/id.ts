@@ -113,6 +113,14 @@ export const id: Record<string, string> = {
 
   // ── Shell ─────────────────────────────────────────────────────────────────
   "app.name": "Macbook Nusantara",
+  "store.switch": "Ganti toko",
+  "store.moved.title": "Tab ini masih di toko lain",
+  "store.moved.body":
+    "Anda mengganti toko di tab lain. Muat ulang untuk lanjut di toko yang sedang dibuka — tidak ada yang tersimpan dari tab ini ke toko yang salah.",
+  "store.moved.reload": "Muat ulang",
+  "staff.store": "Toko",
+  "staff.storeOf": "Toko {{name}}",
+  "staff.storeBoth": "Kedua toko (utama {{home}})",
   "nav.open": "Buka navigasi",
   "account.menu": "Menu akun",
   // Unqualified "Bahasa" means "language" in Indonesian.

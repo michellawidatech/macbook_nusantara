@@ -18,7 +18,13 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import { api, ApiRequestError, onApiRefusal } from "./api.js";
+import {
+  api,
+  ApiRequestError,
+  onApiRefusal,
+  activeStoreKey,
+  setActiveStore,
+} from "./api.js";
 
 export interface Staff {
   readonly id: string;
@@ -39,12 +45,63 @@ export interface Staff {
   /** On a password somebody else chose: may do nothing but choose a new one. */
   readonly mustChangePassword: boolean;
   /**
-   * Whether this INSTALL has a chatbot (2026-12-04) — the same for everybody
-   * signed in to it. The second shop (dashboard.macbooknusantara.com) runs
-   * with it off, and every chatbot screen, tab, bell and notice is hidden.
-   * Absent from an older API's answer, which reads as on.
+   * Whether the CURRENT STORE has a chatbot (2026-12-04): Gading Serpong does,
+   * Pagedangan does not, and every chatbot screen, tab, bell and notice is
+   * hidden there. Absent from an older API's answer, which reads as on.
    */
   readonly chatbot?: boolean;
+  /** The store this session is in — its location, shown under the brand. */
+  readonly store?: StoreRef;
+  /** Every store this account may open here. More than one: a dropdown. */
+  readonly stores?: readonly StoreRef[];
+  /** May change who may open which store — Ersen and Widatech (2026-12-04). */
+  readonly canManageStores?: boolean;
+  /** Client-side only: this tab was loaded for another store than the session is on now. */
+  readonly storeMoved?: boolean;
+}
+
+export interface StoreRef {
+  readonly key: string;
+  readonly name: string;
+}
+
+/**
+ * Remember which store this tab belongs to; every request then says so. A
+ * tab keeps the store it was loaded for: when the session has since moved to
+ * another (a switch in another tab), the answer says `storeMoved` and the app
+ * asks for a reload instead of quietly carrying on in the other store.
+ */
+function adopt(staff: Staff | null): Staff | null {
+  const mine = activeStoreKey();
+  const theirs = staff?.store?.key;
+  if (
+    staff !== null &&
+    mine !== undefined &&
+    theirs !== undefined &&
+    mine !== theirs
+  ) {
+    return { ...staff, storeMoved: true };
+  }
+  setActiveStore(theirs);
+  return staff;
+}
+
+/**
+ * Switch the session to another store, then load the page afresh: the
+ * snapshot, open tabs and every cache in memory belong to the old store —
+ * the same reason signing out reloads.
+ */
+export function useSwitchStore() {
+  return useMutation({
+    mutationFn: (store: string) =>
+      api<{ staff: Staff }>("/api/auth/store", {
+        method: "POST",
+        body: { store },
+      }),
+    onSuccess: () => {
+      window.location.assign("/");
+    },
+  });
 }
 
 /** Whether this install has a chatbot at all. Absent means on. */
@@ -60,7 +117,7 @@ export function useSession() {
     queryFn: async () => {
       try {
         const { staff } = await api<{ staff: Staff }>("/api/auth/me");
-        return staff;
+        return adopt(staff);
       } catch (e) {
         // Not signed in is an answer, not a failure: it must not retry or
         // surface as an error screen.
@@ -86,6 +143,10 @@ export function useSession() {
 export function watchSession(qc: QueryClient): () => void {
   return onApiRefusal((status, code) => {
     if (status === 401) qc.setQueryData(sessionKey, null);
+    else if (code === "TOKO_BERUBAH")
+      qc.setQueryData<Staff | null>(sessionKey, (s) =>
+        s ? { ...s, storeMoved: true } : s,
+      );
     else if (code === "GANTI_SANDI")
       qc.setQueryData<Staff | null>(sessionKey, (s) =>
         s ? { ...s, mustChangePassword: true } : s,
@@ -100,7 +161,7 @@ export function useLogin() {
       api<{ staff: Staff }>("/api/auth/login", { method: "POST", body: input }),
     onSuccess: ({ staff }) => {
       // Seed the cache so the shell renders without a second round trip.
-      qc.setQueryData(sessionKey, staff);
+      qc.setQueryData(sessionKey, adopt(staff));
     },
   });
 }
@@ -118,7 +179,7 @@ export function useChangePassword() {
         body: input,
       }),
     onSuccess: ({ staff }) => {
-      qc.setQueryData(sessionKey, staff);
+      qc.setQueryData(sessionKey, adopt(staff));
     },
   });
 }
