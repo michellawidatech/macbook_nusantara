@@ -15,6 +15,7 @@ import {
   type SingletonName,
 } from "@nusantara/store";
 import type { PrismaClient, Tx } from "../client.js";
+import { CHATBOT_STORE, isStoreKey } from "../stores.js";
 import { adapterOf } from "./adapters/index.js";
 import {
   projectActivePersona,
@@ -23,6 +24,7 @@ import {
   projectSettings,
 } from "./adapters/singletons.js";
 import type { ProjectContext } from "./context.js";
+import { visibleIn } from "./scope.js";
 
 /** Rows that changed, in wire form. `removed` are keys whose row no longer projects. */
 export interface StoreDelta {
@@ -54,15 +56,41 @@ export async function projectSingleton(
     case "settings":
       return z.encode(
         serverSchemas.singletons.settings,
-        await projectSettings(tx),
+        await projectSettings(tx, ctx.store),
       );
     case "appleDbHidden":
       return projectAppleDbHidden(tx);
     case "myWarehouseId":
       return projectMyWarehouse(tx, ctx);
     case "activePersonaId":
-      return projectActivePersona(tx);
+      // The chatbot is Gading Serpong's alone.
+      return ctx.store === CHATBOT_STORE ? projectActivePersona(tx) : "";
   }
+}
+
+/**
+ * A context a caller built without a store would project every store's rows:
+ * a `where` with `storeId: undefined` filters nothing. Refused outright.
+ */
+export function assertStoreContext(ctx: { readonly store: unknown }): void {
+  if (typeof ctx.store !== "string" || !isStoreKey(ctx.store)) {
+    throw new Error(`store: no store in the context (${String(ctx.store)})`);
+  }
+}
+
+/**
+ * A collection's rows in the context's store — none at all for one the store
+ * does not have (the chatbot's, outside Gading Serpong), without asking its
+ * adapter.
+ */
+async function projectCollection(
+  tx: Tx,
+  ctx: ProjectContext,
+  name: CollectionName,
+  keys?: readonly string[],
+): Promise<unknown[]> {
+  if (!visibleIn(ctx.store, name)) return [];
+  return adapterOf(name).project(tx, ctx, keys);
 }
 
 /** The rows behind these keys, plus the order of any ordered collection touched. */
@@ -78,14 +106,13 @@ export async function projectDelta(
   for (const name of COLLECTION_NAMES) {
     const keys = touched.get(name);
     if (keys === undefined || keys.size === 0) continue;
-    const adapter = adapterOf(name);
-    const found = await adapter.project(tx, ctx, [...keys]);
+    const found = await projectCollection(tx, ctx, name, [...keys]);
     const present = new Set(found.map((r) => keyOf(name, r as unknown as Row)));
     rows[name] = found.map((r) => encodeRow(name, r));
     const gone = [...keys].filter((k) => !present.has(k));
     if (gone.length > 0) removed[name] = gone;
     if (COLLECTIONS[name].ordered) {
-      order[name] = (await adapter.project(tx, ctx)).map((r) =>
+      order[name] = (await projectCollection(tx, ctx, name)).map((r) =>
         keyOf(name, r as unknown as Row),
       );
     }
@@ -101,6 +128,7 @@ export async function snapshotStore(
   db: PrismaClient,
   ctx: ProjectContext,
 ): Promise<{ cursor: string; db: Record<string, unknown> }> {
+  assertStoreContext(ctx);
   return db.$transaction(
     async (tx) => {
       // The cursor BEFORE reading: a change committed while this runs is sent
@@ -108,7 +136,7 @@ export async function snapshotStore(
       const cursor = await currentCursor(tx);
       const out: Record<string, unknown> = {};
       for (const name of COLLECTION_NAMES) {
-        const rows = await adapterOf(name).project(tx, ctx);
+        const rows = await projectCollection(tx, ctx, name);
         out[name] = rows.map((r) => encodeRow(name, r));
       }
       for (const name of SINGLETON_NAMES) {

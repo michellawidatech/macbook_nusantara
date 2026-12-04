@@ -21,6 +21,7 @@
  */
 import { Router } from "express";
 import {
+  MAIN_STORE,
   StoreConflictError,
   StoreValidationError,
   commitStore,
@@ -59,7 +60,10 @@ export function storeRouter(db: PrismaClient): Router {
     try {
       const staff = req.staff;
       if (!staff) throw unauthenticated();
-      const snapshot = await snapshotStore(db, { staffId: staff.id });
+      const snapshot = await snapshotStore(db, {
+        staffId: staff.id,
+        store: MAIN_STORE, // store: Task 6
+      });
       res.set("Cache-Control", "no-store");
       res.json({ ...snapshot, db: scopeSnapshot(staff, snapshot.db) });
     } catch (e) {
@@ -73,7 +77,11 @@ export function storeRouter(db: PrismaClient): Router {
       if (!staff) throw unauthenticated();
       const after =
         typeof req.query["after"] === "string" ? req.query["after"] : "0";
-      const delta = await storeChangesSince(db, { staffId: staff.id }, after);
+      const delta = await storeChangesSince(
+        db,
+        { staffId: staff.id, store: MAIN_STORE }, // store: Task 6
+        after,
+      );
       if (delta === "RESET") {
         throw new ApiError(
           410,
@@ -98,6 +106,7 @@ export function storeRouter(db: PrismaClient): Router {
       assertApprovalNotNeeded(staff, req.body);
       const result = await commitStore(db, {
         staffId: staff.id,
+        store: MAIN_STORE, // store: Task 6
         changes: req.body,
         // For the activity log (2026-10-22): where the save came from.
         requestId: req.get("x-request-id") ?? null,

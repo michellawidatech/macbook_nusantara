@@ -27,6 +27,7 @@ import {
   type HandoffTopic,
 } from "@nusantara/agent";
 import {
+  CHATBOT_STORE,
   DP_PROOF_PREFIX,
   enqueueOutbox,
   recordStoreChanges,
@@ -118,6 +119,7 @@ export async function upsertChatAction(
     });
     await recordStoreChanges(
       tx,
+      CHATBOT_STORE, // store: Task 10
       waiting.map((w) => ["reservationRequests", w.id] as const),
     );
   }

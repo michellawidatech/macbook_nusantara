@@ -231,18 +231,21 @@ function storePath(name: Prisma.ModelName): { from: string; storeId: string } {
 let idsSql: string | undefined;
 let countSql: string | undefined;
 
-/** One UNION ALL over every store-owned model with a single-column id. */
+/** One UNION ALL over every store-owned model with a single-column text id. */
 function idsInOtherStoreSql(): string {
   idsSql ??= storeOwnedModels()
     .flatMap((name) => {
       const id = dmmfModel(name).fields.find((f) => f.isId);
       if (id === undefined) return []; // a composite key: no one id names it
+      // A numbered row (`StoreChange`, the change feed's own log) is never
+      // named by a changeset, and its number as text would match any digit
+      // string in one — a phone, a code — and refuse it as the other store's.
+      if (id.type !== "String") return [];
       const { from, storeId } = storePath(name);
       const column = `t0.${quote(id.name)}`;
-      const match = id.type === "String" ? column : `${column}::text`;
       return [
-        `SELECT '${name}' AS model, ${column}::text AS id FROM ${from}` +
-          ` WHERE ${match} = ANY($1::text[]) AND ${storeId} <> $2::text`,
+        `SELECT '${name}' AS model, ${column} AS id FROM ${from}` +
+          ` WHERE ${column} = ANY($1::text[]) AND ${storeId} <> $2::text`,
       ];
     })
     .join("\nUNION ALL\n");

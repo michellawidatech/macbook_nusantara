@@ -48,6 +48,7 @@ import {
   type UnavailableUnit,
 } from "./errors.js";
 import { recordStoreChanges } from "./store/context.js";
+import { MAIN_STORE } from "./stores.js";
 
 /** Who created a hold — a person or the bot. Not the channel. */
 export type HoldSource = "STAF" | "AGEN";
@@ -255,7 +256,7 @@ export async function createHold(
 
   if (!("customerId" in input.customer)) {
     // A customer the bot met for the first time is a row every till lists.
-    await recordStoreChanges(tx, [["customers", customer.id]]);
+    await recordStoreChanges(tx, MAIN_STORE, [["customers", customer.id]]); // store: Task 5
   }
 
   // 7. The hold itself, BEFORE the events — they carry its id, and `UnitEvent`
@@ -282,7 +283,7 @@ export async function createHold(
     // `code` is never passed — next_doc_code('RV') is the column default.
     select: { id: true, code: true, scheduledFor: true },
   });
-  await recordStoreChanges(tx, [["reservations", reservation.id]]);
+  await recordStoreChanges(tx, MAIN_STORE, [["reservations", reservation.id]]); // store: Task 5
 
   // 8. The hold, on the ledger. Ascending, and the locks are already held.
   for (const unit of locked) {
@@ -380,7 +381,7 @@ export async function createVisit(
           select: { id: true, name: true, phone: true },
         });
   if (!("customerId" in input.customer)) {
-    await recordStoreChanges(tx, [["customers", customer.id]]);
+    await recordStoreChanges(tx, MAIN_STORE, [["customers", customer.id]]); // store: Task 5
   }
 
   const own = input.note?.trim() ?? "";
@@ -404,7 +405,7 @@ export async function createVisit(
     },
     select: { id: true, code: true },
   });
-  await recordStoreChanges(tx, [["reservations", visit.id]]);
+  await recordStoreChanges(tx, MAIN_STORE, [["reservations", visit.id]]); // store: Task 5
   return { id: visit.id, code: visit.code, scheduledFor: input.scheduledFor };
 }
 
@@ -701,7 +702,7 @@ export async function rescheduleHold(
     where: { id: locked.id },
     data: { scheduledFor: input.scheduledFor },
   });
-  await recordStoreChanges(tx, [["reservations", locked.id]]);
+  await recordStoreChanges(tx, MAIN_STORE, [["reservations", locked.id]]); // store: Task 5
   return { id: locked.id, code: locked.code, scheduledFor: input.scheduledFor };
 }
 
@@ -774,7 +775,7 @@ export async function reprojectHold(
       where: { id: reservationId },
       data: { status: next },
     });
-    await recordStoreChanges(tx, [["reservations", reservationId]]);
+    await recordStoreChanges(tx, MAIN_STORE, [["reservations", reservationId]]); // store: Task 5
   }
   return next;
 }

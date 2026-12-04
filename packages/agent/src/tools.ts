@@ -55,6 +55,7 @@ import {
   releaseHold,
   rescheduleHold,
   recordStoreChanges,
+  CHATBOT_STORE,
   AmbiguousHoldError,
   BookingInPastError,
   BookingTooFarAheadError,
@@ -3838,7 +3839,7 @@ async function rememberCustomer(
         select: { id: true },
       });
       // A customer the bot met for the first time is a row every till lists.
-      await recordStoreChanges(tx, [["customers", customer.id]]);
+      await recordStoreChanges(tx, CHATBOT_STORE, [["customers", customer.id]]); // store: Task 10
     }
     const profile = await tx.customerProfile.upsert({
       where: { from: ctx.from },
@@ -4106,7 +4107,8 @@ async function proposeReservation(
       select: { id: true },
     });
     // Every open /reservations and /chat sees it — and the one it replaced.
-    await recordStoreChanges(tx, [
+    // store: Task 10
+    await recordStoreChanges(tx, CHATBOT_STORE, [
       ...earlier.map((e) => ["reservationRequests", e.id] as const),
       ["reservationRequests", made.id],
     ]);

@@ -32,6 +32,7 @@ import {
   refuseRemoval,
   sameApartFrom,
 } from "../context.js";
+import { stampOf } from "../scope.js";
 
 const byId = (keys?: readonly string[]) =>
   keys === undefined ? {} : { id: { in: [...keys] } };
@@ -170,6 +171,7 @@ export const stockMoves: Adapter<"stockMoves"> = {
     for (const m of fresh) {
       data.push({
         id: m.id,
+        ...stampOf(ctx, "stockMoves"),
         skuId: m.skuId,
         locationId: m.locationId,
         qty: m.qty,

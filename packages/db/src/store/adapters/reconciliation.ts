@@ -51,6 +51,7 @@ import {
   lockRows,
   refuseEdit,
 } from "../context.js";
+import { stampOf } from "../scope.js";
 import { deepEqual } from "@nusantara/store";
 
 const byId = (keys?: readonly string[]) =>
@@ -156,6 +157,7 @@ async function ensureRef(
   await tx.payment.create({
     data: {
       id: ref.paymentId,
+      storeId: ctx.store,
       orderId: order.id,
       direction: "MASUK",
       methodId: order.payMethodId ?? (await ctx.paymentMethodId("TUNAI")),
@@ -486,6 +488,7 @@ export const reconciliations: Adapter<"reconciliations"> = {
         await tx.reconciliation.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "reconciliations"),
             kind: n.kind,
             pot: n.pot,
             periodStart: n.periodStart,
@@ -640,6 +643,7 @@ export const statementLines: Adapter<"statementLines"> = {
         await tx.bankStatementLine.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "statementLines"),
             reconciliationId: n.reconciliationId,
             lineNo: n.lineNo,
             date: n.date,

@@ -22,6 +22,7 @@
  */
 import type { Prisma, PrismaClient } from "./client.js";
 import { commitStore } from "./store/commit.js";
+import { MAIN_STORE } from "./stores.js";
 import { StoreConflictError, StoreValidationError } from "./store/errors.js";
 
 export const CHANGE_REQUEST_KINDS = ["EDIT", "DELETE"] as const;
@@ -346,6 +347,7 @@ export async function approveChangeRequest(
   try {
     await commitStore(db, {
       staffId: input.staffId,
+      store: MAIN_STORE, // store: Task 5
       changes: request.changeset,
       requestId: input.requestId ?? null,
       ip: input.ip ?? null,

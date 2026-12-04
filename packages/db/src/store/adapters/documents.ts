@@ -45,6 +45,7 @@ import {
   refuseEdit,
   refuseRemoval,
 } from "../context.js";
+import { stampOf } from "../scope.js";
 import { releaseReconciliationRefs } from "./reconciliation.js";
 
 const byId = (keys?: readonly string[]) =>
@@ -53,17 +54,19 @@ const byId = (keys?: readonly string[]) =>
 const sum = (values: readonly bigint[]): bigint =>
   values.reduce((t, v) => t + v, 0n);
 
+/** The person's warehouse in the commit's store, else the store's first. */
 async function defaultLocationId(ctx: WriteContext): Promise<string> {
   const cached = ctx.memo.get("defaultLocation") as string | undefined;
   if (cached !== undefined) return cached;
-  const staff = await ctx.tx.staff.findUnique({
-    where: { id: ctx.staffId },
+  const access = await ctx.tx.staffStore.findUnique({
+    where: { staffId_store: { staffId: ctx.staffId, store: ctx.store } },
     select: { defaultLocationId: true },
   });
   const id =
-    staff?.defaultLocationId ??
+    access?.defaultLocationId ??
     (
       await ctx.tx.location.findFirst({
+        where: { storeId: ctx.store },
         orderBy: { sortOrder: "asc" },
         select: { id: true },
       })
@@ -294,6 +297,7 @@ async function syncPoPayments(ctx: WriteContext, po: Po): Promise<void> {
       await tx.payment.create({
         data: {
           id: p.id,
+          storeId: ctx.store,
           poId: po.id,
           direction: "KELUAR",
           staffId: ctx.staffId,
@@ -502,6 +506,7 @@ export const pos: Adapter<"pos"> = {
         await tx.purchaseOrder.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "pos"),
             ...data,
             staffId: ctx.staffId,
             createdAt: ctx.mode === "import" ? orderedAt : ctx.now,
@@ -575,6 +580,7 @@ export const customerPurchases: Adapter<"customerPurchases"> = {
         await tx.customerPurchase.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "customerPurchases"),
             code: n.code,
             at: instantOf(n.at),
             customerId: n.customerId,
@@ -698,7 +704,12 @@ export const deposits: Adapter<"deposits"> = {
       };
       if (r.base === undefined) {
         await tx.supplierDeposit.create({
-          data: { id: n.id, ...data, staffId: await ctx.staffFor(n.staff) },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "deposits"),
+            ...data,
+            staffId: await ctx.staffFor(n.staff),
+          },
         });
       } else {
         await tx.supplierDeposit.update({ where: { id: n.id }, data });
@@ -809,6 +820,7 @@ async function syncHoldMoney(
     await tx.payment.create({
       data: {
         id: row.id,
+        storeId: ctx.store,
         reservationId: n.id,
         direction,
         appliedTo: "BARANG",
@@ -1075,6 +1087,7 @@ export const reservations: Adapter<"reservations"> = {
         await tx.reservation.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "reservations"),
             ...data,
             source: "STAF",
             createdAt: ctx.mode === "import" ? instantOf(n.when) : ctx.now,
@@ -1443,6 +1456,7 @@ async function syncSalePayments(ctx: WriteContext, sale: Sale): Promise<void> {
       await tx.payment.create({
         data: {
           id: p.id,
+          storeId: ctx.store,
           orderId: sale.id,
           direction: "MASUK",
           appliedTo: "BARANG",
@@ -1479,6 +1493,7 @@ async function syncSalePayments(ctx: WriteContext, sale: Sale): Promise<void> {
       await tx.payment.create({
         data: {
           id: r.id,
+          storeId: ctx.store,
           orderId: sale.id,
           direction: "KELUAR",
           appliedTo: "BARANG",
@@ -1550,6 +1565,7 @@ async function adoptDp(
       data: {
         ...data,
         id: paymentId,
+        storeId: ctx.store,
         orderId: sale.id,
         reservationId,
         direction: "MASUK",
@@ -2104,6 +2120,7 @@ export const orders: Adapter<"orders"> = {
         await tx.order.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "orders"),
             ...data,
             cogs: sum(unitRows.map((u) => u.buy)),
             belowFloor: false,
@@ -2287,7 +2304,13 @@ export const returns: Adapter<"returns"> = {
       };
       if (r.base === undefined) {
         await tx.unitReturn.create({
-          data: { id: n.id, ...data, staffId: ctx.staffId, createdAt: ctx.now },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "returns"),
+            ...data,
+            staffId: ctx.staffId,
+            createdAt: ctx.now,
+          },
         });
       } else {
         await tx.unitReturn.update({ where: { id: n.id }, data });
@@ -2556,7 +2579,12 @@ export const opnames: Adapter<"opnames"> = {
       };
       if (r.base === undefined) {
         await tx.opnameSession.create({
-          data: { id: n.id, ...data, staffId: ctx.staffId },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "opnames"),
+            ...data,
+            staffId: ctx.staffId,
+          },
         });
       } else {
         await tx.opnameSession.update({ where: { id: n.id }, data });
@@ -2887,7 +2915,12 @@ export const services: Adapter<"services"> = {
       };
       if (r.base === undefined) {
         await tx.serviceVisit.create({
-          data: { id: n.id, ...data, staffId: await ctx.staffFor(n.staff) },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "services"),
+            ...data,
+            staffId: await ctx.staffFor(n.staff),
+          },
         });
       } else {
         await tx.serviceVisit.update({ where: { id: n.id }, data });
@@ -2985,7 +3018,12 @@ export const settlements: Adapter<"settlements"> = {
       };
       if (r.base === undefined) {
         await tx.settlement.create({
-          data: { id: n.id, ...data, staffId: await ctx.staffFor(n.staff) },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "settlements"),
+            ...data,
+            staffId: await ctx.staffFor(n.staff),
+          },
         });
       } else {
         await tx.settlement.update({ where: { id: n.id }, data });
@@ -3099,6 +3137,7 @@ export const paymentLog: Adapter<"paymentLog"> = {
         await tx.payment.create({
           data: {
             id: n.paymentId,
+            storeId: ctx.store,
             orderId: order.id,
             direction: "MASUK",
             methodId: order.payMethodId ?? (await ctx.paymentMethodId("TUNAI")),

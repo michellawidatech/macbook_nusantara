@@ -20,6 +20,7 @@ import type {
 } from "@nusantara/store";
 import { comparable } from "@nusantara/store";
 import type { Tx } from "../client.js";
+import { STORES, type StoreKey } from "../stores.js";
 import type {
   FeeKind,
   OpnameStatus,
@@ -30,6 +31,7 @@ import type {
   ReservationStatus,
 } from "../../generated/client/index.js";
 import { StoreValidationError } from "./errors.js";
+import { COLLECTION_SCOPE } from "./scope.js";
 
 // ---------------------------------------------------------------------------
 // Row types
@@ -56,6 +58,11 @@ export interface RowWrite<R> {
 export interface ProjectContext {
   /** The signed-in person. `myWarehouseId` is theirs. */
   readonly staffId: string;
+  /**
+   * The store the session is in: every store-owned collection is projected
+   * and written in it, and nowhere else (`scope.ts`).
+   */
+  readonly store: StoreKey;
 }
 
 /**
@@ -76,8 +83,11 @@ export interface Adapter<C extends CollectionName> {
     ctx: ProjectContext,
     keys?: readonly string[],
   ): Promise<RowOf<C>[]>;
-  /** Lock the existing rows behind these keys before their version is read. */
-  lock(tx: Tx, keys: readonly string[]): Promise<void>;
+  /**
+   * Lock the existing rows behind these keys before their version is read.
+   * `store` is the commit's: a serial names one unit per store.
+   */
+  lock(tx: Tx, keys: readonly string[], store: StoreKey): Promise<void>;
   /** Write rows that have already been validated, locked and checked. */
   write(
     ctx: WriteContext,
@@ -165,6 +175,8 @@ export class WriteContext {
     readonly tx: Tx,
     /** The session in `live`; the migration's own account in `import`. */
     readonly staffId: string,
+    /** The store every row of this commit belongs to. */
+    readonly store: StoreKey,
     readonly mode: StoreMode,
     readonly now: Date = new Date(),
   ) {}
@@ -257,11 +269,11 @@ export class WriteContext {
     return id;
   }
 
-  /** The id of the live unit carrying this serial, or undefined. */
+  /** The id of this store's live unit carrying this serial, or undefined. */
   async findUnitId(serial: string): Promise<string | undefined> {
     if (this.unitIds.has(serial)) return this.unitIds.get(serial) ?? undefined;
     const row = await this.tx.unit.findFirst({
-      where: { serial, archivedAt: null },
+      where: { serial, storeId: this.store, archivedAt: null },
       select: { id: true },
     });
     this.unitIds.set(serial, row?.id ?? null);
@@ -349,16 +361,31 @@ const LOCKABLE = new Set([
  */
 export async function noRowLock(): Promise<void> {}
 
-/** `SELECT … FOR UPDATE` on the rows behind these keys, in key order. */
+/**
+ * `SELECT … FOR UPDATE` on the rows behind these keys, in key order. A serial
+ * names one unit in each store, so locking by serial takes the store too.
+ */
 export async function lockRows(
   tx: Tx,
   table: string,
   column: "id" | "serial",
   keys: readonly string[],
+  store?: StoreKey,
 ): Promise<void> {
   if (keys.length === 0) return;
   if (!LOCKABLE.has(table)) throw new Error(`store: ${table} is not lockable`);
   const sorted = [...new Set(keys)].sort();
+  if (column === "serial") {
+    if (store === undefined) {
+      throw new Error(`store: locking ${table} by serial needs the store`);
+    }
+    await tx.$queryRawUnsafe(
+      `SELECT 1 FROM "${table}" WHERE "serial" = ANY($1::text[]) AND "storeId" = $2 ORDER BY "serial" FOR UPDATE`,
+      sorted,
+      store,
+    );
+    return;
+  }
   await tx.$queryRawUnsafe(
     `SELECT 1 FROM "${table}" WHERE "${column}" = ANY($1::text[]) ORDER BY "${column}" FOR UPDATE`,
     sorted,
@@ -373,18 +400,36 @@ export async function takeStoreLock(tx: Tx): Promise<void> {
   await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(${STORE_COMMIT_LOCK}::bigint)`;
 }
 
+/** Singletons both stores read: their changes go to every store's feed. */
+const SHARED_SINGLETONS: ReadonlySet<string> = new Set([
+  "settings",
+  "appleDbHidden",
+]);
+
 /**
  * Tell polling browsers a row changed. Called by the store commit and by any
  * other writer in this package that changes a row the store projects.
+ *
+ * A row of `store` is announced to `store`'s browsers alone. A master row,
+ * and the `settings` / `appleDbHidden` singletons, are announced once per
+ * store, so a tab open in the other store hears of it too.
  */
 export async function recordStoreChanges(
   tx: Tx,
+  store: StoreKey,
   entries: Iterable<readonly [string, string]>,
 ): Promise<void> {
-  const data = [...entries].map(([collection, rowKey]) => ({
-    collection,
-    rowKey,
-  }));
+  const data: { storeId: StoreKey; collection: string; rowKey: string }[] = [];
+  for (const [collection, rowKey] of entries) {
+    const shared =
+      SHARED_SINGLETONS.has(collection) ||
+      (Object.prototype.hasOwnProperty.call(COLLECTION_SCOPE, collection) &&
+        COLLECTION_SCOPE[collection as keyof typeof COLLECTION_SCOPE].kind ===
+          "master");
+    for (const s of shared ? STORES.map((d) => d.key) : [store]) {
+      data.push({ storeId: s, collection, rowKey });
+    }
+  }
   if (data.length === 0) return;
   await tx.storeChange.createMany({ data });
 }

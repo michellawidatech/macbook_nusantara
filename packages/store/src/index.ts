@@ -6,3 +6,4 @@ export * from "./diff.js";
 export * from "./schemas.js";
 export * from "./wire.js";
 export * from "./approval.js";
+export * from "./settingsScope.js";

@@ -10,6 +10,14 @@ export {
 export { storeChangesSince, storePhoto } from "./changes.js";
 export { StoreConflictError, StoreValidationError } from "./errors.js";
 export {
+  COLLECTION_SCOPE,
+  assertChangesetInStore,
+  scopeWhere,
+  stampOf,
+  visibleIn,
+  type CollectionScope,
+} from "./scope.js";
+export {
   WriteContext,
   recordStoreChanges,
   takeStoreLock,

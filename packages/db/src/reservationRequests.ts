@@ -40,6 +40,7 @@ import {
 import { enqueueOutbox } from "./outbox.js";
 import { reprojectHold } from "./reservations.js";
 import { recordStoreChanges } from "./store/context.js";
+import { CHATBOT_STORE } from "./stores.js";
 import { withUnitLocks } from "./withUnitLocks.js";
 
 /** The task a DP proof leaves (`dpVerifyTask` in packages/agent tasks.ts). */
@@ -209,7 +210,7 @@ export async function approveRequest(
         select: { id: true, name: true, phone: true },
       })));
   if (customer && !existing)
-    await recordStoreChanges(tx, [["customers", customer.id]]);
+    await recordStoreChanges(tx, CHATBOT_STORE, [["customers", customer.id]]);
 
   const heldUntil =
     input.dp && locked.length > 0
@@ -244,7 +245,9 @@ export async function approveRequest(
     },
     select: { id: true, code: true },
   });
-  await recordStoreChanges(tx, [["reservations", reservation.id]]);
+  await recordStoreChanges(tx, CHATBOT_STORE, [
+    ["reservations", reservation.id],
+  ]);
 
   if (input.dp && locked.length > 0) {
     const method = await tx.paymentMethod.findFirst({
@@ -285,7 +288,7 @@ export async function approveRequest(
     data: { confirmedAt: input.at, reservationId: reservation.id },
   });
   if (count !== 1) throw new RequestSettledError("APPROVED");
-  await recordStoreChanges(tx, [["reservationRequests", p.id]]);
+  await recordStoreChanges(tx, CHATBOT_STORE, [["reservationRequests", p.id]]);
 
   await closeBookingTasks(tx, p.from, input.staffId, input.at, true);
   const told = await queueTell(tx, p.from, input.tell, input.requestId);
@@ -344,7 +347,7 @@ export async function rejectRequest(
     where: { id: p.id },
     data: { cancelledAt: input.at },
   });
-  await recordStoreChanges(tx, [["reservationRequests", p.id]]);
+  await recordStoreChanges(tx, CHATBOT_STORE, [["reservationRequests", p.id]]);
   await closeBookingTasks(tx, p.from, input.staffId, input.at, false);
   const told = await queueTell(tx, p.from, input.tell, input.requestId);
   await tx.auditLog.create({

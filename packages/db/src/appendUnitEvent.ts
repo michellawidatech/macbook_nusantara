@@ -17,6 +17,7 @@ import {
 import { Prisma, type Tx } from "./client.js";
 import { withUnitLocks } from "./withUnitLocks.js";
 import { recordStoreChanges } from "./store/context.js";
+import { MAIN_STORE } from "./stores.js";
 
 export interface AppendUnitEventInput {
   /** The subject of this database (08 §1). Events are addressed by serial. */
@@ -155,7 +156,8 @@ export async function appendUnitEvent(
   });
   // Every till polls the store's change feed; a machine moved from here (a
   // hold the agent booked, an arrival over /api/inbound) must reach it too.
-  await recordStoreChanges(tx, [
+  // store: Task 5
+  await recordStoreChanges(tx, MAIN_STORE, [
     ["events", event.id],
     ["units", unit.serial],
   ]);

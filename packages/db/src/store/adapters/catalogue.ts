@@ -10,6 +10,11 @@
  * axis value somebody took off a model is `removedAt`, a variant nobody ever
  * stocked is `archived`, a grading option or rule is `archivedAt`. Projection
  * leaves them out, so the page sees what it wrote.
+ *
+ * Categories and grading are master — both stores share them. Models and
+ * variants are each store's own catalogue (owner, 2026-12-04): projected
+ * through `scopeWhere`, created with `stampOf`, and a product or variant key
+ * is free or taken within the store (`scope.ts`).
  */
 import { deepEqual } from "@nusantara/store";
 import { modelKeyOf, variantKeyOf } from "@nusantara/domain";
@@ -22,6 +27,7 @@ import {
   lockRows,
   refuseRemoval,
 } from "../context.js";
+import { scopeWhere, stampOf } from "../scope.js";
 
 const byId = (keys?: readonly string[]) =>
   keys === undefined ? {} : { id: { in: [...keys] } };
@@ -196,6 +202,7 @@ async function freeProductKey(
   if (key === null) return null;
   const live = await ctx.tx.catalogModel.findMany({
     where: {
+      ...scopeWhere(ctx, "models"),
       archived: false,
       id: { notIn: [id, ...removedModels(ctx)] },
     },
@@ -236,14 +243,15 @@ async function linkIdentifiers(
 ): Promise<void> {
   for (const identifier of new Set(identifiers.map((i) => i.trim()))) {
     if (identifier === "") continue;
-    const held = await ctx.tx.modelIdentifier.findUnique({
-      where: { identifier },
+    // Held in this store: another store's catalogue links its own products.
+    const held = await ctx.tx.modelIdentifier.findFirst({
+      where: { identifier, storeId: ctx.store },
     });
     if (held?.modelId === modelId) continue;
     if (held) {
       // A product merged away hands its links to the one it became.
       const from = await ctx.tx.catalogModel.findUnique({
-        where: { id: held.modelId },
+        where: { id: held.modelId, ...scopeWhere(ctx, "models") },
         select: { archived: true },
       });
       if (from?.archived || removedModels(ctx).has(held.modelId)) {
@@ -260,7 +268,8 @@ async function linkIdentifiers(
       );
     }
     await ctx.tx.modelIdentifier.create({
-      data: { modelId, identifier, createdAt: ctx.now },
+      // Its product's store (the composite key to CatalogModel holds it so).
+      data: { modelId, identifier, storeId: ctx.store, createdAt: ctx.now },
     });
   }
 }
@@ -290,9 +299,9 @@ async function markNotDuplicates(
 
 export const models: Adapter<"models"> = {
   collection: "models",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.catalogModel.findMany({
-      where: { ...byId(keys), archived: false },
+      where: { ...byId(keys), ...scopeWhere(ctx, "models"), archived: false },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       include: {
         category: { select: { name: true } },
@@ -355,7 +364,7 @@ export const models: Adapter<"models"> = {
         const id = r.key;
         ctx.later.push(async () => {
           const live = await tx.sku.count({
-            where: { modelId: id, archived: false },
+            where: { modelId: id, archived: false, ...scopeWhere(ctx, "skus") },
           });
           if (live > 0) {
             throw new StoreValidationError(
@@ -401,7 +410,13 @@ export const models: Adapter<"models"> = {
       };
       if (r.base === undefined) {
         await tx.catalogModel.create({
-          data: { id: n.id, ...data, archived: false, createdAt: ctx.now },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "models"),
+            ...data,
+            archived: false,
+            createdAt: ctx.now,
+          },
         });
       } else {
         await tx.catalogModel.update({ where: { id: n.id }, data });
@@ -463,7 +478,12 @@ async function freeVariantKey(
 ): Promise<string | null> {
   if (key === null) return null;
   const siblings = await ctx.tx.sku.findMany({
-    where: { modelId, archived: false, id: { not: id } },
+    where: {
+      modelId,
+      archived: false,
+      id: { not: id },
+      ...scopeWhere(ctx, "skus"),
+    },
     select: { code: true, variantKey: true, variantLabel: true },
   });
   const holder = siblings.find(
@@ -491,7 +511,7 @@ async function checkMerged(
   into: string,
 ): Promise<void> {
   const target = await ctx.tx.sku.findUnique({
-    where: { id: into },
+    where: { id: into, ...scopeWhere(ctx, "skus") },
     select: { mergedIntoId: true, archived: true },
   });
   if (target === null || target.archived || target.mergedIntoId !== null) {
@@ -504,12 +524,13 @@ async function checkMerged(
   const held = await ctx.tx.unit.count({
     where: {
       skuId: id,
+      storeId: ctx.store,
       archivedAt: null,
       status: { in: ["QC", "TERSEDIA", "DIRESERVASI", "SERVIS"] },
     },
   });
   const counted = await ctx.tx.stockMove.aggregate({
-    where: { skuId: id },
+    where: { skuId: id, storeId: ctx.store },
     _sum: { qty: true },
   });
   if (held > 0 || (counted._sum.qty ?? 0) !== 0) {
@@ -523,12 +544,13 @@ async function checkMerged(
 
 export const skus: Adapter<"skus"> = {
   collection: "skus",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.sku.findMany({
       // A merged variant is archived but still projected: receipts and
       // invoices name it. Pickers leave it out (`isLiveSku`).
       where: {
         ...byId(keys),
+        ...scopeWhere(ctx, "skus"),
         OR: [{ archived: false }, { mergedIntoId: { not: null } }],
       },
       orderBy: [{ createdAt: "asc" }, { code: "asc" }],
@@ -586,8 +608,10 @@ export const skus: Adapter<"skus"> = {
       const n = r.next;
       if (n === undefined) continue;
       if (r.base !== undefined && r.base.code === n.code) continue;
-      const holder = await tx.sku.findUnique({
-        where: { code: n.code },
+      // Only this store's archived rows are this commit's to rename; a code
+      // the other store holds is that store's.
+      const holder = await tx.sku.findFirst({
+        where: { code: n.code, ...scopeWhere(ctx, "skus") },
         select: { id: true, archived: true, mergedIntoId: true },
       });
       // A MERGED variant is archived too, but the browser sees it and its
@@ -610,7 +634,7 @@ export const skus: Adapter<"skus"> = {
         // A variant with stock is refused: its machines would be left pointing
         // at a product no page lists. One nobody ever stocked is archived.
         const inStock = await tx.unit.count({
-          where: { skuId: r.key, archivedAt: null },
+          where: { skuId: r.key, storeId: ctx.store, archivedAt: null },
         });
         if (inStock > 0) {
           throw new StoreValidationError(
@@ -623,7 +647,7 @@ export const skus: Adapter<"skus"> = {
         // is not projected, so a receipt or invoice line naming it would name
         // nothing on every screen. Same rule as the browser's `variantInUse`.
         const named = await tx.sku.findUnique({
-          where: { id: r.key },
+          where: { id: r.key, ...scopeWhere(ctx, "skus") },
           select: {
             _count: {
               select: {
@@ -679,6 +703,7 @@ export const skus: Adapter<"skus"> = {
         await tx.sku.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "skus"),
             ...data,
             grade: null,
             landed: 0n,

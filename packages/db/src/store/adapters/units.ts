@@ -65,6 +65,7 @@ import {
   refuseRemoval,
   sameApartFrom,
 } from "../context.js";
+import { stampOf } from "../scope.js";
 
 const byId = (keys?: readonly string[]) =>
   keys === undefined ? {} : { id: { in: [...keys] } };
@@ -385,7 +386,7 @@ export const units: Adapter<"units"> = {
       };
     });
   },
-  lock: (tx, keys) => lockRows(tx, "Unit", "serial", keys),
+  lock: (tx, keys, store) => lockRows(tx, "Unit", "serial", keys, store),
   async write(ctx, rows) {
     const { tx } = ctx;
     /*
@@ -440,6 +441,7 @@ export const units: Adapter<"units"> = {
         const created = await tx.unit.create({
           data: {
             serial: n.serial,
+            ...stampOf(ctx, "units"),
             ...data,
             intakeAt: ctx.firstEventAt.get(n.serial) ?? ctx.now,
             version: 1,
@@ -1433,6 +1435,7 @@ export const stockIns: Adapter<"stockIns"> = {
       await ctx.tx.stockIn.create({
         data: {
           id: n.id,
+          ...stampOf(ctx, "stockIns"),
           unitId: await ctx.unitId(n.serial),
           skuId: n.skuId,
           purchaseOrderId: n.poId,
@@ -1544,6 +1547,7 @@ export const adjustments: Adapter<"adjustments"> = {
       await ctx.tx.stockAdjustment.create({
         data: {
           id: n.id,
+          ...stampOf(ctx, "adjustments"),
           unitId: await ctx.unitId(n.serial),
           description: n.description,
           reasonId: n.reasonId,
