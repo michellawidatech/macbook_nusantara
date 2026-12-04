@@ -165,6 +165,21 @@ export async function expirePass(deps: ExpireDeps): Promise<ExpirePassResult> {
 }
 
 /**
+ * The DP sweep alone, against any store's database (2026-12-04): Pagedangan
+ * has no chatbot and no booking sweep, but its DP holds run out by the same
+ * owner rule as Gading Serpong's. The loop runs this for every other store.
+ */
+export async function expireDpHoldsIn(
+  deps: Pick<
+    ExpireDeps,
+    "db" | "logger" | "agentStaffId" | "maxPerTick" | "now"
+  >,
+): Promise<{ expired: number; released: number }> {
+  const at = (deps.now ?? (() => new Date()))();
+  return expireDpHolds({ ...deps, graceMs: 0, ttlMs: 0 }, at);
+}
+
+/**
  * A DP hold that ran out unpaid (owner, 2026-10-27: *"After that, back in
  * stock"*).
  *

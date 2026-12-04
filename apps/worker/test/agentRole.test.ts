@@ -34,7 +34,7 @@ import { draftPass } from "../src/draft.js";
 import { sendPass } from "../src/send.js";
 import { summaryPass } from "../src/summarise.js";
 import { memoryPass } from "../src/memoryPass.js";
-import { expirePass } from "../src/expire.js";
+import { expireDpHoldsIn, expirePass } from "../src/expire.js";
 import { resetPass } from "../src/reset.js";
 import { claimThread } from "../src/lease.js";
 import { checkDatabaseRole } from "../src/role.js";
@@ -1576,6 +1576,23 @@ describe("a DP hold, as nusantara_agent (2026-10-27)", () => {
       reservationId: "rv_dp",
       body: "Halo kak unit MacBook Air M2 256GB 8/256 masih kami tahan sampai Kamis, 27 Agu ya\nKalau mau dilunasi atau datang ambil, kabari kami aja kak",
     });
+  });
+
+  // Pagedangan (2026-12-04) has no chatbot, but its DP holds run out by the
+  // same rule: the worker sweeps every other store's database with this.
+  it("releases a run-out DP hold in another store's database too", async () => {
+    await firmHold();
+    const after = new Date(HELD_UNTIL.getTime() + 60_000);
+    const r = await expireDpHoldsIn({
+      db: agent,
+      logger,
+      agentStaffId: AGENT_STAFF,
+      maxPerTick: 5,
+      now: () => after,
+    });
+    expect(r.released).toBe(1);
+    const unit = await owner.unit.findUnique({ where: { serial: "SERX" } });
+    expect(unit?.status).toBe("TERSEDIA");
   });
 
   it("puts the unit back on sale when the hold runs out, leaves the DP to staff, and says so once", async () => {

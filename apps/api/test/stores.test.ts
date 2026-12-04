@@ -454,3 +454,52 @@ describe("the staff command's store switches", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("a write goes to the session's store, and only there", () => {
+  const NEW_SUPPLIER = {
+    collections: {
+      suppliers: {
+        rows: [
+          {
+            key: "sup_new",
+            next: { id: "sup_new", name: "WRITTEN IN PAGEDANGAN" },
+          },
+        ],
+      },
+    },
+  };
+
+  it("lands a Pagedangan session's commit in Pagedangan's database only", async () => {
+    const app = appWith(TWO);
+    const pgd = await signIn(app, "pgd");
+    const res = await request(app)
+      .post("/api/store/commit")
+      .set("Cookie", pgd.cookie)
+      .set("X-Store", "store2")
+      .set("Idempotency-Key", "k-store2-1")
+      .send(NEW_SUPPLIER);
+    expect(res.status).toBe(200);
+    expect(await store2.supplier.count({ where: { id: "sup_new" } })).toBe(1);
+    expect(await main.supplier.count({ where: { id: "sup_new" } })).toBe(0);
+    // Remembered in Pagedangan's database, where its staff row is the copy.
+    expect(await store2.idempotencyKey.count()).toBe(1);
+    expect(await main.idempotencyKey.count()).toBe(0);
+  });
+
+  it("writes nothing anywhere from a tab loaded for the other store", async () => {
+    const app = appWith(TWO);
+    const ersen = await signIn(app, "ersen");
+    await request(app)
+      .post("/api/auth/store")
+      .set("Cookie", ersen.cookie)
+      .send({ store: "store2" });
+    const res = await request(app)
+      .post("/api/store/commit")
+      .set("Cookie", ersen.cookie)
+      .set("X-Store", "main")
+      .send(NEW_SUPPLIER);
+    expect(res.status).toBe(409);
+    expect(await store2.supplier.count({ where: { id: "sup_new" } })).toBe(0);
+    expect(await main.supplier.count({ where: { id: "sup_new" } })).toBe(0);
+  });
+});
