@@ -128,8 +128,16 @@ export function visibleIn(store: StoreKey, name: CollectionName): boolean {
   return COLLECTION_SCOPE[name].kind !== "chatbot" || store === CHATBOT_STORE;
 }
 
-/** A string that could be a row's id: what the gate looks up. */
-const ID_SHAPED = /^[A-Za-z0-9_-]{6,64}$/;
+/**
+ * A string that could be a row's id: what the gate looks up. No minimum
+ * length beyond one character: production's warehouses are `wh-01`..`wh-04`
+ * (five), and the demo shop's ids are shorter still (`c-1`). A value is only
+ * ever refused when it IS the id of the other store's row, so a short
+ * ordinary value — a status, a grade, a payment code — costs a lookup, not a
+ * refusal: no store-owned id equals one (ids are cuids, `prefix_…`, `b2s-…`
+ * or `wh-0n`, never a code or a word).
+ */
+const ID_SHAPED = /^[A-Za-z0-9_-]{1,64}$/;
 
 function idLeaves(value: unknown, out: Set<string>): void {
   if (typeof value === "string") {

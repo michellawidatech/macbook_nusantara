@@ -428,6 +428,35 @@ describe("master data, settings and the change feed across the two stores", () =
     expect((await snap("store2"))["myWarehouseId"]).toBe(second.id);
   }, 60_000);
 
+  it("refuses a Pagedangan rack on Gading Serpong's warehouse wh-01, a five-character id", async () => {
+    // Production's warehouses are wh-01..wh-04: an id inside a row is gated
+    // however short it is (fix round 1, task-3-review.md).
+    const warehouse = {
+      id: "wh-01",
+      code: "GS-01",
+      name: "Toko Gading Serpong",
+      active: true,
+      kind: "TOKO",
+    };
+    await commit("main", {
+      collections: {
+        warehouses: { rows: [{ key: warehouse.id, next: warehouse }] },
+      },
+    });
+    const rack = {
+      id: "rack_pgd_1",
+      warehouseId: warehouse.id,
+      name: "Rak PGD",
+      active: true,
+    };
+    await expect(
+      commit("store2", {
+        collections: { racks: { rows: [{ key: rack.id, next: rack }] } },
+      }),
+    ).rejects.toThrow("Location wh-01 tidak ditemukan.");
+    expect(await db.rack.findUnique({ where: { id: rack.id } })).toBeNull();
+  }, 60_000);
+
   it("sends Pagedangan no chatbot rows and refuses its knowledge writes", async () => {
     await db.persona.create({
       data: {
