@@ -128,6 +128,7 @@ beforeEach(async () => {
     "UnitNote",
     "UnitAttribute",
     "Unit",
+    "PurchaseOrderItem",
     "PurchaseOrder",
     "AuditLog",
   ]) {
@@ -387,6 +388,73 @@ describe("intake", () => {
       ),
     ).rejects.toThrow(NotFoundError);
     expect(await db.unit.count({ where: { serial: other } })).toBe(0);
+  });
+
+  it("refuses an invoice line of the other store on a received unit, and writes nothing", async () => {
+    const gsPo = await purchaseOrder(GS, "PI-2026/12-000001");
+    const gsLine = await db.purchaseOrderItem.create({
+      data: {
+        poId: gsPo,
+        skuId: gsSku,
+        produk: "x",
+        qty: 1,
+        unitCost: 1n,
+        lineTotal: 1n,
+        allocatedFee: 0n,
+      },
+      select: { id: true },
+    });
+    const pgdPo = await purchaseOrder(PGD, "PI-PGD-2026/12-000001");
+    const s = serial();
+    const receive = (poItemId: string, purchaseOrderId: string) =>
+      db.$transaction((tx) =>
+        receiveUnit(tx, {
+          store: PGD,
+          serial: s,
+          skuId: pgdSku,
+          buy: 1n,
+          landed: 1n,
+          locationId: pgdLocation,
+          staffId: SYSTEM_STAFF_ID,
+          poItemId,
+          purchaseOrderId,
+        }),
+      );
+    // Gading Serpong's line, with and without naming Pagedangan's invoice.
+    await expect(receive(gsLine.id, pgdPo)).rejects.toThrow(NotFoundError);
+    await expect(
+      db.$transaction((tx) =>
+        receiveUnit(tx, {
+          store: PGD,
+          serial: s,
+          skuId: pgdSku,
+          buy: 1n,
+          landed: 1n,
+          locationId: pgdLocation,
+          staffId: SYSTEM_STAFF_ID,
+          poItemId: gsLine.id,
+        }),
+      ),
+    ).rejects.toThrow(NotFoundError);
+    expect(await db.unit.count({ where: { serial: s } })).toBe(0);
+    expect(await db.unitEvent.count({ where: { serial: s } })).toBe(0);
+  });
+
+  it("refuses a purchase order of the other store on accept", async () => {
+    const gsPo = await purchaseOrder(GS, "PI-2026/12-000001");
+    const pgd = await stocked(PGD);
+    const before = await db.unitEvent.count({ where: { serial: pgd } });
+    await expect(
+      db.$transaction((tx) =>
+        acceptUnits(tx, {
+          store: PGD,
+          units: [{ serial: pgd, grade: "B" }],
+          staffId: SYSTEM_STAFF_ID,
+          purchaseOrderId: gsPo,
+        }),
+      ),
+    ).rejects.toThrow(NotFoundError);
+    expect(await db.unitEvent.count({ where: { serial: pgd } })).toBe(before);
   });
 
   it("accepts only the store's units", async () => {

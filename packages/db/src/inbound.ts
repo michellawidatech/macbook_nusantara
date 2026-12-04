@@ -118,6 +118,24 @@ export async function receiveUnit(
     });
     if (po === null) throw new NotFoundError("Invoice", input.purchaseOrderId);
   }
+  if (input.poItemId != null) {
+    // The invoice line must be the store's and, when an invoice is named, on
+    // that invoice: a stale or forged id of the other store's line would
+    // otherwise put this machine on its invoice.
+    const line = await tx.purchaseOrderItem.findFirst({
+      where: {
+        id: input.poItemId,
+        po: {
+          storeId: input.store,
+          ...(input.purchaseOrderId == null
+            ? {}
+            : { id: input.purchaseOrderId }),
+        },
+      },
+      select: { id: true },
+    });
+    if (line === null) throw new NotFoundError("Baris invoice", input.poItemId);
+  }
 
   const unit = await tx.unit.create({
     data: {
@@ -174,6 +192,14 @@ export async function acceptUnits(
   input: AcceptUnitsInput,
 ): Promise<{ accepted: number }> {
   if (input.units.length === 0) return { accepted: 0 };
+
+  if (input.purchaseOrderId != null) {
+    const po = await tx.purchaseOrder.findFirst({
+      where: { id: input.purchaseOrderId, storeId: input.store },
+      select: { id: true },
+    });
+    if (po === null) throw new NotFoundError("Invoice", input.purchaseOrderId);
+  }
 
   for (const u of input.units) {
     // The conclusion first, so the projection the event writes lands on a
