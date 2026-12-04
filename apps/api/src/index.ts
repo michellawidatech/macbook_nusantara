@@ -69,7 +69,7 @@ export function main(): void {
   };
 
   // Is the chatbot working? Checked every 2 minutes on the shop's own API
-  // only — staging holds a copy of the shop and must never message staff.
+  // only — the second shop (APP_ENV=dashboard) has no chatbot to watch.
   if (process.env["APP_ENV"] === "prod" && config.waGateway) {
     startChatHealthMonitor(client, { gateway: config.waGateway, logger });
   }

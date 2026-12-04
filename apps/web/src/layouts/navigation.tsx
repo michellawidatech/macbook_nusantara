@@ -211,15 +211,28 @@ export function isFinancePath(pathname: string): boolean {
  */
 export const TODAY_SECTION_KEY = "today";
 
+/**
+ * Not offered on an install without a chatbot (`Staff.chatbot === false`,
+ * 2026-12-04) — the second shop on dashboard.macbooknusantara.com.
+ */
+export const CHATBOT_SECTION_KEY = "chatbot";
+
+export function isChatbotPath(pathname: string): boolean {
+  return pathname === "/chat" || pathname.startsWith("/chat/");
+}
+
 /** The sections this person may see. */
 export function navSectionsFor(staff: {
   readonly canViewFinance: boolean;
   readonly canApprove?: boolean;
+  /** The install's chatbot switch (`Staff.chatbot`); absent means on. */
+  readonly chatbot?: boolean;
 }): readonly NavSection[] {
   const sections = NAV_SECTIONS.filter(
     (s) =>
       (s.key !== FINANCE_SECTION_KEY || staff.canViewFinance) &&
-      (s.key !== TODAY_SECTION_KEY || staff.canApprove === true),
+      (s.key !== TODAY_SECTION_KEY || staff.canApprove === true) &&
+      (s.key !== CHATBOT_SECTION_KEY || staff.chatbot !== false),
   );
   if (staff.canApprove === true) return sections;
   return sections.map((s) =>

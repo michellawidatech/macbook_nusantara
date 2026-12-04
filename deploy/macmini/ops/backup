@@ -8,8 +8,22 @@
 # the dump to restore after a bad release is the one that names it.
 setopt err_exit no_unset pipe_fail
 
-home=${NUSANTARA_HOME:-/opt/nusantara}
+# The install this release sits in — /opt/nusantara for the shop,
+# /opt/nusantara-dashboard for the second shop (docs/dashboard.md) — found the
+# way ops/run finds it. NUSANTARA_HOME overrides, for a rehearsal elsewhere.
+release=${0:A:h:h}
+if [[ -n ${NUSANTARA_HOME:-} ]]; then
+  home=$NUSANTARA_HOME
+elif [[ ${release:h:t} == releases ]]; then
+  home=${release:h:h}
+else
+  home=/opt/nusantara
+fi
 pgbin=${PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
+# The database is the one this install's common.env names, so the dashboard's
+# nightly dump is the dashboard's and never the shop's. NUSANTARA_DB overrides.
+dbname=${NUSANTARA_DB:-$(sed -nE "s#^DATABASE_URL=['\"]?[^/]*//[^/]*/([A-Za-z0-9_]+).*#\1#p" $home/etc/common.env 2>/dev/null | head -n 1)}
+[[ -n $dbname ]] || { print -u2 "backup: no database named in $home/etc/common.env"; exit 78 }
 dest=$home/backups
 label=${1:-}
 [[ -z $label || $label =~ '^[A-Za-z0-9][A-Za-z0-9._-]*$' ]] || { print -u2 "backup: not a label: $label"; exit 64 }
@@ -21,7 +35,7 @@ export PGPASSFILE=$home/etc/pgpass
 mkdir -p $dest
 
 # Custom format: compressed, and pg_restore can pick single tables out of it.
-$pgbin/pg_dump --host=127.0.0.1 --username=nusantara --dbname=nusantara_pos_prod \
+$pgbin/pg_dump --host=127.0.0.1 --username=nusantara --dbname=$dbname \
   --format=custom --file=$file.partial
 # A dump pg_restore cannot read is not a backup either.
 $pgbin/pg_restore --list $file.partial > /dev/null

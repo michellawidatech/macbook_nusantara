@@ -7,6 +7,15 @@
 #   sudo -u _nusantara /opt/nusantara/current/ops/reset-transactions --dry-run
 #   sudo -u _nusantara /opt/nusantara/current/ops/reset-transactions
 #
+# The second shop's (docs/dashboard.md) — its database began as a copy of the
+# shop's, and setup-dashboard runs this once to leave only the master data:
+#
+#   sudo -u _nusantara /opt/nusantara-dashboard/current/ops/reset-transactions
+#
+# The install is the one this script sits in (as ops/run finds it), and the
+# database the one that install's common.env names; NUSANTARA_HOME and
+# NUSANTARA_DB override both.
+#
 # GONE: every purchase invoice, its lines, expenses, payments and supplier
 # returns and deposits; every unit, its whole serial history, notes and photos,
 # and every counted-stock movement; every sale, its lines, fees, adjustments,
@@ -31,9 +40,19 @@
 # thing and nothing is deleted. Restore: pg_restore --clean from the dump.
 setopt err_exit no_unset pipe_fail
 
-home=${NUSANTARA_HOME:-/opt/nusantara}
+release=${0:A:h:h}
+if [[ -n ${NUSANTARA_HOME:-} ]]; then
+  home=$NUSANTARA_HOME
+elif [[ ${release:h:t} == releases ]]; then
+  home=${release:h:h}
+else
+  home=/opt/nusantara
+fi
 pgbin=${PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
-dbname=${NUSANTARA_DB:-nusantara_pos_prod}
+dbname=${NUSANTARA_DB:-$(sed -nE "s#^DATABASE_URL=['\"]?[^/]*//[^/]*/([A-Za-z0-9_]+).*#\1#p" $home/etc/common.env 2>/dev/null | head -n 1)}
+[[ -n $dbname ]] || { print -u2 "reset-transactions: no database named in $home/etc/common.env"; exit 78 }
+# The same database, for the backup this takes first.
+export NUSANTARA_HOME=$home NUSANTARA_DB=$dbname
 dry=0
 [[ ${1:-} == --dry-run ]] && dry=1
 
@@ -73,7 +92,9 @@ counts | column -t
 (( dry )) && { print "\n--dry-run: nothing changed."; exit 0 }
 
 print "\nBacking up first…"
-$home/current/ops/backup before-reset
+# The backup beside this script: before the dashboard's first deploy there is
+# no $home/current to find one in.
+zsh ${0:A:h}/backup before-reset
 
 print
 print "This deletes everything listed above except the 'kept' rows, for good."

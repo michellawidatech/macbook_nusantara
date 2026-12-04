@@ -47,6 +47,10 @@ describe("resolveAppEnvironment", () => {
     expect(() => resolveAppEnvironment({ APP_ENV: "production" })).toThrow(
       DatabaseEnvironmentError,
     );
+    // `stage` was retired on 2026-12-04; an old env file must not start.
+    expect(() => resolveAppEnvironment({ APP_ENV: "stage" })).toThrow(
+      DatabaseEnvironmentError,
+    );
     expect(() => resolveAppEnvironment({ APP_ENV: "staging" })).toThrow(
       DatabaseEnvironmentError,
     );
@@ -55,8 +59,8 @@ describe("resolveAppEnvironment", () => {
 
 describe("databaseNameOf", () => {
   it("reads the database out of a connection string", () => {
-    expect(databaseNameOf(dsn("nusantara_pos_stage"))).toBe(
-      "nusantara_pos_stage",
+    expect(databaseNameOf(dsn("nusantara_pos_dashboard"))).toBe(
+      "nusantara_pos_dashboard",
     );
   });
 
@@ -104,13 +108,19 @@ describe("resolveDatabaseUrl", () => {
   });
 
   it("refuses when APP_ENV and the database disagree", () => {
-    // A deploy that writes prod's traffic into the staging shop.
+    // A deploy that writes one shop's sales into the other shop's books.
     expect(() =>
       resolveDatabaseUrl({
         APP_ENV: "prod",
-        DATABASE_URL: dsn(ENVIRONMENT_DATABASE.stage),
+        DATABASE_URL: dsn(ENVIRONMENT_DATABASE.dashboard),
       }),
-    ).toThrow(/belongs to stage/);
+    ).toThrow(/belongs to dashboard/);
+    expect(() =>
+      resolveDatabaseUrl({
+        APP_ENV: "dashboard",
+        DATABASE_URL: dsn(ENVIRONMENT_DATABASE.prod),
+      }),
+    ).toThrow(/belongs to prod/);
   });
 
   it("refuses a missing DATABASE_URL rather than guessing one", () => {

@@ -4,11 +4,11 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { Spin } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppLayout } from "./layouts/AppLayout.js";
-import { useSession, watchSession } from "./lib/session.js";
+import { hasChatbot, useSession, watchSession } from "./lib/session.js";
 import { LoginPage } from "./routes/LoginPage.js";
 import { ChangePasswordPage } from "./routes/ChangePasswordPage.js";
 import { PAGE_ROUTES } from "./pages.js";
-import { isFinancePath } from "./layouts/navigation.js";
+import { isChatbotPath, isFinancePath } from "./layouts/navigation.js";
 import { FinanceLocked } from "./routes/finance/FinanceLocked.js";
 import { AuditPage } from "./routes/audit/AuditPage.js";
 
@@ -48,7 +48,7 @@ export function App() {
       <Route
         path="/audit"
         element={
-          staff.canViewAudit ? (
+          staff.canViewAudit && hasChatbot(staff) ? (
             <AuditPage />
           ) : (
             <Navigate to="/stock/inventory" replace />
@@ -64,6 +64,10 @@ export function App() {
             element={
               isFinancePath(r.path) && !staff.canViewFinance ? (
                 <FinanceLocked />
+              ) : isChatbotPath(r.path) && !hasChatbot(staff) ? (
+                // An install without a chatbot (2026-12-04): a bookmark
+                // to /chat lands on stock, like any unknown path.
+                <Navigate to="/stock/inventory" replace />
               ) : (
                 r.element
               )

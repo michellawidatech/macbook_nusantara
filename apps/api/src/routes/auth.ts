@@ -293,6 +293,7 @@ export function authRouter(deps: AuthRouterDeps): Router {
             canViewFinance: staff.canViewFinance,
             canViewAudit: staff.canViewAudit,
             mustChangePassword: staff.mustChangePassword,
+            chatbot: config.chatbot,
           },
           expiresAt: session.expiresAt,
         });
@@ -306,7 +307,9 @@ export function authRouter(deps: AuthRouterDeps): Router {
   const auth = requireAuth({ db, config });
 
   router.get("/me", auth, (req, res) => {
-    res.json({ staff: req.staff });
+    // `chatbot` is the install's, not the person's: it rides on the staff
+    // answer because that is what the web app already asks for on every load.
+    res.json({ staff: { ...req.staff, chatbot: config.chatbot } });
   });
 
   /**
@@ -445,7 +448,10 @@ export function authRouter(deps: AuthRouterDeps): Router {
           { evt: "auth.password.changed", ctx: { staffId: me.id } },
           "kata sandi diganti",
         );
-        res.json({ staff, expiresAt: session.expiresAt });
+        res.json({
+          staff: { ...staff, chatbot: config.chatbot },
+          expiresAt: session.expiresAt,
+        });
       } catch (error) {
         next(error);
       }
