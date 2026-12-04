@@ -752,6 +752,81 @@ describe("documents and the ledger across the two stores", () => {
     await db.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS "${row!.seq}"`);
   }
 
+  /**
+   * Pagedangan's own shop, catalogue and one machine on its shelf, committed
+   * in store2 beside whatever Gading Serpong holds. Returns the unit.
+   */
+  async function pagedanganMachine() {
+    const warehouse = {
+      id: "wh_pgd_1",
+      code: "PGD-01",
+      name: "Toko Pagedangan",
+      active: true,
+      kind: "TOKO",
+    };
+    const model = {
+      id: "m_pgd_air",
+      name: "MacBook Air PGD",
+      category: "MacBook Air",
+      releaseYear: 2020,
+      line: "AIR",
+      sizeInch: 13.3,
+      source: "MANUAL",
+      axes: [{ name: "Chip", values: ["M1"] }],
+    };
+    const sku = {
+      id: "m_pgd_air_v1",
+      modelId: model.id,
+      code: "PGD AIR M1",
+      name: model.name,
+      variantLabel: "M1",
+      axisValues: { Chip: "M1" },
+      price: 8_000_000,
+    };
+    const unit = {
+      serial: "PGDSERIAL0001",
+      skuId: sku.id,
+      status: "TERSEDIA",
+      locationId: warehouse.id,
+      buy: 7_000_000,
+      description: "",
+      poId: null,
+    };
+    const intake = {
+      id: "ev_pgd_intake",
+      serial: unit.serial,
+      seq: 1,
+      type: "DITERIMA",
+      at: NOW.toISOString(),
+      fromStatus: "-",
+      toStatus: "TERSEDIA",
+      locationId: warehouse.id,
+      staff: "Isolation Test",
+    };
+    await commit(
+      "store2",
+      encodeChangeset(
+        diffStore(
+          {
+            warehouses: [],
+            models: [],
+            skus: [],
+            units: [],
+            events: [],
+          } as unknown as StoreShape,
+          {
+            warehouses: [warehouse],
+            models: [model],
+            skus: [sku],
+            units: [unit],
+            events: [intake],
+          } as unknown as StoreShape,
+        ),
+      ),
+    );
+    return unit;
+  }
+
   it("covers every store-owned collection", () => {
     expect([...STORE_OWNED].sort()).toEqual(
       COLLECTION_NAMES.filter(
@@ -853,74 +928,7 @@ describe("documents and the ledger across the two stores", () => {
     await truncateAll(db);
     await actor();
     await loadDemo("main");
-    // Pagedangan's own shop, catalogue and one machine on its shelf.
-    const warehouse = {
-      id: "wh_pgd_1",
-      code: "PGD-01",
-      name: "Toko Pagedangan",
-      active: true,
-      kind: "TOKO",
-    };
-    const model = {
-      id: "m_pgd_air",
-      name: "MacBook Air PGD",
-      category: "MacBook Air",
-      releaseYear: 2020,
-      line: "AIR",
-      sizeInch: 13.3,
-      source: "MANUAL",
-      axes: [{ name: "Chip", values: ["M1"] }],
-    };
-    const sku = {
-      id: "m_pgd_air_v1",
-      modelId: model.id,
-      code: "PGD AIR M1",
-      name: model.name,
-      variantLabel: "M1",
-      axisValues: { Chip: "M1" },
-      price: 8_000_000,
-    };
-    const unit = {
-      serial: "PGDSERIAL0001",
-      skuId: sku.id,
-      status: "TERSEDIA",
-      locationId: warehouse.id,
-      buy: 7_000_000,
-      description: "",
-      poId: null,
-    };
-    const intake = {
-      id: "ev_pgd_intake",
-      serial: unit.serial,
-      seq: 1,
-      type: "DITERIMA",
-      at: NOW.toISOString(),
-      fromStatus: "-",
-      toStatus: "TERSEDIA",
-      locationId: warehouse.id,
-      staff: "Isolation Test",
-    };
-    await commit(
-      "store2",
-      encodeChangeset(
-        diffStore(
-          {
-            warehouses: [],
-            models: [],
-            skus: [],
-            units: [],
-            events: [],
-          } as unknown as StoreShape,
-          {
-            warehouses: [warehouse],
-            models: [model],
-            skus: [sku],
-            units: [unit],
-            events: [intake],
-          } as unknown as StoreShape,
-        ),
-      ),
-    );
+    const unit = await pagedanganMachine();
     const mainBefore = await snap("main");
     const pgdShop = await shopOf("store2");
     expect(pgdShop["units"]!.map((u) => u["serial"])).toEqual([unit.serial]);
@@ -948,5 +956,150 @@ describe("documents and the ledger across the two stores", () => {
     expect(
       await db.unitEvent.count({ where: { unit: { storeId: "main" } } }),
     ).toBe((mainBefore["events"] as Row[]).length);
+  }, 180_000);
+
+  /** A sale of Gading Serpong's that a payment id can name as `<order>-legacy`. */
+  async function gadingSerpongSale(): Promise<Row> {
+    const order = (await shopOf("main"))["orders"]![0]!;
+    expect(
+      await db.order.findUnique({
+        where: { id: order["id"] as string },
+        select: { storeId: true },
+      }),
+    ).toEqual({ storeId: "main" });
+    return order;
+  }
+
+  it("refuses a Pagedangan payment log line naming a Gading Serpong sale's implied payment", async () => {
+    // `<order>-legacy` is the id of a payment no row holds — no id the gate
+    // can see — so the sale behind it is looked for in the commit's store.
+    await truncateAll(db);
+    await actor();
+    await loadDemo("main");
+    const order = await gadingSerpongSale();
+    const paymentId = `${String(order["id"])}-legacy`;
+    const line = {
+      id: "plog_pgd_foreign",
+      paymentId,
+      at: NOW.toISOString(),
+      staff: "Isolation Test",
+      action: "REMOVED",
+      before: { amount: 1_000_000, state: "SETTLED" },
+    };
+    const payments = await db.payment.count();
+    await expect(
+      commit(
+        "store2",
+        encodeChangeset(
+          diffStore(
+            { paymentLog: [] } as unknown as StoreShape,
+            { paymentLog: [line] } as unknown as StoreShape,
+          ),
+        ),
+      ),
+    ).rejects.toThrow(`Pembayaran ${paymentId} tidak ditemukan.`);
+    expect(
+      await db.payment.findUnique({ where: { id: paymentId } }),
+    ).toBeNull();
+    expect(await db.payment.count()).toBe(payments);
+    expect(await db.paymentLog.count()).toBe(0);
+  }, 180_000);
+
+  it("refuses a Pagedangan reconciliation naming a Gading Serpong sale's implied payment", async () => {
+    await truncateAll(db);
+    await actor();
+    await loadDemo("main");
+    const order = await gadingSerpongSale();
+    const paymentId = `${String(order["id"])}-legacy`;
+    const day = {
+      id: "rc_pgd_foreign",
+      kind: "DAILY",
+      pot: "BANK",
+      periodStart: "2026-09-13",
+      periodEnd: "2026-09-13",
+      posBalance: 1_000_000,
+      actualBalance: 1_000_000,
+      status: "ADJUSTED",
+      staff: "Isolation Test",
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+      asides: [],
+      edits: [
+        {
+          id: "re_pgd_foreign",
+          paymentId,
+          action: "EDITED",
+          before: 1_000_000,
+          after: 999_999,
+          staff: "Isolation Test",
+          at: NOW.toISOString(),
+        },
+      ],
+    };
+    const payments = await db.payment.count();
+    await expect(
+      commit(
+        "store2",
+        encodeChangeset(
+          diffStore(
+            { reconciliations: [] } as unknown as StoreShape,
+            { reconciliations: [day] } as unknown as StoreShape,
+          ),
+        ),
+      ),
+    ).rejects.toThrow(/tidak ditemukan/);
+    expect(
+      await db.payment.findUnique({ where: { id: paymentId } }),
+    ).toBeNull();
+    expect(await db.payment.count()).toBe(payments);
+    expect(await db.reconciliation.count()).toBe(0);
+    expect(await db.reconciliationEdit.count()).toBe(0);
+  }, 180_000);
+
+  it("refuses a Pagedangan history row naming a Gading Serpong document by its number", async () => {
+    // A document number holds a `/`: no id the gate can see.
+    await truncateAll(db);
+    await actor();
+    await loadDemo("main");
+    const order = await gadingSerpongSale();
+    const code = order["code"] as string;
+    expect(code).toMatch(/^SI-\d{4}\/\d{2}-\d{6}$/);
+    const unit = await pagedanganMachine();
+    const note = {
+      id: "ev_pgd_foreign",
+      serial: unit.serial,
+      seq: 2,
+      type: "DICATAT",
+      at: NOW.toISOString(),
+      fromStatus: "TERSEDIA",
+      toStatus: "TERSEDIA",
+      locationId: unit.locationId,
+      note: `Lihat ${code}`,
+      refCode: code,
+      staff: "Isolation Test",
+    };
+    const events = await db.unitEvent.count();
+    await expect(
+      commit(
+        "store2",
+        encodeChangeset(
+          diffStore(
+            { events: [] } as unknown as StoreShape,
+            { events: [note] } as unknown as StoreShape,
+          ),
+        ),
+      ),
+    ).rejects.toThrow(
+      `Dokumen ${code} yang disebut riwayat unit tidak ditemukan.`,
+    );
+    expect(
+      await db.unitEvent.findUnique({ where: { id: note.id } }),
+    ).toBeNull();
+    expect(await db.unitEvent.count()).toBe(events);
+    expect(
+      await db.unitEvent.count({
+        where: { orderId: order["id"] as string, unit: { storeId: "store2" } },
+      }),
+    ).toBe(0);
   }, 180_000);
 });

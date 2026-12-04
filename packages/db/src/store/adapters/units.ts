@@ -555,7 +555,7 @@ async function documentLink(
   }
   if (link === undefined) {
     throw new StoreValidationError(
-      `Riwayat unit menyebut dokumen ${code}, yang tidak ada.`,
+      `Dokumen ${code} yang disebut riwayat unit tidak ditemukan.`,
       "events",
     );
   }
