@@ -18,6 +18,10 @@
 # chatbot (docs/chatbot-rag.md), and `chatbot` walks the whole WhatsApp path
 # and says which half of it is broken (docs/chatbot-runbook.md). `chat-review
 # [--days N]` runs the chatbot audit now instead of at night (2026-11-18).
+# `move-pagedangan [--from-database nusantara_pos_store2] [--to-database
+# nusantara_pos_prod|nusantara_pos_rehearsal] [--by ersen] [--commit]` moves
+# Pagedangan's opening stock into the one database — without --commit the
+# whole move runs and is rolled back (a dry run).
 #
 # Configuration comes from $NUSANTARA_HOME/etc: common.env for everything plus
 # one file per process, so the API never holds the webhook's APP_SECRET.
@@ -60,9 +64,12 @@ case $proc in
   # process here that legitimately loads both files, and it prints whether a
   # secret is SET and never what it is.
   chatbot)   envfile=;            heap=256 ;;
+  # Pagedangan's opening stock into the one database, once (2026-12-05):
+  # common.env's DATABASE_URL with the database renamed, both ends.
+  move-pagedangan) envfile=; heap=512 ;;
   # The chatbot audit by hand: the worker's role and Anthropic token.
   chat-review) envfile=worker.env; heap=256 ;;
-  *) print -u2 "usage: run api|webhook|worker|wa-gateway|staff|accounts|knowledge|chatbot|chat-review [args…]"; exit 64 ;;
+  *) print -u2 "usage: run api|webhook|worker|wa-gateway|staff|accounts|knowledge|chatbot|chat-review|move-pagedangan [args…]"; exit 64 ;;
 esac
 
 load $home/etc/common.env
