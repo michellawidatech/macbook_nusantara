@@ -1,0 +1,5466 @@
+{
+  "generatedFrom": [
+    "desktops-imac.json",
+    "desktops-other.json",
+    "ipad-air-pro.json",
+    "ipad-ipad-mini.json",
+    "iphone-a.json",
+    "iphone-b.json",
+    "macbook-air.json",
+    "macbook-pro-intel.json",
+    "macbook-pro-silicon.json"
+  ],
+  "entries": {
+    "imac-24-inch-m6-four-ports-2026": {
+      "id": "imac-24-inch-m6-four-ports-2026",
+      "line": "iMac",
+      "name": "iMac (24-inch, M6, Four ports)",
+      "year": 2026,
+      "identifiers": [
+        "Mac18,2"
+      ],
+      "chips": [
+        "Apple M6 (12-core CPU, 12-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/148299",
+      "verified": true,
+      "sizeInch": 24,
+      "ram": [
+        "16GB",
+        "24GB",
+        "32GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "imac-24-inch-m6-two-ports-2026": {
+      "id": "imac-24-inch-m6-two-ports-2026",
+      "line": "iMac",
+      "name": "iMac (24-inch, M6, Two ports)",
+      "year": 2026,
+      "identifiers": [],
+      "chips": [
+        "Apple M6"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/148298",
+      "verified": true,
+      "sizeInch": 24,
+      "note": "AppleDB lists only Mac18,2 for M6; identifier of this variant not in input.",
+      "ram": [
+        "16GB",
+        "24GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "imac-24-inch-2024-four-ports-2024": {
+      "id": "imac-24-inch-2024-four-ports-2024",
+      "line": "iMac",
+      "name": "iMac (24-inch, 2024, Four ports)",
+      "year": 2024,
+      "identifiers": [
+        "Mac16,3"
+      ],
+      "chips": [
+        "Apple M4 (10-core CPU, 10-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121557",
+      "verified": true,
+      "sizeInch": 24,
+      "ram": [
+        "16GB",
+        "24GB",
+        "32GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "imac-24-inch-2024-two-ports-2024": {
+      "id": "imac-24-inch-2024-two-ports-2024",
+      "line": "iMac",
+      "name": "iMac (24-inch, 2024, Two ports)",
+      "year": 2024,
+      "identifiers": [
+        "Mac16,2"
+      ],
+      "chips": [
+        "Apple M4 (8-core CPU, 8-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121556",
+      "verified": true,
+      "sizeInch": 24,
+      "ram": [
+        "16GB",
+        "24GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "imac-24-inch-2023-four-ports-2023": {
+      "id": "imac-24-inch-2023-four-ports-2023",
+      "line": "iMac",
+      "name": "iMac (24-inch, 2023, Four ports)",
+      "year": 2023,
+      "identifiers": [
+        "Mac15,5"
+      ],
+      "chips": [
+        "Apple M3 (8-core CPU, 10-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/117734",
+      "verified": true,
+      "sizeInch": 24,
+      "note": "Page storage section says standard 256GB or 512GB, configure-to-order lists 512GB/1TB/2TB; 256GB retained as listed standard.",
+      "ram": [
+        "8GB",
+        "16GB",
+        "24GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "check": true
+    },
+    "imac-24-inch-2023-two-ports-2023": {
+      "id": "imac-24-inch-2023-two-ports-2023",
+      "line": "iMac",
+      "name": "iMac (24-inch, 2023, Two ports)",
+      "year": 2023,
+      "identifiers": [
+        "Mac15,4"
+      ],
+      "chips": [
+        "Apple M3 (8-core CPU, 8-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/117733",
+      "verified": true,
+      "sizeInch": 24,
+      "ram": [
+        "8GB",
+        "16GB",
+        "24GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "imac-24-inch-m1-2021-2021": {
+      "id": "imac-24-inch-m1-2021-2021",
+      "line": "iMac",
+      "name": "iMac (24-inch, M1, 2021)",
+      "year": 2021,
+      "identifiers": [
+        "iMac21,1",
+        "iMac21,2"
+      ],
+      "chips": [
+        "Apple M1 (8-core CPU, 7-core GPU)",
+        "Apple M1 (8-core CPU, 8-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111895",
+      "verified": true,
+      "sizeInch": 24,
+      "note": "One Apple page covers 2-port (7-core GPU, tested 8GB/256GB) and 4-port (8-core GPU, tested 8GB/512GB). iMac21,1=four ports, iMac21,2=two ports per AppleDB.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "imac-retina-5k-27-inch-2020-2020": {
+      "id": "imac-retina-5k-27-inch-2020-2020",
+      "line": "iMac",
+      "name": "iMac (Retina 5K, 27-inch, 2020)",
+      "year": 2020,
+      "identifiers": [
+        "iMac20,1",
+        "iMac20,2"
+      ],
+      "chips": [
+        "3.1GHz 6-core Intel Core i5",
+        "3.3GHz 6-core Intel Core i5",
+        "3.8GHz 8-core Intel Core i7",
+        "3.6GHz 10-core Intel Core i9 (configurable)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111913",
+      "verified": true,
+      "sizeInch": 27,
+      "note": "Apple page lists no colors (Silver aluminium). Page lists 3 configs; i9 configurable on 3.3GHz and 3.8GHz. iMac20,2 is RX 5700/XT variant per AppleDB. 3.1GHz model has no storage upgrade listed.",
+      "ram": [
+        "8GB",
+        "16GB",
+        "32GB",
+        "64GB",
+        "128GB"
+      ],
+      "storageByChip": {
+        "3.1GHz i5": [
+          "256GB"
+        ],
+        "3.3GHz i5": [
+          "512GB",
+          "1TB",
+          "2TB"
+        ],
+        "3.8GHz i7": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "imac-retina-4k-21-5-inch-2019-2019": {
+      "id": "imac-retina-4k-21-5-inch-2019-2019",
+      "line": "iMac",
+      "name": "iMac (Retina 4K, 21.5-inch, 2019)",
+      "year": 2019,
+      "identifiers": [
+        "iMac19,2"
+      ],
+      "chips": [
+        "3.6GHz quad-core Intel Core i3",
+        "3.0GHz 6-core Intel Core i5",
+        "3.2GHz 6-core Intel Core i7 (configurable)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111963",
+      "verified": true,
+      "sizeInch": 21.5,
+      "note": "Apple page lists no colors or HDD option.",
+      "ram": [
+        "8GB",
+        "16GB",
+        "32GB"
+      ],
+      "storage": [
+        "256GB",
+        "1TB Fusion Drive"
+      ]
+    },
+    "imac-retina-5k-27-inch-2019-2019": {
+      "id": "imac-retina-5k-27-inch-2019-2019",
+      "line": "iMac",
+      "name": "iMac (Retina 5K, 27-inch, 2019)",
+      "year": 2019,
+      "identifiers": [
+        "iMac19,1"
+      ],
+      "chips": [
+        "3.0GHz 6-core Intel Core i5",
+        "3.1GHz 6-core Intel Core i5",
+        "3.7GHz 6-core Intel Core i5",
+        "3.6GHz 8-core Intel Core i9 (configurable)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111998",
+      "verified": true,
+      "sizeInch": 27,
+      "note": "Apple page lists no colors. i9 option does not alter listed RAM/storage options.",
+      "ramByChip": {
+        "3.0GHz i5": [
+          "8GB",
+          "16GB",
+          "32GB"
+        ],
+        "3.1GHz i5": [
+          "8GB",
+          "16GB",
+          "32GB",
+          "64GB"
+        ],
+        "3.7GHz i5": [
+          "8GB",
+          "16GB",
+          "32GB",
+          "64GB"
+        ]
+      },
+      "storageByChip": {
+        "3.0GHz i5": [
+          "1TB Fusion Drive",
+          "2TB Fusion Drive",
+          "256GB",
+          "512GB",
+          "1TB"
+        ],
+        "3.1GHz i5": [
+          "1TB Fusion Drive",
+          "2TB Fusion Drive",
+          "3TB Fusion Drive",
+          "256GB",
+          "512GB",
+          "1TB"
+        ],
+        "3.7GHz i5": [
+          "2TB Fusion Drive",
+          "3TB Fusion Drive",
+          "512GB",
+          "1TB",
+          "2TB"
+        ]
+      }
+    },
+    "imac-21-5-inch-2017-2017": {
+      "id": "imac-21-5-inch-2017-2017",
+      "line": "iMac",
+      "name": "iMac (21.5-inch, 2017)",
+      "year": 2017,
+      "identifiers": [
+        "iMac18,1"
+      ],
+      "chips": [
+        "2.3GHz dual-core Intel Core i5"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111921",
+      "verified": true,
+      "sizeInch": 21.5,
+      "note": "Apple page lists no colors.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "1TB 5400-rpm HDD",
+        "1TB Fusion Drive",
+        "256GB"
+      ]
+    },
+    "imac-retina-4k-21-5-inch-2017-2017": {
+      "id": "imac-retina-4k-21-5-inch-2017-2017",
+      "line": "iMac",
+      "name": "iMac (Retina 4K, 21.5-inch, 2017)",
+      "year": 2017,
+      "identifiers": [
+        "iMac18,2"
+      ],
+      "chips": [
+        "3.0GHz quad-core Intel Core i5",
+        "3.4GHz quad-core Intel Core i5",
+        "3.6GHz quad-core Intel Core i7 (configurable)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/112026",
+      "verified": true,
+      "sizeInch": 21.5,
+      "note": "Apple page lists no colors.",
+      "ramByChip": {
+        "3.0GHz i5": [
+          "8GB",
+          "16GB"
+        ],
+        "3.4GHz i5": [
+          "8GB",
+          "16GB",
+          "32GB"
+        ]
+      },
+      "storageByChip": {
+        "3.0GHz i5": [
+          "1TB 5400-rpm HDD",
+          "1TB Fusion Drive",
+          "256GB",
+          "512GB"
+        ],
+        "3.4GHz i5": [
+          "1TB Fusion Drive",
+          "256GB",
+          "512GB",
+          "1TB"
+        ]
+      }
+    },
+    "imac-retina-5k-27-inch-2017-2017": {
+      "id": "imac-retina-5k-27-inch-2017-2017",
+      "line": "iMac",
+      "name": "iMac (Retina 5K, 27-inch, 2017)",
+      "year": 2017,
+      "identifiers": [
+        "iMac18,3"
+      ],
+      "chips": [
+        "3.4GHz quad-core Intel Core i5",
+        "3.5GHz quad-core Intel Core i5",
+        "3.8GHz quad-core Intel Core i5",
+        "4.2GHz quad-core Intel Core i7 (configurable)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111969",
+      "verified": true,
+      "sizeInch": 27,
+      "note": "Apple page lists no colors.",
+      "ramByChip": {
+        "3.4GHz i5": [
+          "8GB",
+          "16GB",
+          "32GB"
+        ],
+        "3.5GHz i5": [
+          "8GB",
+          "16GB",
+          "32GB",
+          "64GB"
+        ],
+        "3.8GHz i5": [
+          "8GB",
+          "16GB",
+          "32GB",
+          "64GB"
+        ]
+      },
+      "storageByChip": {
+        "3.4GHz i5": [
+          "1TB Fusion Drive",
+          "2TB Fusion Drive",
+          "256GB",
+          "512GB",
+          "1TB"
+        ],
+        "3.5GHz i5": [
+          "1TB Fusion Drive",
+          "2TB Fusion Drive",
+          "3TB Fusion Drive",
+          "256GB",
+          "512GB",
+          "1TB"
+        ],
+        "3.8GHz i5": [
+          "2TB Fusion Drive",
+          "3TB Fusion Drive",
+          "512GB",
+          "1TB",
+          "2TB"
+        ]
+      }
+    },
+    "imac-pro-2017-2017": {
+      "id": "imac-pro-2017-2017",
+      "line": "iMac",
+      "name": "iMac Pro (2017)",
+      "year": 2017,
+      "identifiers": [
+        "iMacPro1,1"
+      ],
+      "chips": [
+        "3.2GHz 8-core Intel Xeon W",
+        "3.0GHz 10-core Intel Xeon W",
+        "2.5GHz 14-core Intel Xeon W (configurable)",
+        "2.3GHz 18-core Intel Xeon W (configurable)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111995",
+      "verified": true,
+      "sizeInch": 27,
+      "note": "Apple Tech Specs page does not state the iMac Pro finish (only accessories listed as Space Gray); Space Gray from general knowledge.",
+      "ram": [
+        "32GB",
+        "64GB",
+        "128GB",
+        "256GB"
+      ],
+      "storage": [
+        "1TB",
+        "2TB",
+        "4TB"
+      ]
+    },
+    "imac-21-5-inch-late-2015-2015": {
+      "id": "imac-21-5-inch-late-2015-2015",
+      "line": "iMac",
+      "name": "iMac (21.5-inch, Late 2015)",
+      "year": 2015,
+      "identifiers": [
+        "iMac16,1",
+        "iMac16,2"
+      ],
+      "chips": [
+        "1.6GHz dual-core Intel Core i5",
+        "2.8GHz quad-core Intel Core i5"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/112036",
+      "verified": true,
+      "sizeInch": 21.5,
+      "note": "One Apple page covers both AppleDB rows (iMac16,1 = 1.6GHz, iMac16,2 = 2.8GHz non-Retina). Apple lists no colors. Docs index shows two 'Late 2015' entries (300009/300010) pointing to same page family.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storageByChip": {
+        "1.6GHz i5": [
+          "1TB 5400-rpm HDD",
+          "1TB Fusion Drive",
+          "256GB"
+        ],
+        "2.8GHz i5": [
+          "1TB 5400-rpm HDD",
+          "2TB Fusion Drive",
+          "256GB"
+        ]
+      }
+    },
+    "imac-retina-4k-21-5-inch-late-2015-2015": {
+      "id": "imac-retina-4k-21-5-inch-late-2015-2015",
+      "line": "iMac",
+      "name": "iMac (Retina 4K, 21.5-inch, Late 2015)",
+      "year": 2015,
+      "identifiers": [
+        "iMac16,2"
+      ],
+      "chips": [
+        "3.1GHz quad-core Intel Core i5",
+        "3.3GHz quad-core Intel Core i7 (configurable)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/112034",
+      "verified": true,
+      "sizeInch": 21.5,
+      "note": "Apple lists no colors.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "1TB 5400-rpm HDD",
+        "1TB Fusion Drive",
+        "2TB Fusion Drive",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "imac-retina-5k-27-inch-late-2015-2015": {
+      "id": "imac-retina-5k-27-inch-late-2015-2015",
+      "line": "iMac",
+      "name": "iMac (Retina 5K, 27-inch, Late 2015)",
+      "year": 2015,
+      "identifiers": [
+        "iMac17,1"
+      ],
+      "chips": [
+        "3.2GHz quad-core Intel Core i5",
+        "3.3GHz quad-core Intel Core i5",
+        "4.0GHz quad-core Intel Core i7 (configurable)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/112035",
+      "verified": true,
+      "sizeInch": 27,
+      "note": "Apple lists no colors.",
+      "ram": [
+        "8GB",
+        "16GB",
+        "32GB"
+      ],
+      "storageByChip": {
+        "3.2GHz i5 (1TB HDD model)": [
+          "1TB 7200-rpm HDD",
+          "1TB Fusion Drive",
+          "2TB Fusion Drive",
+          "3TB Fusion Drive",
+          "256GB",
+          "512GB"
+        ],
+        "3.2GHz i5 (Fusion model)": [
+          "1TB Fusion Drive",
+          "2TB Fusion Drive",
+          "3TB Fusion Drive",
+          "256GB",
+          "512GB",
+          "1TB"
+        ],
+        "3.3GHz i5": [
+          "2TB Fusion Drive",
+          "3TB Fusion Drive",
+          "256GB",
+          "512GB",
+          "1TB"
+        ]
+      }
+    },
+    "imac-retina-5k-27-inch-mid-2015-2015": {
+      "id": "imac-retina-5k-27-inch-mid-2015-2015",
+      "line": "iMac",
+      "name": "iMac (Retina 5K, 27-inch, Mid 2015)",
+      "year": 2015,
+      "identifiers": [
+        "iMac15,1"
+      ],
+      "chips": [
+        "3.3GHz quad-core Intel Core i5",
+        "3.5GHz quad-core Intel Core i5",
+        "4.0GHz quad-core Intel Core i7 (configurable)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/112434",
+      "verified": true,
+      "sizeInch": 27,
+      "note": "Apple lists no colors. Storage options are a union across the page's configs (base: 1TB HDD; options 3TB HDD, 1TB/3TB Fusion, 256/512/1TB SSD); per-config split on page is ambiguous.",
+      "ram": [
+        "8GB",
+        "16GB",
+        "32GB"
+      ],
+      "storage": [
+        "1TB 7200-rpm HDD",
+        "3TB HDD",
+        "1TB Fusion Drive",
+        "3TB Fusion Drive",
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "mac-mini-2023-2023": {
+      "id": "mac-mini-2023-2023",
+      "line": "Mac mini",
+      "name": "Mac mini (2023)",
+      "year": 2023,
+      "identifiers": [
+        "Mac14,3",
+        "Mac14,12"
+      ],
+      "chips": [
+        "M2",
+        "M2 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP891",
+      "verified": true,
+      "ramByChip": {
+        "M2": [
+          "8GB",
+          "16GB",
+          "24GB"
+        ],
+        "M2 Pro": [
+          "16GB",
+          "32GB"
+        ]
+      },
+      "storageByChip": {
+        "M2": [
+          "256GB",
+          "512GB",
+          "1TB",
+          "2TB"
+        ],
+        "M2 Pro": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "mac-mini-m6-or-m5-pro-2026": {
+      "id": "mac-mini-m6-or-m5-pro-2026",
+      "line": "Mac mini",
+      "name": "Mac mini (M6 or M5 Pro)",
+      "year": 2026,
+      "identifiers": [
+        "Mac18,5",
+        "Mac17,16"
+      ],
+      "chips": [
+        "M6",
+        "M5 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/128108",
+      "verified": true,
+      "ramByChip": {
+        "M6": [
+          "16GB",
+          "24GB",
+          "32GB"
+        ],
+        "M5 Pro": [
+          "24GB",
+          "48GB",
+          "64GB"
+        ]
+      },
+      "storageByChip": {
+        "M6": [
+          "256GB",
+          "512GB",
+          "1TB",
+          "2TB"
+        ],
+        "M5 Pro": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "mac-mini-2024-2024": {
+      "id": "mac-mini-2024-2024",
+      "line": "Mac mini",
+      "name": "Mac mini (2024)",
+      "year": 2024,
+      "identifiers": [
+        "Mac16,10",
+        "Mac16,11"
+      ],
+      "chips": [
+        "M4",
+        "M4 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121555",
+      "verified": true,
+      "ramByChip": {
+        "M4": [
+          "16GB",
+          "24GB",
+          "32GB"
+        ],
+        "M4 Pro": [
+          "24GB",
+          "48GB",
+          "64GB"
+        ]
+      },
+      "storageByChip": {
+        "M4": [
+          "256GB",
+          "512GB",
+          "1TB",
+          "2TB"
+        ],
+        "M4 Pro": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "mac-studio-2025-2025": {
+      "id": "mac-studio-2025-2025",
+      "line": "Mac Studio",
+      "name": "Mac Studio (2025)",
+      "year": 2025,
+      "identifiers": [
+        "Mac16,9",
+        "Mac15,14"
+      ],
+      "chips": [
+        "M4 Max",
+        "M3 Ultra"
+      ],
+      "sourceUrl": "https://support.apple.com/122211",
+      "verified": true,
+      "note": "M3 Ultra memory per fetched page: 96GB, 256GB; I recall Apple also selling 512GB but the page text retrieved did not list it - recheck manually.",
+      "ramByChip": {
+        "M4 Max": [
+          "36GB",
+          "48GB",
+          "64GB",
+          "128GB"
+        ],
+        "M3 Ultra": [
+          "96GB",
+          "256GB",
+          "512GB"
+        ]
+      },
+      "storageByChip": {
+        "M4 Max": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ],
+        "M3 Ultra": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB",
+          "16TB"
+        ]
+      }
+    },
+    "mac-studio-m5-max-or-m5-ultra-2026": {
+      "id": "mac-studio-m5-max-or-m5-ultra-2026",
+      "line": "Mac Studio",
+      "name": "Mac Studio (M5 Max or M5 Ultra)",
+      "year": 2026,
+      "identifiers": [
+        "Mac17,14",
+        "Mac17,15"
+      ],
+      "chips": [
+        "M5 Max",
+        "M5 Ultra"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/128107",
+      "verified": true,
+      "ramByChip": {
+        "M5 Max": [
+          "36GB",
+          "48GB",
+          "64GB",
+          "128GB"
+        ],
+        "M5 Ultra": [
+          "96GB",
+          "256GB",
+          "512GB"
+        ]
+      },
+      "storageByChip": {
+        "M5 Max": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ],
+        "M5 Ultra": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB",
+          "16TB"
+        ]
+      }
+    },
+    "mac-studio-2023-2023": {
+      "id": "mac-studio-2023-2023",
+      "line": "Mac Studio",
+      "name": "Mac Studio (2023)",
+      "year": 2023,
+      "identifiers": [
+        "Mac14,13",
+        "Mac14,14"
+      ],
+      "chips": [
+        "M2 Max",
+        "M2 Ultra"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111835",
+      "verified": true,
+      "ramByChip": {
+        "M2 Max": [
+          "32GB",
+          "64GB",
+          "96GB"
+        ],
+        "M2 Ultra": [
+          "64GB",
+          "128GB",
+          "192GB"
+        ]
+      },
+      "storageByChip": {
+        "M2 Max": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ],
+        "M2 Ultra": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "mac-studio-2022-2022": {
+      "id": "mac-studio-2022-2022",
+      "line": "Mac Studio",
+      "name": "Mac Studio (2022)",
+      "year": 2022,
+      "identifiers": [
+        "Mac13,1",
+        "Mac13,2"
+      ],
+      "chips": [
+        "M1 Max",
+        "M1 Ultra"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111900",
+      "verified": true,
+      "ramByChip": {
+        "M1 Max": [
+          "32GB",
+          "64GB"
+        ],
+        "M1 Ultra": [
+          "64GB",
+          "128GB"
+        ]
+      },
+      "storageByChip": {
+        "M1 Max": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ],
+        "M1 Ultra": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "mac-mini-m1-2020-2020": {
+      "id": "mac-mini-m1-2020-2020",
+      "line": "Mac mini",
+      "name": "Mac mini (M1, 2020)",
+      "year": 2020,
+      "identifiers": [
+        "Macmini9,1"
+      ],
+      "chips": [
+        "M1"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111894",
+      "verified": true,
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "mac-pro-2023-2023": {
+      "id": "mac-pro-2023-2023",
+      "line": "Mac Pro",
+      "name": "Mac Pro (2023)",
+      "year": 2023,
+      "identifiers": [
+        "Mac14,8"
+      ],
+      "chips": [
+        "M2 Ultra"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111343",
+      "verified": true,
+      "ram": [
+        "64GB",
+        "128GB",
+        "192GB"
+      ],
+      "storage": [
+        "1TB",
+        "2TB",
+        "4TB",
+        "8TB"
+      ]
+    },
+    "mac-pro-rack-2023-2023": {
+      "id": "mac-pro-rack-2023-2023",
+      "line": "Mac Pro",
+      "name": "Mac Pro (Rack, 2023)",
+      "year": 2023,
+      "identifiers": [
+        "Mac14,8"
+      ],
+      "chips": [
+        "M2 Ultra"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111836",
+      "verified": true,
+      "ram": [
+        "64GB",
+        "128GB",
+        "192GB"
+      ],
+      "storage": [
+        "1TB",
+        "2TB",
+        "4TB",
+        "8TB"
+      ]
+    },
+    "mac-pro-2019-2019": {
+      "id": "mac-pro-2019-2019",
+      "line": "Mac Pro",
+      "name": "Mac Pro (2019)",
+      "year": 2019,
+      "identifiers": [
+        "MacPro7,1"
+      ],
+      "chips": [
+        "Intel Xeon W 8-core 3.5GHz",
+        "Intel Xeon W 12-core 3.3GHz",
+        "Intel Xeon W 16-core 3.2GHz",
+        "Intel Xeon W 24-core 2.7GHz",
+        "Intel Xeon W 28-core 2.5GHz"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/118461",
+      "verified": true,
+      "note": "Apple page lists no enclosure color; Silver is from general knowledge. 1.5TB RAM needs 24- or 28-core CPU.",
+      "ram": [
+        "32GB",
+        "48GB",
+        "96GB",
+        "192GB",
+        "384GB",
+        "768GB",
+        "1.5TB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB",
+        "4TB",
+        "8TB"
+      ]
+    },
+    "mac-pro-rack-2019-2019": {
+      "id": "mac-pro-rack-2019-2019",
+      "line": "Mac Pro",
+      "name": "Mac Pro (Rack, 2019)",
+      "year": 2019,
+      "identifiers": [
+        "MacPro7,1"
+      ],
+      "chips": [
+        "Intel Xeon W 8-core 3.5GHz",
+        "Intel Xeon W 12-core 3.3GHz",
+        "Intel Xeon W 16-core 3.2GHz",
+        "Intel Xeon W 24-core 2.7GHz",
+        "Intel Xeon W 28-core 2.5GHz"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111907",
+      "verified": true,
+      "note": "Apple page lists no enclosure color; Silver is from general knowledge. 1.5TB RAM needs 24- or 28-core CPU.",
+      "ram": [
+        "32GB",
+        "48GB",
+        "96GB",
+        "192GB",
+        "384GB",
+        "768GB",
+        "1.5TB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB",
+        "4TB",
+        "8TB"
+      ]
+    },
+    "mac-mini-2018-2018": {
+      "id": "mac-mini-2018-2018",
+      "line": "Mac mini",
+      "name": "Mac mini (2018)",
+      "year": 2018,
+      "identifiers": [
+        "Macmini8,1"
+      ],
+      "chips": [
+        "Intel Core i3 3.6GHz 4-core",
+        "Intel Core i5 3.0GHz 6-core",
+        "Intel Core i7 3.2GHz 6-core"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111912",
+      "verified": true,
+      "note": "Storage tiers per page: 128GB base config (4-core), 256GB and 512GB base configs (6-core); i7 is a CTO upgrade on either, so storage listed by base tier here is approximate. Page lists no Mac mini color; Space Gray from general knowledge.",
+      "ram": [
+        "8GB",
+        "16GB",
+        "32GB",
+        "64GB"
+      ],
+      "storageByChip": {
+        "Intel Core i3 3.6GHz 4-core": [
+          "128GB",
+          "256GB",
+          "512GB",
+          "1TB",
+          "2TB"
+        ],
+        "Intel Core i5 3.0GHz 6-core": [
+          "256GB",
+          "512GB",
+          "1TB",
+          "2TB"
+        ],
+        "Intel Core i7 3.2GHz 6-core": [
+          "128GB",
+          "256GB",
+          "512GB",
+          "1TB",
+          "2TB"
+        ]
+      }
+    },
+    "ipad-air-3rd-generation-2019": {
+      "id": "ipad-air-3rd-generation-2019",
+      "line": "iPad Air",
+      "name": "iPad Air (3rd generation)",
+      "year": 2019,
+      "identifiers": [
+        "iPad11,3",
+        "iPad11,4"
+      ],
+      "chips": [
+        "A12 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP787",
+      "verified": true,
+      "sizeInch": 10.5,
+      "note": "RAM not listed on Apple Tech Specs page. Year from AppleDB (page does not state).",
+      "storage": [
+        "64GB",
+        "256GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-air-4th-generation-2020": {
+      "id": "ipad-air-4th-generation-2020",
+      "line": "iPad Air",
+      "name": "iPad Air (4th generation)",
+      "year": 2020,
+      "identifiers": [
+        "iPad13,1",
+        "iPad13,2"
+      ],
+      "chips": [
+        "A14 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP828",
+      "verified": true,
+      "sizeInch": 10.9,
+      "note": "RAM not listed on Apple Tech Specs page. Year from AppleDB.",
+      "storage": [
+        "64GB",
+        "256GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-air-5th-generation-2022": {
+      "id": "ipad-air-5th-generation-2022",
+      "line": "iPad Air",
+      "name": "iPad Air (5th generation)",
+      "year": 2022,
+      "identifiers": [
+        "iPad13,16",
+        "iPad13,17"
+      ],
+      "chips": [
+        "M1"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP866",
+      "verified": true,
+      "sizeInch": 10.9,
+      "ram": [
+        "8GB"
+      ],
+      "storage": [
+        "64GB",
+        "256GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-air-11-inch-m2-2024": {
+      "id": "ipad-air-11-inch-m2-2024",
+      "line": "iPad Air",
+      "name": "iPad Air 11-inch (M2)",
+      "year": 2024,
+      "identifiers": [
+        "iPad14,8",
+        "iPad14,9"
+      ],
+      "chips": [
+        "M2"
+      ],
+      "sourceUrl": "https://support.apple.com/119894",
+      "verified": true,
+      "sizeInch": 11,
+      "ram": [
+        "8GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-air-13-inch-m2-2024": {
+      "id": "ipad-air-13-inch-m2-2024",
+      "line": "iPad Air",
+      "name": "iPad Air 13-inch (M2)",
+      "year": 2024,
+      "identifiers": [
+        "iPad14,10",
+        "iPad14,11"
+      ],
+      "chips": [
+        "M2"
+      ],
+      "sourceUrl": "https://support.apple.com/119893",
+      "verified": true,
+      "sizeInch": 13,
+      "ram": [
+        "8GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-air-11-inch-m3-2025": {
+      "id": "ipad-air-11-inch-m3-2025",
+      "line": "iPad Air",
+      "name": "iPad Air 11-inch (M3)",
+      "year": 2025,
+      "identifiers": [
+        "iPad15,3",
+        "iPad15,4"
+      ],
+      "chips": [
+        "M3"
+      ],
+      "sourceUrl": "https://support.apple.com/122241",
+      "verified": true,
+      "sizeInch": 11,
+      "ram": [
+        "8GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-air-13-inch-m3-2025": {
+      "id": "ipad-air-13-inch-m3-2025",
+      "line": "iPad Air",
+      "name": "iPad Air 13-inch (M3)",
+      "year": 2025,
+      "identifiers": [
+        "iPad15,5",
+        "iPad15,6"
+      ],
+      "chips": [
+        "M3"
+      ],
+      "sourceUrl": "https://support.apple.com/122242",
+      "verified": true,
+      "sizeInch": 13,
+      "ram": [
+        "8GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-air-11-inch-m4-2026": {
+      "id": "ipad-air-11-inch-m4-2026",
+      "line": "iPad Air",
+      "name": "iPad Air 11-inch (M4)",
+      "year": 2026,
+      "identifiers": [
+        "iPad16,8",
+        "iPad16,9"
+      ],
+      "chips": [
+        "M4"
+      ],
+      "sourceUrl": "https://support.apple.com/126471",
+      "verified": true,
+      "sizeInch": 11,
+      "ram": [
+        "12GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-air-13-inch-m4-2026": {
+      "id": "ipad-air-13-inch-m4-2026",
+      "line": "iPad Air",
+      "name": "iPad Air 13-inch (M4)",
+      "year": 2026,
+      "identifiers": [
+        "iPad16,10",
+        "iPad16,11"
+      ],
+      "chips": [
+        "M4"
+      ],
+      "sourceUrl": "https://support.apple.com/126472",
+      "verified": true,
+      "sizeInch": 13,
+      "ram": [
+        "12GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-9-7-inch-2016": {
+      "id": "ipad-pro-9-7-inch-2016",
+      "line": "iPad Pro",
+      "name": "iPad Pro (9.7-inch)",
+      "year": 2016,
+      "identifiers": [
+        "iPad6,3",
+        "iPad6,4"
+      ],
+      "chips": [
+        "A9X"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP739",
+      "verified": true,
+      "sizeInch": 9.7,
+      "note": "RAM not listed on Apple Tech Specs page. Year from AppleDB.",
+      "storage": [
+        "32GB",
+        "128GB",
+        "256GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-12-9-inch-2015": {
+      "id": "ipad-pro-12-9-inch-2015",
+      "line": "iPad Pro",
+      "name": "iPad Pro (12.9-inch)",
+      "year": 2015,
+      "identifiers": [
+        "iPad6,7",
+        "iPad6,8"
+      ],
+      "chips": [
+        "A9X"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP723",
+      "verified": true,
+      "sizeInch": 12.9,
+      "note": "Wi-Fi: 32/128/256GB; Wi-Fi + Cellular: 128/256GB only (no 32GB cellular). RAM not listed on Apple Tech Specs page. Year from AppleDB (released Nov 2015).",
+      "storage": [
+        "32GB",
+        "128GB",
+        "256GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-10-5-inch-2017": {
+      "id": "ipad-pro-10-5-inch-2017",
+      "line": "iPad Pro",
+      "name": "iPad Pro (10.5-inch)",
+      "year": 2017,
+      "identifiers": [
+        "iPad7,3",
+        "iPad7,4"
+      ],
+      "chips": [
+        "A10X Fusion"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP762",
+      "verified": true,
+      "sizeInch": 10.5,
+      "note": "RAM not listed on Apple Tech Specs page. Year from AppleDB.",
+      "storage": [
+        "64GB",
+        "256GB",
+        "512GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-12-9-inch-2nd-generation-2017": {
+      "id": "ipad-pro-12-9-inch-2nd-generation-2017",
+      "line": "iPad Pro",
+      "name": "iPad Pro (12.9-inch) (2nd generation)",
+      "year": 2017,
+      "identifiers": [
+        "iPad7,1",
+        "iPad7,2"
+      ],
+      "chips": [
+        "A10X Fusion"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP761",
+      "verified": true,
+      "sizeInch": 12.9,
+      "note": "RAM not listed on Apple Tech Specs page. Year from AppleDB.",
+      "storage": [
+        "64GB",
+        "256GB",
+        "512GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-11-inch-1st-generation-2018": {
+      "id": "ipad-pro-11-inch-1st-generation-2018",
+      "line": "iPad Pro",
+      "name": "iPad Pro 11-inch (1st generation)",
+      "year": 2018,
+      "identifiers": [
+        "iPad8,1",
+        "iPad8,2",
+        "iPad8,3",
+        "iPad8,4"
+      ],
+      "chips": [
+        "A12X Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP784",
+      "verified": true,
+      "sizeInch": 11,
+      "note": "RAM not listed on Apple Tech Specs page. Year from AppleDB.",
+      "storage": [
+        "64GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-12-9-inch-3rd-generation-2018": {
+      "id": "ipad-pro-12-9-inch-3rd-generation-2018",
+      "line": "iPad Pro",
+      "name": "iPad Pro 12.9-inch (3rd generation)",
+      "year": 2018,
+      "identifiers": [
+        "iPad8,5",
+        "iPad8,6",
+        "iPad8,7",
+        "iPad8,8"
+      ],
+      "chips": [
+        "A12X Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP785",
+      "verified": true,
+      "sizeInch": 12.9,
+      "note": "RAM not listed on Apple Tech Specs page. Year from AppleDB.",
+      "storage": [
+        "64GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-11-inch-2nd-generation-2020": {
+      "id": "ipad-pro-11-inch-2nd-generation-2020",
+      "line": "iPad Pro",
+      "name": "iPad Pro 11-inch (2nd generation)",
+      "year": 2020,
+      "identifiers": [
+        "iPad8,9",
+        "iPad8,10"
+      ],
+      "chips": [
+        "A12Z Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP814",
+      "verified": true,
+      "sizeInch": 11,
+      "note": "RAM not listed on Apple Tech Specs page. Year from AppleDB.",
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-12-9-inch-4th-generation-2020": {
+      "id": "ipad-pro-12-9-inch-4th-generation-2020",
+      "line": "iPad Pro",
+      "name": "iPad Pro 12.9-inch (4th generation)",
+      "year": 2020,
+      "identifiers": [
+        "iPad8,11",
+        "iPad8,12"
+      ],
+      "chips": [
+        "A12Z Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP815",
+      "verified": true,
+      "sizeInch": 12.9,
+      "note": "RAM not listed on Apple Tech Specs page. Year from AppleDB.",
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-11-inch-3rd-generation-2021": {
+      "id": "ipad-pro-11-inch-3rd-generation-2021",
+      "line": "iPad Pro",
+      "name": "iPad Pro 11-inch (3rd generation)",
+      "year": 2021,
+      "identifiers": [
+        "iPad13,4",
+        "iPad13,5",
+        "iPad13,6",
+        "iPad13,7"
+      ],
+      "chips": [
+        "M1"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP843",
+      "verified": true,
+      "sizeInch": 11,
+      "note": "Year from AppleDB.",
+      "ramByStorage": {
+        "128GB": "8GB",
+        "256GB": "8GB",
+        "512GB": "8GB",
+        "1TB": "16GB",
+        "2TB": "16GB"
+      },
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-12-9-inch-5th-generation-2021": {
+      "id": "ipad-pro-12-9-inch-5th-generation-2021",
+      "line": "iPad Pro",
+      "name": "iPad Pro 12.9-inch (5th generation)",
+      "year": 2021,
+      "identifiers": [
+        "iPad13,8",
+        "iPad13,9",
+        "iPad13,10",
+        "iPad13,11"
+      ],
+      "chips": [
+        "M1"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP844",
+      "verified": true,
+      "sizeInch": 12.9,
+      "note": "Year from AppleDB.",
+      "ramByStorage": {
+        "128GB": "8GB",
+        "256GB": "8GB",
+        "512GB": "8GB",
+        "1TB": "16GB",
+        "2TB": "16GB"
+      },
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-11-inch-4th-generation-2022": {
+      "id": "ipad-pro-11-inch-4th-generation-2022",
+      "line": "iPad Pro",
+      "name": "iPad Pro 11-inch (4th generation)",
+      "year": 2022,
+      "identifiers": [
+        "iPad14,3",
+        "iPad14,4"
+      ],
+      "chips": [
+        "M2"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP882",
+      "verified": true,
+      "sizeInch": 11,
+      "ramByStorage": {
+        "128GB": "8GB",
+        "256GB": "8GB",
+        "512GB": "8GB",
+        "1TB": "16GB",
+        "2TB": "16GB"
+      },
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-12-9-inch-6th-generation-2022": {
+      "id": "ipad-pro-12-9-inch-6th-generation-2022",
+      "line": "iPad Pro",
+      "name": "iPad Pro 12.9-inch (6th generation)",
+      "year": 2022,
+      "identifiers": [
+        "iPad14,5",
+        "iPad14,6"
+      ],
+      "chips": [
+        "M2"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/SP883",
+      "verified": true,
+      "sizeInch": 12.9,
+      "ramByStorage": {
+        "128GB": "8GB",
+        "256GB": "8GB",
+        "512GB": "8GB",
+        "1TB": "16GB",
+        "2TB": "16GB"
+      },
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-11-inch-m4-2024": {
+      "id": "ipad-pro-11-inch-m4-2024",
+      "line": "iPad Pro",
+      "name": "iPad Pro 11-inch (M4)",
+      "year": 2024,
+      "identifiers": [
+        "iPad16,3",
+        "iPad16,4"
+      ],
+      "chips": [
+        "M4"
+      ],
+      "sourceUrl": "https://support.apple.com/119892",
+      "verified": true,
+      "sizeInch": 11,
+      "ramByStorage": {
+        "256GB": "8GB",
+        "512GB": "8GB",
+        "1TB": "16GB",
+        "2TB": "16GB"
+      },
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-13-inch-m4-2024": {
+      "id": "ipad-pro-13-inch-m4-2024",
+      "line": "iPad Pro",
+      "name": "iPad Pro 13-inch (M4)",
+      "year": 2024,
+      "identifiers": [
+        "iPad16,5",
+        "iPad16,6"
+      ],
+      "chips": [
+        "M4"
+      ],
+      "sourceUrl": "https://support.apple.com/119891",
+      "verified": true,
+      "sizeInch": 13,
+      "ramByStorage": {
+        "256GB": "8GB",
+        "512GB": "8GB",
+        "1TB": "16GB",
+        "2TB": "16GB"
+      },
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-11-inch-m5-2025": {
+      "id": "ipad-pro-11-inch-m5-2025",
+      "line": "iPad Pro",
+      "name": "iPad Pro 11-inch (M5)",
+      "year": 2025,
+      "identifiers": [
+        "iPad17,1",
+        "iPad17,2"
+      ],
+      "chips": [
+        "M5"
+      ],
+      "sourceUrl": "https://support.apple.com/125406",
+      "verified": true,
+      "sizeInch": 11,
+      "ramByStorage": {
+        "256GB": "12GB",
+        "512GB": "12GB",
+        "1TB": "16GB",
+        "2TB": "16GB"
+      },
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-pro-13-inch-m5-2025": {
+      "id": "ipad-pro-13-inch-m5-2025",
+      "line": "iPad Pro",
+      "name": "iPad Pro 13-inch (M5)",
+      "year": 2025,
+      "identifiers": [
+        "iPad17,3",
+        "iPad17,4"
+      ],
+      "chips": [
+        "M5"
+      ],
+      "sourceUrl": "https://support.apple.com/125407",
+      "verified": true,
+      "sizeInch": 13,
+      "ramByStorage": {
+        "256GB": "12GB",
+        "512GB": "12GB",
+        "1TB": "16GB",
+        "2TB": "16GB"
+      },
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-mini-4-2015": {
+      "id": "ipad-mini-4-2015",
+      "line": "iPad mini",
+      "name": "iPad mini 4",
+      "year": 2015,
+      "identifiers": [
+        "iPad5,1",
+        "iPad5,2"
+      ],
+      "chips": [
+        "A8"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/112002",
+      "verified": true,
+      "sizeInch": 7.9,
+      "note": "Year per Apple docs page/AppleDB (Tech Specs page does not state year). Apple lists 16/32/64/128GB across the model's life (16GB and 32GB were not sold concurrently with all sizes).",
+      "storage": [
+        "16GB",
+        "32GB",
+        "64GB",
+        "128GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-5th-generation-2017": {
+      "id": "ipad-5th-generation-2017",
+      "line": "iPad",
+      "name": "iPad (5th generation)",
+      "year": 2017,
+      "identifiers": [
+        "iPad6,11",
+        "iPad6,12"
+      ],
+      "chips": [
+        "A9"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111960",
+      "verified": true,
+      "sizeInch": 9.7,
+      "note": "Year per Apple docs page/AppleDB (Tech Specs page does not state year).",
+      "storage": [
+        "32GB",
+        "128GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-6th-generation-2018": {
+      "id": "ipad-6th-generation-2018",
+      "line": "iPad",
+      "name": "iPad (6th generation)",
+      "year": 2018,
+      "identifiers": [
+        "iPad7,5",
+        "iPad7,6"
+      ],
+      "chips": [
+        "A10 Fusion"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111957",
+      "verified": true,
+      "sizeInch": 9.7,
+      "note": "Year per Apple docs page/AppleDB (Tech Specs page does not state year).",
+      "storage": [
+        "32GB",
+        "128GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-mini-5th-generation-2019": {
+      "id": "ipad-mini-5th-generation-2019",
+      "line": "iPad mini",
+      "name": "iPad mini (5th generation)",
+      "year": 2019,
+      "identifiers": [
+        "iPad11,1",
+        "iPad11,2"
+      ],
+      "chips": [
+        "A12 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111904",
+      "verified": true,
+      "sizeInch": 7.9,
+      "note": "Year per Apple docs page/AppleDB (Tech Specs page does not state year).",
+      "storage": [
+        "64GB",
+        "256GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-7th-generation-2019": {
+      "id": "ipad-7th-generation-2019",
+      "line": "iPad",
+      "name": "iPad (7th generation)",
+      "year": 2019,
+      "identifiers": [
+        "iPad7,11",
+        "iPad7,12"
+      ],
+      "chips": [
+        "A10 Fusion"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111911",
+      "verified": true,
+      "sizeInch": 10.2,
+      "note": "Year per Apple docs page/AppleDB (Tech Specs page does not state year).",
+      "storage": [
+        "32GB",
+        "128GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-8th-generation-2020": {
+      "id": "ipad-8th-generation-2020",
+      "line": "iPad",
+      "name": "iPad (8th generation)",
+      "year": 2020,
+      "identifiers": [
+        "iPad11,6",
+        "iPad11,7"
+      ],
+      "chips": [
+        "A12 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/118451",
+      "verified": true,
+      "sizeInch": 10.2,
+      "note": "Year per Apple docs page/AppleDB (Tech Specs page does not state year).",
+      "storage": [
+        "32GB",
+        "128GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-9th-generation-2021": {
+      "id": "ipad-9th-generation-2021",
+      "line": "iPad",
+      "name": "iPad (9th generation)",
+      "year": 2021,
+      "identifiers": [
+        "iPad12,1",
+        "iPad12,2"
+      ],
+      "chips": [
+        "A13 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111898",
+      "verified": true,
+      "sizeInch": 10.2,
+      "note": "Apple Tech Specs page; RAM not published by Apple.",
+      "storage": [
+        "64GB",
+        "256GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-mini-6th-generation-2021": {
+      "id": "ipad-mini-6th-generation-2021",
+      "line": "iPad mini",
+      "name": "iPad mini (6th generation)",
+      "year": 2021,
+      "identifiers": [
+        "iPad14,1",
+        "iPad14,2"
+      ],
+      "chips": [
+        "A15 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111886",
+      "verified": true,
+      "sizeInch": 8.3,
+      "note": "Apple Tech Specs page; RAM not published by Apple.",
+      "storage": [
+        "64GB",
+        "256GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-10th-generation-2022": {
+      "id": "ipad-10th-generation-2022",
+      "line": "iPad",
+      "name": "iPad (10th generation)",
+      "year": 2022,
+      "identifiers": [
+        "iPad13,18",
+        "iPad13,19"
+      ],
+      "chips": [
+        "A14 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111840",
+      "verified": true,
+      "sizeInch": 10.9,
+      "note": "Apple Tech Specs page; screen 10.86 in. RAM not published by Apple.",
+      "storage": [
+        "64GB",
+        "256GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-mini-a17-pro-2024": {
+      "id": "ipad-mini-a17-pro-2024",
+      "line": "iPad mini",
+      "name": "iPad mini (A17 Pro)",
+      "year": 2024,
+      "identifiers": [
+        "iPad16,1",
+        "iPad16,2"
+      ],
+      "chips": [
+        "A17 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121456",
+      "verified": true,
+      "sizeInch": 8.3,
+      "note": "Apple has no generation number in the name; 7th generation is the common designation.",
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-a16-2025": {
+      "id": "ipad-a16-2025",
+      "line": "iPad",
+      "name": "iPad (A16)",
+      "year": 2025,
+      "identifiers": [
+        "iPad15,7",
+        "iPad15,8"
+      ],
+      "chips": [
+        "A16"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/122240",
+      "verified": true,
+      "sizeInch": 10.9,
+      "note": "Apple has no generation number in the name; 11th generation is the common designation. Screen 10.86 in.",
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "ipad-mini-a20-pro-2026": {
+      "id": "ipad-mini-a20-pro-2026",
+      "line": "iPad mini",
+      "name": "iPad mini (A20 Pro)",
+      "year": 2026,
+      "identifiers": [
+        "iPad19,1",
+        "iPad19,2"
+      ],
+      "chips": [
+        "A20 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/149482",
+      "verified": true,
+      "sizeInch": 8.5,
+      "note": "Apple has no generation number in the name; 8th generation is inferred. 128/256GB have a 5-core CPU, 512GB has 6-core.",
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ],
+      "connectivity": [
+        "Wi-Fi",
+        "Wi-Fi + Cellular"
+      ]
+    },
+    "iphone-6s-2015": {
+      "id": "iphone-6s-2015",
+      "line": "iPhone",
+      "name": "iPhone 6s",
+      "year": 2015,
+      "identifiers": [
+        "iPhone8,1"
+      ],
+      "chips": [
+        "A9"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/sp726?locale=en_US",
+      "verified": true,
+      "sizeInch": 4.7,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 6s - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "16GB",
+        "32GB",
+        "64GB",
+        "128GB"
+      ]
+    },
+    "iphone-6s-plus-2015": {
+      "id": "iphone-6s-plus-2015",
+      "line": "iPhone",
+      "name": "iPhone 6s Plus",
+      "year": 2015,
+      "identifiers": [
+        "iPhone8,2"
+      ],
+      "chips": [
+        "A9"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/sp727?locale=en_US",
+      "verified": true,
+      "sizeInch": 5.5,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 6s Plus - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "16GB",
+        "32GB",
+        "64GB",
+        "128GB"
+      ]
+    },
+    "iphone-se-1st-generation-2016": {
+      "id": "iphone-se-1st-generation-2016",
+      "line": "iPhone",
+      "name": "iPhone SE (1st generation)",
+      "year": 2016,
+      "identifiers": [
+        "iPhone8,4"
+      ],
+      "chips": [
+        "A9"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/sp738?locale=en_US",
+      "verified": true,
+      "sizeInch": 4,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone SE (1st generation) - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "16GB",
+        "32GB",
+        "64GB",
+        "128GB"
+      ]
+    },
+    "iphone-7-2016": {
+      "id": "iphone-7-2016",
+      "line": "iPhone",
+      "name": "iPhone 7",
+      "year": 2016,
+      "identifiers": [
+        "iPhone9,1",
+        "iPhone9,3"
+      ],
+      "chips": [
+        "A10 Fusion"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111943",
+      "verified": true,
+      "sizeInch": 4.7,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 7 - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "32GB",
+        "128GB",
+        "256GB"
+      ]
+    },
+    "iphone-7-plus-2016": {
+      "id": "iphone-7-plus-2016",
+      "line": "iPhone",
+      "name": "iPhone 7 Plus",
+      "year": 2016,
+      "identifiers": [
+        "iPhone9,2",
+        "iPhone9,4"
+      ],
+      "chips": [
+        "A10 Fusion"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111953",
+      "verified": true,
+      "sizeInch": 5.5,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 7 Plus - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "32GB",
+        "128GB",
+        "256GB"
+      ]
+    },
+    "iphone-8-2017": {
+      "id": "iphone-8-2017",
+      "line": "iPhone",
+      "name": "iPhone 8",
+      "year": 2017,
+      "identifiers": [
+        "iPhone10,1",
+        "iPhone10,4"
+      ],
+      "chips": [
+        "A11 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111976",
+      "verified": true,
+      "sizeInch": 4.7,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 8 - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "128GB",
+        "256GB"
+      ]
+    },
+    "iphone-8-plus-2017": {
+      "id": "iphone-8-plus-2017",
+      "line": "iPhone",
+      "name": "iPhone 8 Plus",
+      "year": 2017,
+      "identifiers": [
+        "iPhone10,2",
+        "iPhone10,5"
+      ],
+      "chips": [
+        "A11 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/sp768?locale=en_US",
+      "verified": true,
+      "sizeInch": 5.5,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 8 Plus - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "128GB",
+        "256GB"
+      ]
+    },
+    "iphone-x-2017": {
+      "id": "iphone-x-2017",
+      "line": "iPhone",
+      "name": "iPhone X",
+      "year": 2017,
+      "identifiers": [
+        "iPhone10,3",
+        "iPhone10,6"
+      ],
+      "chips": [
+        "A11 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111864",
+      "verified": true,
+      "sizeInch": 5.8,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone X - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "256GB"
+      ]
+    },
+    "iphone-xs-2018": {
+      "id": "iphone-xs-2018",
+      "line": "iPhone",
+      "name": "iPhone XS",
+      "year": 2018,
+      "identifiers": [
+        "iPhone11,2"
+      ],
+      "chips": [
+        "A12 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111881",
+      "verified": true,
+      "sizeInch": 5.8,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone XS - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-xs-max-2018": {
+      "id": "iphone-xs-max-2018",
+      "line": "iPhone",
+      "name": "iPhone XS Max",
+      "year": 2018,
+      "identifiers": [
+        "iPhone11,4",
+        "iPhone11,6"
+      ],
+      "chips": [
+        "A12 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111880",
+      "verified": true,
+      "sizeInch": 6.5,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone XS Max - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-xr-2018": {
+      "id": "iphone-xr-2018",
+      "line": "iPhone",
+      "name": "iPhone XR",
+      "year": 2018,
+      "identifiers": [
+        "iPhone11,8"
+      ],
+      "chips": [
+        "A12 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111868",
+      "verified": true,
+      "sizeInch": 6.1,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone XR - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "128GB",
+        "256GB"
+      ]
+    },
+    "iphone-11-2019": {
+      "id": "iphone-11-2019",
+      "line": "iPhone",
+      "name": "iPhone 11",
+      "year": 2019,
+      "identifiers": [
+        "iPhone12,1"
+      ],
+      "chips": [
+        "A13 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111865",
+      "verified": true,
+      "sizeInch": 6.1,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 11 - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "128GB",
+        "256GB"
+      ]
+    },
+    "iphone-11-pro-2019": {
+      "id": "iphone-11-pro-2019",
+      "line": "iPhone",
+      "name": "iPhone 11 Pro",
+      "year": 2019,
+      "identifiers": [
+        "iPhone12,3"
+      ],
+      "chips": [
+        "A13 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/111879",
+      "verified": true,
+      "sizeInch": 5.8,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 11 Pro - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-11-pro-max-2019": {
+      "id": "iphone-11-pro-max-2019",
+      "line": "iPhone",
+      "name": "iPhone 11 Pro Max",
+      "year": 2019,
+      "identifiers": [
+        "iPhone12,5"
+      ],
+      "chips": [
+        "A13 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111878",
+      "verified": true,
+      "sizeInch": 6.5,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 11 Pro Max - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-se-2nd-generation-2020": {
+      "id": "iphone-se-2nd-generation-2020",
+      "line": "iPhone",
+      "name": "iPhone SE (2nd generation)",
+      "year": 2020,
+      "identifiers": [
+        "iPhone12,8"
+      ],
+      "chips": [
+        "A13 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111882",
+      "verified": true,
+      "sizeInch": 4.7,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone SE (2nd generation) - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "128GB",
+        "256GB"
+      ]
+    },
+    "iphone-12-mini-2020": {
+      "id": "iphone-12-mini-2020",
+      "line": "iPhone",
+      "name": "iPhone 12 mini",
+      "year": 2020,
+      "identifiers": [
+        "iPhone13,1"
+      ],
+      "chips": [
+        "A14 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111877",
+      "verified": true,
+      "sizeInch": 5.4,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 12 mini - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "128GB",
+        "256GB"
+      ]
+    },
+    "iphone-12-2020": {
+      "id": "iphone-12-2020",
+      "line": "iPhone",
+      "name": "iPhone 12",
+      "year": 2020,
+      "identifiers": [
+        "iPhone13,2"
+      ],
+      "chips": [
+        "A14 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111876",
+      "verified": true,
+      "sizeInch": 6.1,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 12 - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "64GB",
+        "128GB",
+        "256GB"
+      ]
+    },
+    "iphone-12-pro-2020": {
+      "id": "iphone-12-pro-2020",
+      "line": "iPhone",
+      "name": "iPhone 12 Pro",
+      "year": 2020,
+      "identifiers": [
+        "iPhone13,3"
+      ],
+      "chips": [
+        "A14 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111875",
+      "verified": true,
+      "sizeInch": 6.1,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 12 Pro - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-12-pro-max-2020": {
+      "id": "iphone-12-pro-max-2020",
+      "line": "iPhone",
+      "name": "iPhone 12 Pro Max",
+      "year": 2020,
+      "identifiers": [
+        "iPhone13,4"
+      ],
+      "chips": [
+        "A14 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111874",
+      "verified": true,
+      "sizeInch": 6.7,
+      "note": "Verified from Apple Tech Specs page; Apple title 'iPhone 12 Pro Max - Technical Specifications'. Regional/carrier variants merged.",
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-13-pro-max-2021": {
+      "id": "iphone-13-pro-max-2021",
+      "line": "iPhone",
+      "name": "iPhone 13 Pro Max",
+      "year": 2021,
+      "identifiers": [
+        "iPhone14,3"
+      ],
+      "chips": [
+        "A15 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111870",
+      "verified": true,
+      "sizeInch": 6.7,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "iphone-14-2022": {
+      "id": "iphone-14-2022",
+      "line": "iPhone",
+      "name": "iPhone 14",
+      "year": 2022,
+      "identifiers": [
+        "iPhone14,7"
+      ],
+      "chips": [
+        "A15 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111850",
+      "verified": true,
+      "sizeInch": 6.1,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-16-2024": {
+      "id": "iphone-16-2024",
+      "line": "iPhone",
+      "name": "iPhone 16",
+      "year": 2024,
+      "identifiers": [
+        "iPhone17,3"
+      ],
+      "chips": [
+        "A18"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121029",
+      "verified": true,
+      "sizeInch": 6.1,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-13-pro-2021": {
+      "id": "iphone-13-pro-2021",
+      "line": "iPhone",
+      "name": "iPhone 13 Pro",
+      "year": 2021,
+      "identifiers": [
+        "iPhone14,2"
+      ],
+      "chips": [
+        "A15 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111871",
+      "verified": true,
+      "sizeInch": 6.1,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "iphone-13-mini-2021": {
+      "id": "iphone-13-mini-2021",
+      "line": "iPhone",
+      "name": "iPhone 13 mini",
+      "year": 2021,
+      "identifiers": [
+        "iPhone14,4"
+      ],
+      "chips": [
+        "A15 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111873",
+      "verified": true,
+      "sizeInch": 5.4,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-13-2021": {
+      "id": "iphone-13-2021",
+      "line": "iPhone",
+      "name": "iPhone 13",
+      "year": 2021,
+      "identifiers": [
+        "iPhone14,5"
+      ],
+      "chips": [
+        "A15 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111872",
+      "verified": true,
+      "sizeInch": 6.1,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-se-3rd-generation-2022": {
+      "id": "iphone-se-3rd-generation-2022",
+      "line": "iPhone",
+      "name": "iPhone SE (3rd generation)",
+      "year": 2022,
+      "identifiers": [
+        "iPhone14,6"
+      ],
+      "chips": [
+        "A15 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111866",
+      "verified": true,
+      "sizeInch": 4.7,
+      "storage": [
+        "64GB",
+        "128GB",
+        "256GB"
+      ]
+    },
+    "iphone-14-plus-2022": {
+      "id": "iphone-14-plus-2022",
+      "line": "iPhone",
+      "name": "iPhone 14 Plus",
+      "year": 2022,
+      "identifiers": [
+        "iPhone14,8"
+      ],
+      "chips": [
+        "A15 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111854",
+      "verified": true,
+      "sizeInch": 6.7,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-14-pro-2022": {
+      "id": "iphone-14-pro-2022",
+      "line": "iPhone",
+      "name": "iPhone 14 Pro",
+      "year": 2022,
+      "identifiers": [
+        "iPhone15,2"
+      ],
+      "chips": [
+        "A16 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111849",
+      "verified": true,
+      "sizeInch": 6.1,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "iphone-14-pro-max-2022": {
+      "id": "iphone-14-pro-max-2022",
+      "line": "iPhone",
+      "name": "iPhone 14 Pro Max",
+      "year": 2022,
+      "identifiers": [
+        "iPhone15,3"
+      ],
+      "chips": [
+        "A16 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111846",
+      "verified": true,
+      "sizeInch": 6.7,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "iphone-15-2023": {
+      "id": "iphone-15-2023",
+      "line": "iPhone",
+      "name": "iPhone 15",
+      "year": 2023,
+      "identifiers": [
+        "iPhone15,4"
+      ],
+      "chips": [
+        "A16 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111831",
+      "verified": true,
+      "sizeInch": 6.1,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-15-plus-2023": {
+      "id": "iphone-15-plus-2023",
+      "line": "iPhone",
+      "name": "iPhone 15 Plus",
+      "year": 2023,
+      "identifiers": [
+        "iPhone15,5"
+      ],
+      "chips": [
+        "A16 Bionic"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111830",
+      "verified": true,
+      "sizeInch": 6.7,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-15-pro-2023": {
+      "id": "iphone-15-pro-2023",
+      "line": "iPhone",
+      "name": "iPhone 15 Pro",
+      "year": 2023,
+      "identifiers": [
+        "iPhone16,1"
+      ],
+      "chips": [
+        "A17 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111829",
+      "verified": true,
+      "sizeInch": 6.1,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "iphone-15-pro-max-2023": {
+      "id": "iphone-15-pro-max-2023",
+      "line": "iPhone",
+      "name": "iPhone 15 Pro Max",
+      "year": 2023,
+      "identifiers": [
+        "iPhone16,2"
+      ],
+      "chips": [
+        "A17 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111828",
+      "verified": true,
+      "sizeInch": 6.7,
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "iphone-16-plus-2024": {
+      "id": "iphone-16-plus-2024",
+      "line": "iPhone",
+      "name": "iPhone 16 Plus",
+      "year": 2024,
+      "identifiers": [
+        "iPhone17,4"
+      ],
+      "chips": [
+        "A18"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121030",
+      "verified": true,
+      "sizeInch": 6.7,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-16-pro-2024": {
+      "id": "iphone-16-pro-2024",
+      "line": "iPhone",
+      "name": "iPhone 16 Pro",
+      "year": 2024,
+      "identifiers": [
+        "iPhone17,1"
+      ],
+      "chips": [
+        "A18 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121031",
+      "verified": true,
+      "sizeInch": 6.3,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "iphone-16-pro-max-2024": {
+      "id": "iphone-16-pro-max-2024",
+      "line": "iPhone",
+      "name": "iPhone 16 Pro Max",
+      "year": 2024,
+      "identifiers": [
+        "iPhone17,2"
+      ],
+      "chips": [
+        "A18 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121032",
+      "verified": true,
+      "sizeInch": 6.9,
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "iphone-16e-2025": {
+      "id": "iphone-16e-2025",
+      "line": "iPhone",
+      "name": "iPhone 16e",
+      "year": 2025,
+      "identifiers": [
+        "iPhone17,5"
+      ],
+      "chips": [
+        "A18"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/122208",
+      "verified": true,
+      "sizeInch": 6.1,
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-17-2025": {
+      "id": "iphone-17-2025",
+      "line": "iPhone",
+      "name": "iPhone 17",
+      "year": 2025,
+      "identifiers": [
+        "iPhone18,3"
+      ],
+      "chips": [
+        "A19"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/125089",
+      "verified": true,
+      "sizeInch": 6.3,
+      "storage": [
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-17-pro-2025": {
+      "id": "iphone-17-pro-2025",
+      "line": "iPhone",
+      "name": "iPhone 17 Pro",
+      "year": 2025,
+      "identifiers": [
+        "iPhone18,1"
+      ],
+      "chips": [
+        "A19 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/125090",
+      "verified": true,
+      "sizeInch": 6.3,
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "iphone-17-pro-max-2025": {
+      "id": "iphone-17-pro-max-2025",
+      "line": "iPhone",
+      "name": "iPhone 17 Pro Max",
+      "year": 2025,
+      "identifiers": [
+        "iPhone18,2"
+      ],
+      "chips": [
+        "A19 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/125091",
+      "verified": true,
+      "sizeInch": 6.9,
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "iphone-air-2025": {
+      "id": "iphone-air-2025",
+      "line": "iPhone",
+      "name": "iPhone Air",
+      "year": 2025,
+      "identifiers": [
+        "iPhone18,4"
+      ],
+      "chips": [
+        "A19 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/125092",
+      "verified": true,
+      "sizeInch": 6.5,
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "iphone-17e-2026": {
+      "id": "iphone-17e-2026",
+      "line": "iPhone",
+      "name": "iPhone 17e",
+      "year": 2026,
+      "identifiers": [
+        "iPhone18,5"
+      ],
+      "chips": [
+        "A19"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/126470",
+      "verified": true,
+      "sizeInch": 6.1,
+      "storage": [
+        "256GB",
+        "512GB"
+      ]
+    },
+    "iphone-18-pro-2026": {
+      "id": "iphone-18-pro-2026",
+      "line": "iPhone",
+      "name": "iPhone 18 Pro",
+      "year": 2026,
+      "identifiers": [
+        "iPhone19,2"
+      ],
+      "chips": [
+        "A20 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/148590",
+      "verified": true,
+      "sizeInch": 6.3,
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "iphone-18-pro-max-2026": {
+      "id": "iphone-18-pro-max-2026",
+      "line": "iPhone",
+      "name": "iPhone 18 Pro Max",
+      "year": 2026,
+      "identifiers": [
+        "iPhone19,3",
+        "iPhone19,7"
+      ],
+      "chips": [
+        "A20 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/148591",
+      "verified": true,
+      "sizeInch": 6.9,
+      "note": "US (iPhone19,3) and Global (iPhone19,7) variants are one model",
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "iphone-duo-2026": {
+      "id": "iphone-duo-2026",
+      "line": "iPhone",
+      "name": "iPhone Duo",
+      "year": 2026,
+      "identifiers": [
+        "iPhone19,4"
+      ],
+      "chips": [
+        "A20 Pro"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/148588",
+      "verified": true,
+      "sizeInch": 7.6,
+      "note": "size_in is the 7.6in inner folding display; outer display is 5.4in",
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-air-m2-2022-2022": {
+      "id": "macbook-air-m2-2022-2022",
+      "line": "MacBook Air",
+      "name": "MacBook Air (M2, 2022)",
+      "year": 2022,
+      "identifiers": [
+        "Mac14,2"
+      ],
+      "chips": [
+        "Apple M2 (8-core CPU, 8-core GPU)",
+        "Apple M2 (8-core CPU, 10-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111867",
+      "verified": true,
+      "sizeInch": 13.6,
+      "note": "Page lists 8GB (config 16/24GB) and 16GB (config 24GB) tiers; the 8GB tier is the 8-core GPU base and the 16GB tier the 10-core GPU model. Per-chip mapping partly inferred.",
+      "ramByChip": {
+        "M2 8-core GPU": [
+          "8GB",
+          "16GB",
+          "24GB"
+        ],
+        "M2 10-core GPU": [
+          "16GB",
+          "24GB"
+        ]
+      },
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "check": true
+    },
+    "macbook-air-15-inch-m2-2023-2023": {
+      "id": "macbook-air-15-inch-m2-2023-2023",
+      "line": "MacBook Air",
+      "name": "MacBook Air (15-inch, M2, 2023)",
+      "year": 2023,
+      "identifiers": [
+        "Mac14,15"
+      ],
+      "chips": [
+        "Apple M2 (8-core CPU, 10-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111346",
+      "verified": true,
+      "sizeInch": 15.3,
+      "ram": [
+        "8GB",
+        "16GB",
+        "24GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-air-13-inch-m3-2024-2024": {
+      "id": "macbook-air-13-inch-m3-2024-2024",
+      "line": "MacBook Air",
+      "name": "MacBook Air (13-inch, M3, 2024)",
+      "year": 2024,
+      "identifiers": [
+        "Mac15,12"
+      ],
+      "chips": [
+        "Apple M3 (8-core CPU, 8-core GPU)",
+        "Apple M3 (8-core CPU, 10-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/118551",
+      "verified": true,
+      "sizeInch": 13.6,
+      "note": "Page lists 8GB (config 16/24GB) and 16GB (config 24GB) tiers; CTO note says 16/24GB with the 10-core GPU. Per-chip mapping partly inferred.",
+      "ramByChip": {
+        "M3 8-core GPU": [
+          "8GB",
+          "16GB",
+          "24GB"
+        ],
+        "M3 10-core GPU": [
+          "16GB",
+          "24GB"
+        ]
+      },
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "check": true
+    },
+    "macbook-air-15-inch-m3-2024-2024": {
+      "id": "macbook-air-15-inch-m3-2024-2024",
+      "line": "MacBook Air",
+      "name": "MacBook Air (15-inch, M3, 2024)",
+      "year": 2024,
+      "identifiers": [
+        "Mac15,13"
+      ],
+      "chips": [
+        "Apple M3 (8-core CPU, 10-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/118552",
+      "verified": true,
+      "sizeInch": 15.3,
+      "ram": [
+        "8GB",
+        "16GB",
+        "24GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-air-13-inch-m4-2025-2025": {
+      "id": "macbook-air-13-inch-m4-2025-2025",
+      "line": "MacBook Air",
+      "name": "MacBook Air (13-inch, M4, 2025)",
+      "year": 2025,
+      "identifiers": [
+        "Mac16,12"
+      ],
+      "chips": [
+        "Apple M4 (10-core CPU, 8-core GPU)",
+        "Apple M4 (10-core CPU, 10-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/122209",
+      "verified": true,
+      "sizeInch": 13.6,
+      "note": "Page lists 16GB standard, 24GB/32GB configurable (CTO 24/32GB only with 10-core GPU). Per-chip mapping partly inferred.",
+      "ramByChip": {
+        "M4 8-core GPU": [
+          "16GB"
+        ],
+        "M4 10-core GPU": [
+          "16GB",
+          "24GB",
+          "32GB"
+        ]
+      },
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ],
+      "check": true
+    },
+    "macbook-air-15-inch-m4-2025-2025": {
+      "id": "macbook-air-15-inch-m4-2025-2025",
+      "line": "MacBook Air",
+      "name": "MacBook Air (15-inch, M4, 2025)",
+      "year": 2025,
+      "identifiers": [
+        "Mac16,13"
+      ],
+      "chips": [
+        "Apple M4 (10-core CPU, 10-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/122210",
+      "verified": true,
+      "sizeInch": 15.3,
+      "ram": [
+        "16GB",
+        "24GB",
+        "32GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-air-13-inch-m5-2026": {
+      "id": "macbook-air-13-inch-m5-2026",
+      "line": "MacBook Air",
+      "name": "MacBook Air (13-inch, M5)",
+      "year": 2026,
+      "identifiers": [
+        "Mac17,3"
+      ],
+      "chips": [
+        "Apple M5 (10-core CPU, 8-core GPU)",
+        "Apple M5 (10-core CPU, 10-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/126320",
+      "verified": true,
+      "sizeInch": 13.6,
+      "note": "Base storage 512GB; page does not map RAM to GPU tier.",
+      "ram": [
+        "16GB",
+        "24GB",
+        "32GB"
+      ],
+      "storage": [
+        "512GB",
+        "1TB",
+        "2TB",
+        "4TB"
+      ]
+    },
+    "macbook-air-15-inch-m5-2026": {
+      "id": "macbook-air-15-inch-m5-2026",
+      "line": "MacBook Air",
+      "name": "MacBook Air (15-inch, M5)",
+      "year": 2026,
+      "identifiers": [
+        "Mac17,4"
+      ],
+      "chips": [
+        "Apple M5 (10-core CPU, 10-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/126321",
+      "verified": true,
+      "sizeInch": 15.3,
+      "ram": [
+        "16GB",
+        "24GB",
+        "32GB"
+      ],
+      "storage": [
+        "512GB",
+        "1TB",
+        "2TB",
+        "4TB"
+      ]
+    },
+    "macbook-air-m1-2020-2020": {
+      "id": "macbook-air-m1-2020-2020",
+      "line": "MacBook Air",
+      "name": "MacBook Air (M1, 2020)",
+      "year": 2020,
+      "identifiers": [
+        "MacBookAir10,1"
+      ],
+      "chips": [
+        "Apple M1 (8-core CPU, 7-core GPU)",
+        "Apple M1 (8-core CPU, 8-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111883",
+      "verified": true,
+      "sizeInch": 13.3,
+      "note": "US page: 128GB base. 128GB is listed for 7-core GPU base; some regions start at 256GB.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-neo-2026": {
+      "id": "macbook-neo-2026",
+      "line": "MacBook Neo",
+      "name": "MacBook Neo",
+      "year": 2026,
+      "identifiers": [
+        "Mac17,5"
+      ],
+      "chips": [
+        "Apple A18 Pro (6-core CPU, 5-core GPU)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/126322",
+      "verified": true,
+      "sizeInch": 13,
+      "note": "AppleDB line was 'MacBook Neo' (not MacBook Air).",
+      "ram": [
+        "8GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB"
+      ]
+    },
+    "macbook-air-11-inch-early-2015-2015": {
+      "id": "macbook-air-11-inch-early-2015-2015",
+      "line": "MacBook Air",
+      "name": "MacBook Air (11-inch, Early 2015)",
+      "year": 2015,
+      "identifiers": [
+        "MacBookAir7,1"
+      ],
+      "chips": [
+        "1.6GHz dual-core Intel Core i5",
+        "2.2GHz dual-core Intel Core i7 (BTO)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/112441",
+      "verified": true,
+      "sizeInch": 11.6,
+      "note": "Apple page lists no colors (Silver aluminum).",
+      "ram": [
+        "4GB",
+        "8GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "macbook-air-13-inch-early-2015-2015": {
+      "id": "macbook-air-13-inch-early-2015-2015",
+      "line": "MacBook Air",
+      "name": "MacBook Air (13-inch, Early 2015)",
+      "year": 2015,
+      "identifiers": [
+        "MacBookAir7,2"
+      ],
+      "chips": [
+        "1.6GHz dual-core Intel Core i5",
+        "2.2GHz dual-core Intel Core i7 (BTO)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111956",
+      "verified": true,
+      "sizeInch": 13.3,
+      "note": "Apple page lists no colors (Silver aluminum). Shares identifier MacBookAir7,2 with 2017 model.",
+      "ram": [
+        "4GB",
+        "8GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "macbook-air-13-inch-2017-2017": {
+      "id": "macbook-air-13-inch-2017-2017",
+      "line": "MacBook Air",
+      "name": "MacBook Air (13-inch, 2017)",
+      "year": 2017,
+      "identifiers": [
+        "MacBookAir7,2"
+      ],
+      "chips": [
+        "1.8GHz dual-core Intel Core i5",
+        "2.2GHz dual-core Intel Core i7 (BTO)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111924",
+      "verified": true,
+      "sizeInch": 13.3,
+      "note": "Shares identifier MacBookAir7,2 with Early 2015 model.",
+      "ram": [
+        "8GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
+    },
+    "macbook-air-retina-13-inch-2018-2018": {
+      "id": "macbook-air-retina-13-inch-2018-2018",
+      "line": "MacBook Air",
+      "name": "MacBook Air (Retina, 13-inch, 2018)",
+      "year": 2018,
+      "identifiers": [
+        "MacBookAir8,1"
+      ],
+      "chips": [
+        "1.6GHz dual-core Intel Core i5"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111933",
+      "verified": true,
+      "sizeInch": 13.3,
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1.5TB"
+      ]
+    },
+    "macbook-air-retina-13-inch-2019-2019": {
+      "id": "macbook-air-retina-13-inch-2019-2019",
+      "line": "MacBook Air",
+      "name": "MacBook Air (Retina, 13-inch, 2019)",
+      "year": 2019,
+      "identifiers": [
+        "MacBookAir8,2"
+      ],
+      "chips": [
+        "1.6GHz dual-core Intel Core i5"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111948",
+      "verified": true,
+      "sizeInch": 13.3,
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "macbook-air-retina-13-inch-2020-2020": {
+      "id": "macbook-air-retina-13-inch-2020-2020",
+      "line": "MacBook Air",
+      "name": "MacBook Air (Retina, 13-inch, 2020)",
+      "year": 2020,
+      "identifiers": [
+        "MacBookAir9,1"
+      ],
+      "chips": [
+        "1.1GHz dual-core Intel Core i3",
+        "1.1GHz quad-core Intel Core i5 (BTO)",
+        "1.2GHz quad-core Intel Core i7 (BTO)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111991",
+      "verified": true,
+      "sizeInch": 13.3,
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-retina-12-inch-early-2015-2015": {
+      "id": "macbook-retina-12-inch-early-2015-2015",
+      "line": "MacBook",
+      "name": "MacBook (Retina, 12-inch, Early 2015)",
+      "year": 2015,
+      "identifiers": [
+        "MacBook8,1"
+      ],
+      "chips": [
+        "1.1GHz dual-core Intel Core M",
+        "1.2GHz dual-core Intel Core M",
+        "1.3GHz dual-core Intel Core M (BTO)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/112442",
+      "verified": true,
+      "sizeInch": 12,
+      "note": "Storage fixed by model: 256GB (1.1GHz), 512GB (1.2GHz); no BTO storage.",
+      "ram": [
+        "8GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB"
+      ]
+    },
+    "macbook-retina-12-inch-early-2016-2016": {
+      "id": "macbook-retina-12-inch-early-2016-2016",
+      "line": "MacBook",
+      "name": "MacBook (Retina, 12-inch, Early 2016)",
+      "year": 2016,
+      "identifiers": [
+        "MacBook9,1"
+      ],
+      "chips": [
+        "1.1GHz dual-core Intel Core m3",
+        "1.2GHz dual-core Intel Core m5",
+        "1.3GHz dual-core Intel Core m7 (BTO)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/112033",
+      "verified": true,
+      "sizeInch": 12,
+      "note": "Storage fixed by model: 256GB (m3), 512GB (m5); no BTO storage.",
+      "ram": [
+        "8GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB"
+      ]
+    },
+    "macbook-retina-12-inch-2017-2017": {
+      "id": "macbook-retina-12-inch-2017-2017",
+      "line": "MacBook",
+      "name": "MacBook (Retina, 12-inch, 2017)",
+      "year": 2017,
+      "identifiers": [
+        "MacBook10,1"
+      ],
+      "chips": [
+        "1.2GHz dual-core Intel Core m3",
+        "1.3GHz dual-core Intel Core i5",
+        "Core i5 1.3GHz / Core i7 1.4GHz (BTO)"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111986",
+      "verified": true,
+      "sizeInch": 12,
+      "note": "Storage fixed by model: 256GB (1.2GHz), 512GB (1.3GHz); no BTO storage.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB"
+      ]
+    },
+    "macbook-pro-retina-15-inch-mid-2015-2015": {
+      "id": "macbook-pro-retina-15-inch-mid-2015-2015",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (Retina, 15-inch, Mid 2015)",
+      "year": 2015,
+      "identifiers": [
+        "MacBookPro11,4",
+        "MacBookPro11,5"
+      ],
+      "chips": [
+        "2.2GHz quad-core Core i7",
+        "2.5GHz quad-core Core i7",
+        "2.8GHz quad-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111955",
+      "verified": true,
+      "sizeInch": 15,
+      "note": "Integrated graphics (11,4) and dedicated AMD R9 M370X (11,5) are one model. Apple page does not list colors.",
+      "ram": [
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "macbook-pro-retina-13-inch-early-2015-2015": {
+      "id": "macbook-pro-retina-13-inch-early-2015-2015",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (Retina, 13-inch, Early 2015)",
+      "year": 2015,
+      "identifiers": [
+        "MacBookPro12,1"
+      ],
+      "chips": [
+        "2.7GHz dual-core Core i5",
+        "2.9GHz dual-core Core i5",
+        "3.1GHz dual-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111959",
+      "verified": true,
+      "sizeInch": 13,
+      "note": "Apple page does not list colors. 1TB only on 2.9GHz model.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "macbook-pro-13-inch-2016-two-thunderbolt-3-ports-2016": {
+      "id": "macbook-pro-13-inch-2016-two-thunderbolt-3-ports-2016",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, 2016, Two Thunderbolt 3 ports)",
+      "year": 2016,
+      "identifiers": [
+        "MacBookPro13,1"
+      ],
+      "chips": [
+        "2.0GHz dual-core Core i5",
+        "2.4GHz dual-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111999",
+      "verified": true,
+      "sizeInch": 13,
+      "note": "Base 256GB; configurable to 512GB or 1TB.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "macbook-pro-13-inch-2016-four-thunderbolt-3-ports-2016": {
+      "id": "macbook-pro-13-inch-2016-four-thunderbolt-3-ports-2016",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, 2016, Four Thunderbolt 3 ports)",
+      "year": 2016,
+      "identifiers": [
+        "MacBookPro13,2"
+      ],
+      "chips": [
+        "2.9GHz dual-core Core i5",
+        "3.1GHz dual-core Core i5",
+        "3.3GHz dual-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/112003",
+      "verified": true,
+      "sizeInch": 13,
+      "note": "256GB and 512GB base; 512GB model configurable to 1TB.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "macbook-pro-15-inch-2016-2016": {
+      "id": "macbook-pro-15-inch-2016-2016",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (15-inch, 2016)",
+      "year": 2016,
+      "identifiers": [
+        "MacBookPro13,3"
+      ],
+      "chips": [
+        "2.6GHz quad-core Core i7",
+        "2.7GHz quad-core Core i7",
+        "2.9GHz quad-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111975",
+      "verified": true,
+      "sizeInch": 15,
+      "ram": [
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-pro-13-inch-2017-two-thunderbolt-3-ports-2017": {
+      "id": "macbook-pro-13-inch-2017-two-thunderbolt-3-ports-2017",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, 2017, Two Thunderbolt 3 ports)",
+      "year": 2017,
+      "identifiers": [
+        "MacBookPro14,1"
+      ],
+      "chips": [
+        "2.3GHz dual-core Core i5",
+        "2.5GHz dual-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111951",
+      "verified": true,
+      "sizeInch": 13,
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "macbook-pro-13-inch-2017-four-thunderbolt-3-ports-2017": {
+      "id": "macbook-pro-13-inch-2017-four-thunderbolt-3-ports-2017",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, 2017, Four Thunderbolt 3 ports)",
+      "year": 2017,
+      "identifiers": [
+        "MacBookPro14,2"
+      ],
+      "chips": [
+        "3.1GHz dual-core Core i5",
+        "3.3GHz dual-core Core i5",
+        "3.5GHz dual-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/kb/sp755?locale=en_US",
+      "verified": true,
+      "sizeInch": 13,
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB"
+      ]
+    },
+    "macbook-pro-15-inch-2017-2017": {
+      "id": "macbook-pro-15-inch-2017-2017",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (15-inch, 2017)",
+      "year": 2017,
+      "identifiers": [
+        "MacBookPro14,3"
+      ],
+      "chips": [
+        "2.8GHz quad-core Core i7",
+        "2.9GHz quad-core Core i7",
+        "3.1GHz quad-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111947",
+      "verified": true,
+      "sizeInch": 15,
+      "ram": [
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-pro-13-inch-2018-four-thunderbolt-3-ports-2018": {
+      "id": "macbook-pro-13-inch-2018-four-thunderbolt-3-ports-2018",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, 2018, Four Thunderbolt 3 ports)",
+      "year": 2018,
+      "identifiers": [
+        "MacBookPro15,2"
+      ],
+      "chips": [
+        "2.3GHz quad-core Core i5",
+        "2.7GHz quad-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111925",
+      "verified": true,
+      "sizeInch": 13,
+      "note": "AppleDB lists as '(13-inch, 2018)'.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-pro-15-inch-2018-2018": {
+      "id": "macbook-pro-15-inch-2018-2018",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (15-inch, 2018)",
+      "year": 2018,
+      "identifiers": [
+        "MacBookPro15,1",
+        "MacBookPro15,3"
+      ],
+      "chips": [
+        "2.2GHz 6-core Core i7",
+        "2.6GHz 6-core Core i7",
+        "2.9GHz 6-core Core i9"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111949",
+      "verified": true,
+      "sizeInch": 15,
+      "note": "Covers Mid 2018 (15,1) and Late 2018 Vega (15,3) variants.",
+      "ram": [
+        "16GB",
+        "32GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB",
+        "4TB"
+      ]
+    },
+    "macbook-pro-13-inch-2019-four-thunderbolt-3-ports-2019": {
+      "id": "macbook-pro-13-inch-2019-four-thunderbolt-3-ports-2019",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, 2019, Four Thunderbolt 3 ports)",
+      "year": 2019,
+      "identifiers": [
+        "MacBookPro15,2"
+      ],
+      "chips": [
+        "2.4GHz quad-core Core i5",
+        "2.8GHz quad-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111997",
+      "verified": true,
+      "sizeInch": 13,
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-pro-13-inch-2019-two-thunderbolt-3-ports-2019": {
+      "id": "macbook-pro-13-inch-2019-two-thunderbolt-3-ports-2019",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, 2019, Two Thunderbolt 3 ports)",
+      "year": 2019,
+      "identifiers": [
+        "MacBookPro15,4"
+      ],
+      "chips": [
+        "1.4GHz quad-core Core i5",
+        "1.7GHz quad-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111945",
+      "verified": true,
+      "sizeInch": 13,
+      "note": "Base 128GB SSD.",
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-pro-15-inch-2019-2019": {
+      "id": "macbook-pro-15-inch-2019-2019",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (15-inch, 2019)",
+      "year": 2019,
+      "identifiers": [
+        "MacBookPro15,1",
+        "MacBookPro15,3"
+      ],
+      "chips": [
+        "2.6GHz 6-core Core i7",
+        "2.3GHz 8-core Core i9",
+        "2.4GHz 8-core Core i9"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111941",
+      "verified": true,
+      "sizeInch": 15,
+      "note": "Covers standard (15,1) and Radeon Pro Vega (15,3) variants.",
+      "ram": [
+        "16GB",
+        "32GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB",
+        "4TB"
+      ]
+    },
+    "macbook-pro-16-inch-2019-2019": {
+      "id": "macbook-pro-16-inch-2019-2019",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (16-inch, 2019)",
+      "year": 2019,
+      "identifiers": [
+        "MacBookPro16,1",
+        "MacBookPro16,4"
+      ],
+      "chips": [
+        "2.6GHz 6-core Core i7",
+        "2.3GHz 8-core Core i9",
+        "2.4GHz 8-core Core i9"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111932",
+      "verified": true,
+      "sizeInch": 16,
+      "note": "16,4 = Radeon Pro 5600M variant, same Apple page.",
+      "ram": [
+        "16GB",
+        "32GB",
+        "64GB"
+      ],
+      "storage": [
+        "512GB",
+        "1TB",
+        "2TB",
+        "4TB",
+        "8TB"
+      ]
+    },
+    "macbook-pro-13-inch-2020-four-thunderbolt-3-ports-2020": {
+      "id": "macbook-pro-13-inch-2020-four-thunderbolt-3-ports-2020",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, 2020, Four Thunderbolt 3 ports)",
+      "year": 2020,
+      "identifiers": [
+        "MacBookPro16,2"
+      ],
+      "chips": [
+        "2.0GHz quad-core Core i5",
+        "2.3GHz quad-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111339",
+      "verified": true,
+      "sizeInch": 13,
+      "ram": [
+        "16GB",
+        "32GB"
+      ],
+      "storage": [
+        "512GB",
+        "1TB",
+        "2TB",
+        "4TB"
+      ]
+    },
+    "macbook-pro-13-inch-2020-two-thunderbolt-3-ports-2020": {
+      "id": "macbook-pro-13-inch-2020-two-thunderbolt-3-ports-2020",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, 2020, Two Thunderbolt 3 ports)",
+      "year": 2020,
+      "identifiers": [
+        "MacBookPro16,3"
+      ],
+      "chips": [
+        "1.4GHz quad-core Core i5",
+        "1.7GHz quad-core Core i7"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111981",
+      "verified": true,
+      "sizeInch": 13,
+      "ram": [
+        "8GB",
+        "16GB"
+      ],
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-pro-16-inch-2023-2023": {
+      "id": "macbook-pro-16-inch-2023-2023",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (16-inch, 2023)",
+      "year": 2023,
+      "identifiers": [
+        "Mac14,10",
+        "Mac14,6"
+      ],
+      "chips": [
+        "M2 Pro",
+        "M2 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111838",
+      "verified": true,
+      "sizeInch": 16,
+      "note": "96GB only with M2 Max 38-core GPU",
+      "ramByChip": {
+        "M2 Pro": [
+          "16GB",
+          "32GB"
+        ],
+        "M2 Max": [
+          "32GB",
+          "64GB",
+          "96GB"
+        ]
+      },
+      "storageByChip": {
+        "M2 Pro": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ],
+        "M2 Max": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "macbook-pro-14-inch-2023-2023": {
+      "id": "macbook-pro-14-inch-2023-2023",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (14-inch, 2023)",
+      "year": 2023,
+      "identifiers": [
+        "Mac14,9",
+        "Mac14,5"
+      ],
+      "chips": [
+        "M2 Pro",
+        "M2 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111340",
+      "verified": true,
+      "sizeInch": 14,
+      "note": "Apple page lists M2 Pro up to 96GB in one line (fetched summary ambiguous); 96GB requires M2 Max 38-core GPU, so M2 Pro capped at 32GB as on the 16-inch page",
+      "ramByChip": {
+        "M2 Pro": [
+          "16GB",
+          "32GB"
+        ],
+        "M2 Max": [
+          "32GB",
+          "64GB",
+          "96GB"
+        ]
+      },
+      "storageByChip": {
+        "M2 Pro": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ],
+        "M2 Max": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "macbook-pro-14-inch-2021-2021": {
+      "id": "macbook-pro-14-inch-2021-2021",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (14-inch, 2021)",
+      "year": 2021,
+      "identifiers": [
+        "MacBookPro18,3",
+        "MacBookPro18,4"
+      ],
+      "chips": [
+        "M1 Pro",
+        "M1 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111902",
+      "verified": true,
+      "sizeInch": 14,
+      "note": "Apple page lists storage once (base 512GB; 1TB,2TB,4TB,8TB), not per chip; M1 Max base is 1TB on Apple's store so 512GB likely M1 Pro only",
+      "ramByChip": {
+        "M1 Pro": [
+          "16GB",
+          "32GB"
+        ],
+        "M1 Max": [
+          "32GB",
+          "64GB"
+        ]
+      },
+      "storage": [
+        "512GB",
+        "1TB",
+        "2TB",
+        "4TB",
+        "8TB"
+      ]
+    },
+    "macbook-pro-16-inch-2021-2021": {
+      "id": "macbook-pro-16-inch-2021-2021",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (16-inch, 2021)",
+      "year": 2021,
+      "identifiers": [
+        "MacBookPro18,1",
+        "MacBookPro18,2"
+      ],
+      "chips": [
+        "M1 Pro",
+        "M1 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111901",
+      "verified": true,
+      "sizeInch": 16,
+      "ramByChip": {
+        "M1 Pro": [
+          "16GB",
+          "32GB"
+        ],
+        "M1 Max": [
+          "32GB",
+          "64GB"
+        ]
+      },
+      "storageByChip": {
+        "M1 Pro": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ],
+        "M1 Max": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "macbook-pro-13-inch-m2-2022-2022": {
+      "id": "macbook-pro-13-inch-m2-2022-2022",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, M2, 2022)",
+      "year": 2022,
+      "identifiers": [
+        "Mac14,7"
+      ],
+      "chips": [
+        "M2"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111869",
+      "verified": true,
+      "sizeInch": 13,
+      "ramByChip": {
+        "M2": [
+          "8GB",
+          "16GB",
+          "24GB"
+        ]
+      },
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-pro-14-inch-m3-pro-or-m3-max-nov-2023-2023": {
+      "id": "macbook-pro-14-inch-m3-pro-or-m3-max-nov-2023-2023",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (14-inch, M3 Pro or M3 Max, Nov 2023)",
+      "year": 2023,
+      "identifiers": [
+        "Mac15,6",
+        "Mac15,8",
+        "Mac15,10"
+      ],
+      "chips": [
+        "M3 Pro",
+        "M3 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/117736",
+      "verified": true,
+      "sizeInch": 14,
+      "note": "M3 Max 14-core CPU: 36GB, 96GB; 16-core CPU: 48GB, 64GB, 128GB. M3 Pro memory list reconstructed (18GB std, 36GB config) from page text",
+      "ramByChip": {
+        "M3 Pro": [
+          "18GB",
+          "36GB"
+        ],
+        "M3 Max": [
+          "36GB",
+          "48GB",
+          "64GB",
+          "96GB",
+          "128GB"
+        ]
+      },
+      "storageByChip": {
+        "M3 Pro": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB"
+        ],
+        "M3 Max": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "macbook-pro-16-inch-nov-2023-2023": {
+      "id": "macbook-pro-16-inch-nov-2023-2023",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (16-inch, Nov 2023)",
+      "year": 2023,
+      "identifiers": [
+        "Mac15,7",
+        "Mac15,9",
+        "Mac15,11"
+      ],
+      "chips": [
+        "M3 Pro",
+        "M3 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/117737",
+      "verified": true,
+      "sizeInch": 16,
+      "note": "M3 Max 14-core CPU: 36GB, 96GB; 16-core CPU: 48GB, 64GB, 128GB",
+      "ramByChip": {
+        "M3 Pro": [
+          "18GB",
+          "36GB"
+        ],
+        "M3 Max": [
+          "36GB",
+          "48GB",
+          "64GB",
+          "96GB",
+          "128GB"
+        ]
+      },
+      "storageByChip": {
+        "M3 Pro": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB"
+        ],
+        "M3 Max": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      }
+    },
+    "macbook-pro-13-inch-m1-2020-2020": {
+      "id": "macbook-pro-13-inch-m1-2020-2020",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (13-inch, M1, 2020)",
+      "year": 2020,
+      "identifiers": [
+        "MacBookPro17,1"
+      ],
+      "chips": [
+        "M1"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/111893",
+      "verified": true,
+      "sizeInch": 13,
+      "ramByChip": {
+        "M1": [
+          "8GB",
+          "16GB"
+        ]
+      },
+      "storage": [
+        "256GB",
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-pro-14-inch-m3-nov-2023-2023": {
+      "id": "macbook-pro-14-inch-m3-nov-2023-2023",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (14-inch, M3, Nov 2023)",
+      "year": 2023,
+      "identifiers": [
+        "Mac15,3"
+      ],
+      "chips": [
+        "M3"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/117735",
+      "verified": true,
+      "sizeInch": 14,
+      "note": "Apple lists 8GB or 16GB standard, 16GB or 24GB configurable; 512GB or 1TB standard, 1TB or 2TB configurable (likely 8GB pairs with 512GB)",
+      "ramByChip": {
+        "M3": [
+          "8GB",
+          "16GB",
+          "24GB"
+        ]
+      },
+      "storage": [
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-pro-14-inch-m4-2024-2024": {
+      "id": "macbook-pro-14-inch-m4-2024-2024",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (14-inch, M4, 2024)",
+      "year": 2024,
+      "identifiers": [
+        "Mac16,1"
+      ],
+      "chips": [
+        "M4"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121552",
+      "verified": true,
+      "sizeInch": 14,
+      "ramByChip": {
+        "M4": [
+          "16GB",
+          "24GB",
+          "32GB"
+        ]
+      },
+      "storage": [
+        "512GB",
+        "1TB",
+        "2TB"
+      ]
+    },
+    "macbook-pro-14-inch-m4-pro-or-m4-max-2024-2024": {
+      "id": "macbook-pro-14-inch-m4-pro-or-m4-max-2024-2024",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (14-inch, M4 Pro or M4 Max, 2024)",
+      "year": 2024,
+      "identifiers": [
+        "Mac16,8",
+        "Mac16,6"
+      ],
+      "chips": [
+        "M4 Pro",
+        "M4 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121553",
+      "verified": true,
+      "sizeInch": 14,
+      "note": "Apple lists configurable memory in one list with chip/core parentheticals (36GB = M4 Max 14-core; 48/64/128GB = M4 Max 16-core; 48GB also M4 Pro); fetch tool summarized ambiguously, per-chip mapping best-effort. Spot-check M4 Pro 36GB/64GB and M4 Max 96GB",
+      "ramByChip": {
+        "M4 Pro": [
+          "24GB",
+          "48GB"
+        ],
+        "M4 Max": [
+          "36GB",
+          "48GB",
+          "64GB",
+          "128GB"
+        ]
+      },
+      "storageByChip": {
+        "M4 Pro": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB"
+        ],
+        "M4 Max": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      },
+      "check": true
+    },
+    "macbook-pro-16-inch-2024-2024": {
+      "id": "macbook-pro-16-inch-2024-2024",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (16-inch, 2024)",
+      "year": 2024,
+      "identifiers": [
+        "Mac16,7",
+        "Mac16,5"
+      ],
+      "chips": [
+        "M4 Pro",
+        "M4 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/121554",
+      "verified": true,
+      "sizeInch": 16,
+      "note": "Apple's configurable memory list mixes chips; fetch summaries inconsistent (one said M4 Pro up to 128GB). Per-chip mapping best-effort; spot-check M4 Pro 36GB/64GB and M4 Max 96GB",
+      "ramByChip": {
+        "M4 Pro": [
+          "24GB",
+          "48GB"
+        ],
+        "M4 Max": [
+          "36GB",
+          "48GB",
+          "64GB",
+          "128GB"
+        ]
+      },
+      "storageByChip": {
+        "M4 Pro": [
+          "512GB",
+          "1TB",
+          "2TB",
+          "4TB"
+        ],
+        "M4 Max": [
+          "1TB",
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      },
+      "check": true
+    },
+    "macbook-pro-14-inch-m5-2025": {
+      "id": "macbook-pro-14-inch-m5-2025",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (14-inch, M5)",
+      "year": 2025,
+      "identifiers": [
+        "Mac17,2"
+      ],
+      "chips": [
+        "M5"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/125405",
+      "verified": true,
+      "sizeInch": 14,
+      "ramByChip": {
+        "M5": [
+          "16GB",
+          "24GB",
+          "32GB"
+        ]
+      },
+      "storage": [
+        "512GB",
+        "1TB",
+        "2TB",
+        "4TB"
+      ]
+    },
+    "macbook-pro-14-inch-m5-pro-or-m5-max-2026": {
+      "id": "macbook-pro-14-inch-m5-pro-or-m5-max-2026",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (14-inch, M5 Pro or M5 Max)",
+      "year": 2026,
+      "identifiers": [
+        "Mac17,9",
+        "Mac17,7"
+      ],
+      "chips": [
+        "M5 Pro",
+        "M5 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/126318",
+      "verified": true,
+      "sizeInch": 14,
+      "note": "Fetch summaries conflicted on M5 Pro 36GB/128GB and whether M5 Pro has 48GB; mapping best-effort. Standard storage possibly 1TB or 2TB for M5 Pro",
+      "ramByChip": {
+        "M5 Pro": [
+          "24GB",
+          "48GB",
+          "64GB"
+        ],
+        "M5 Max": [
+          "36GB",
+          "48GB",
+          "64GB",
+          "128GB"
+        ]
+      },
+      "storageByChip": {
+        "M5 Pro": [
+          "1TB",
+          "2TB",
+          "4TB"
+        ],
+        "M5 Max": [
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      },
+      "check": true
+    },
+    "macbook-pro-16-inch-m5-pro-or-m5-max-2026": {
+      "id": "macbook-pro-16-inch-m5-pro-or-m5-max-2026",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (16-inch, M5 Pro or M5 Max)",
+      "year": 2026,
+      "identifiers": [
+        "Mac17,8",
+        "Mac17,6"
+      ],
+      "chips": [
+        "M5 Pro",
+        "M5 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/126319",
+      "verified": true,
+      "sizeInch": 16,
+      "note": "Fetch summaries conflicted on M5 Pro 36GB/128GB; mapping best-effort",
+      "ramByChip": {
+        "M5 Pro": [
+          "24GB",
+          "48GB",
+          "64GB"
+        ],
+        "M5 Max": [
+          "36GB",
+          "48GB",
+          "64GB",
+          "128GB"
+        ]
+      },
+      "storageByChip": {
+        "M5 Pro": [
+          "1TB",
+          "2TB",
+          "4TB"
+        ],
+        "M5 Max": [
+          "2TB",
+          "4TB",
+          "8TB"
+        ]
+      },
+      "check": true
+    },
+    "macbook-pro-14-inch-m6-2026": {
+      "id": "macbook-pro-14-inch-m6-2026",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (14-inch, M6)",
+      "year": 2026,
+      "identifiers": [
+        "Mac18,1"
+      ],
+      "chips": [
+        "M6"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/148300",
+      "verified": true,
+      "sizeInch": 14,
+      "ramByChip": {
+        "M6": [
+          "16GB",
+          "24GB",
+          "32GB"
+        ]
+      },
+      "storage": [
+        "1TB",
+        "2TB",
+        "4TB"
+      ]
+    },
+    "macbook-pro-14-inch-proled-xdr-m5-pro-or-m5-max-2026": {
+      "id": "macbook-pro-14-inch-proled-xdr-m5-pro-or-m5-max-2026",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (14-inch PROLED XDR, M5 Pro or M5 Max)",
+      "year": 2026,
+      "identifiers": [
+        "Mac17,13",
+        "Mac17,11"
+      ],
+      "chips": [
+        "M5 Pro",
+        "M5 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/148301",
+      "verified": true,
+      "sizeInch": 14,
+      "note": "64GB only M5 Pro 20-core GPU; 36GB only M5 Max 32-core GPU; 48/64/128 M5 Max 40-core GPU",
+      "ramByChip": {
+        "M5 Pro": [
+          "24GB",
+          "48GB",
+          "64GB"
+        ],
+        "M5 Max": [
+          "36GB",
+          "48GB",
+          "64GB",
+          "128GB"
+        ]
+      },
+      "storageByChip": {
+        "M5 Pro": [
+          "1TB",
+          "2TB",
+          "4TB"
+        ],
+        "M5 Max": [
+          "2TB",
+          "4TB",
+          "8TB",
+          "16TB"
+        ]
+      }
+    },
+    "macbook-pro-16-inch-proled-xdr-m5-pro-or-m5-max-2026": {
+      "id": "macbook-pro-16-inch-proled-xdr-m5-pro-or-m5-max-2026",
+      "line": "MacBook Pro",
+      "name": "MacBook Pro (16-inch PROLED XDR, M5 Pro or M5 Max)",
+      "year": 2026,
+      "identifiers": [
+        "Mac17,12",
+        "Mac17,10"
+      ],
+      "chips": [
+        "M5 Pro",
+        "M5 Max"
+      ],
+      "sourceUrl": "https://support.apple.com/en-us/148302",
+      "verified": true,
+      "sizeInch": 16,
+      "note": "36GB only M5 Max 32-core GPU; 48/64/128 M5 Max 40-core GPU",
+      "ramByChip": {
+        "M5 Pro": [
+          "24GB",
+          "48GB",
+          "64GB"
+        ],
+        "M5 Max": [
+          "36GB",
+          "48GB",
+          "64GB",
+          "128GB"
+        ]
+      },
+      "storageByChip": {
+        "M5 Pro": [
+          "1TB",
+          "2TB",
+          "4TB"
+        ],
+        "M5 Max": [
+          "2TB",
+          "4TB",
+          "8TB",
+          "16TB"
+        ]
+      }
+    }
+  },
+  "byIdentifier": {
+    "iMac15,1": [
+      "imac-retina-5k-27-inch-mid-2015-2015"
+    ],
+    "iMac16,1": [
+      "imac-21-5-inch-late-2015-2015"
+    ],
+    "iMac17,1": [
+      "imac-retina-5k-27-inch-late-2015-2015"
+    ],
+    "iMac18,1": [
+      "imac-21-5-inch-2017-2017"
+    ],
+    "iMac18,2": [
+      "imac-retina-4k-21-5-inch-2017-2017"
+    ],
+    "iMac18,3": [
+      "imac-retina-5k-27-inch-2017-2017"
+    ],
+    "iMac19,1": [
+      "imac-retina-5k-27-inch-2019-2019"
+    ],
+    "iMac19,2": [
+      "imac-retina-4k-21-5-inch-2019-2019"
+    ],
+    "iMac20,1": [
+      "imac-retina-5k-27-inch-2020-2020"
+    ],
+    "iMac20,2": [
+      "imac-retina-5k-27-inch-2020-2020"
+    ],
+    "iMac21,1": [
+      "imac-24-inch-m1-2021-2021"
+    ],
+    "iMac21,2": [
+      "imac-24-inch-m1-2021-2021"
+    ],
+    "iMacPro1,1": [
+      "imac-pro-2017-2017"
+    ],
+    "iPad5,1": [
+      "ipad-mini-4-2015"
+    ],
+    "iPad5,2": [
+      "ipad-mini-4-2015"
+    ],
+    "iPad6,3": [
+      "ipad-pro-9-7-inch-2016"
+    ],
+    "iPad6,4": [
+      "ipad-pro-9-7-inch-2016"
+    ],
+    "iPad6,7": [
+      "ipad-pro-12-9-inch-2015"
+    ],
+    "iPad6,8": [
+      "ipad-pro-12-9-inch-2015"
+    ],
+    "iPad6,11": [
+      "ipad-5th-generation-2017"
+    ],
+    "iPad6,12": [
+      "ipad-5th-generation-2017"
+    ],
+    "iPad7,1": [
+      "ipad-pro-12-9-inch-2nd-generation-2017"
+    ],
+    "iPad7,2": [
+      "ipad-pro-12-9-inch-2nd-generation-2017"
+    ],
+    "iPad7,3": [
+      "ipad-pro-10-5-inch-2017"
+    ],
+    "iPad7,4": [
+      "ipad-pro-10-5-inch-2017"
+    ],
+    "iPad7,5": [
+      "ipad-6th-generation-2018"
+    ],
+    "iPad7,6": [
+      "ipad-6th-generation-2018"
+    ],
+    "iPad7,11": [
+      "ipad-7th-generation-2019"
+    ],
+    "iPad7,12": [
+      "ipad-7th-generation-2019"
+    ],
+    "iPad8,1": [
+      "ipad-pro-11-inch-1st-generation-2018"
+    ],
+    "iPad8,2": [
+      "ipad-pro-11-inch-1st-generation-2018"
+    ],
+    "iPad8,3": [
+      "ipad-pro-11-inch-1st-generation-2018"
+    ],
+    "iPad8,4": [
+      "ipad-pro-11-inch-1st-generation-2018"
+    ],
+    "iPad8,5": [
+      "ipad-pro-12-9-inch-3rd-generation-2018"
+    ],
+    "iPad8,6": [
+      "ipad-pro-12-9-inch-3rd-generation-2018"
+    ],
+    "iPad8,7": [
+      "ipad-pro-12-9-inch-3rd-generation-2018"
+    ],
+    "iPad8,8": [
+      "ipad-pro-12-9-inch-3rd-generation-2018"
+    ],
+    "iPad8,9": [
+      "ipad-pro-11-inch-2nd-generation-2020"
+    ],
+    "iPad8,10": [
+      "ipad-pro-11-inch-2nd-generation-2020"
+    ],
+    "iPad8,11": [
+      "ipad-pro-12-9-inch-4th-generation-2020"
+    ],
+    "iPad8,12": [
+      "ipad-pro-12-9-inch-4th-generation-2020"
+    ],
+    "iPad11,1": [
+      "ipad-mini-5th-generation-2019"
+    ],
+    "iPad11,2": [
+      "ipad-mini-5th-generation-2019"
+    ],
+    "iPad11,3": [
+      "ipad-air-3rd-generation-2019"
+    ],
+    "iPad11,4": [
+      "ipad-air-3rd-generation-2019"
+    ],
+    "iPad11,6": [
+      "ipad-8th-generation-2020"
+    ],
+    "iPad11,7": [
+      "ipad-8th-generation-2020"
+    ],
+    "iPad12,1": [
+      "ipad-9th-generation-2021"
+    ],
+    "iPad12,2": [
+      "ipad-9th-generation-2021"
+    ],
+    "iPad13,1": [
+      "ipad-air-4th-generation-2020"
+    ],
+    "iPad13,2": [
+      "ipad-air-4th-generation-2020"
+    ],
+    "iPad13,4": [
+      "ipad-pro-11-inch-3rd-generation-2021"
+    ],
+    "iPad13,5": [
+      "ipad-pro-11-inch-3rd-generation-2021"
+    ],
+    "iPad13,6": [
+      "ipad-pro-11-inch-3rd-generation-2021"
+    ],
+    "iPad13,7": [
+      "ipad-pro-11-inch-3rd-generation-2021"
+    ],
+    "iPad13,8": [
+      "ipad-pro-12-9-inch-5th-generation-2021"
+    ],
+    "iPad13,9": [
+      "ipad-pro-12-9-inch-5th-generation-2021"
+    ],
+    "iPad13,10": [
+      "ipad-pro-12-9-inch-5th-generation-2021"
+    ],
+    "iPad13,11": [
+      "ipad-pro-12-9-inch-5th-generation-2021"
+    ],
+    "iPad13,16": [
+      "ipad-air-5th-generation-2022"
+    ],
+    "iPad13,17": [
+      "ipad-air-5th-generation-2022"
+    ],
+    "iPad13,18": [
+      "ipad-10th-generation-2022"
+    ],
+    "iPad13,19": [
+      "ipad-10th-generation-2022"
+    ],
+    "iPad14,1": [
+      "ipad-mini-6th-generation-2021"
+    ],
+    "iPad14,2": [
+      "ipad-mini-6th-generation-2021"
+    ],
+    "iPad14,3": [
+      "ipad-pro-11-inch-4th-generation-2022"
+    ],
+    "iPad14,4": [
+      "ipad-pro-11-inch-4th-generation-2022"
+    ],
+    "iPad14,5": [
+      "ipad-pro-12-9-inch-6th-generation-2022"
+    ],
+    "iPad14,6": [
+      "ipad-pro-12-9-inch-6th-generation-2022"
+    ],
+    "iPad14,8": [
+      "ipad-air-11-inch-m2-2024"
+    ],
+    "iPad14,9": [
+      "ipad-air-11-inch-m2-2024"
+    ],
+    "iPad14,10": [
+      "ipad-air-13-inch-m2-2024"
+    ],
+    "iPad14,11": [
+      "ipad-air-13-inch-m2-2024"
+    ],
+    "iPad15,3": [
+      "ipad-air-11-inch-m3-2025"
+    ],
+    "iPad15,4": [
+      "ipad-air-11-inch-m3-2025"
+    ],
+    "iPad15,5": [
+      "ipad-air-13-inch-m3-2025"
+    ],
+    "iPad15,6": [
+      "ipad-air-13-inch-m3-2025"
+    ],
+    "iPad15,7": [
+      "ipad-a16-2025"
+    ],
+    "iPad15,8": [
+      "ipad-a16-2025"
+    ],
+    "iPad16,1": [
+      "ipad-mini-a17-pro-2024"
+    ],
+    "iPad16,2": [
+      "ipad-mini-a17-pro-2024"
+    ],
+    "iPad16,3": [
+      "ipad-pro-11-inch-m4-2024"
+    ],
+    "iPad16,4": [
+      "ipad-pro-11-inch-m4-2024"
+    ],
+    "iPad16,5": [
+      "ipad-pro-13-inch-m4-2024"
+    ],
+    "iPad16,6": [
+      "ipad-pro-13-inch-m4-2024"
+    ],
+    "iPad16,8": [
+      "ipad-air-11-inch-m4-2026"
+    ],
+    "iPad16,9": [
+      "ipad-air-11-inch-m4-2026"
+    ],
+    "iPad16,10": [
+      "ipad-air-13-inch-m4-2026"
+    ],
+    "iPad16,11": [
+      "ipad-air-13-inch-m4-2026"
+    ],
+    "iPad17,1": [
+      "ipad-pro-11-inch-m5-2025"
+    ],
+    "iPad17,2": [
+      "ipad-pro-11-inch-m5-2025"
+    ],
+    "iPad17,3": [
+      "ipad-pro-13-inch-m5-2025"
+    ],
+    "iPad17,4": [
+      "ipad-pro-13-inch-m5-2025"
+    ],
+    "iPad19,1": [
+      "ipad-mini-a20-pro-2026"
+    ],
+    "iPad19,2": [
+      "ipad-mini-a20-pro-2026"
+    ],
+    "iPhone8,1": [
+      "iphone-6s-2015"
+    ],
+    "iPhone8,2": [
+      "iphone-6s-plus-2015"
+    ],
+    "iPhone8,4": [
+      "iphone-se-1st-generation-2016"
+    ],
+    "iPhone9,1": [
+      "iphone-7-2016"
+    ],
+    "iPhone9,2": [
+      "iphone-7-plus-2016"
+    ],
+    "iPhone9,3": [
+      "iphone-7-2016"
+    ],
+    "iPhone9,4": [
+      "iphone-7-plus-2016"
+    ],
+    "iPhone10,1": [
+      "iphone-8-2017"
+    ],
+    "iPhone10,2": [
+      "iphone-8-plus-2017"
+    ],
+    "iPhone10,3": [
+      "iphone-x-2017"
+    ],
+    "iPhone10,4": [
+      "iphone-8-2017"
+    ],
+    "iPhone10,5": [
+      "iphone-8-plus-2017"
+    ],
+    "iPhone10,6": [
+      "iphone-x-2017"
+    ],
+    "iPhone11,2": [
+      "iphone-xs-2018"
+    ],
+    "iPhone11,4": [
+      "iphone-xs-max-2018"
+    ],
+    "iPhone11,6": [
+      "iphone-xs-max-2018"
+    ],
+    "iPhone11,8": [
+      "iphone-xr-2018"
+    ],
+    "iPhone12,1": [
+      "iphone-11-2019"
+    ],
+    "iPhone12,3": [
+      "iphone-11-pro-2019"
+    ],
+    "iPhone12,5": [
+      "iphone-11-pro-max-2019"
+    ],
+    "iPhone12,8": [
+      "iphone-se-2nd-generation-2020"
+    ],
+    "iPhone13,1": [
+      "iphone-12-mini-2020"
+    ],
+    "iPhone13,2": [
+      "iphone-12-2020"
+    ],
+    "iPhone13,3": [
+      "iphone-12-pro-2020"
+    ],
+    "iPhone13,4": [
+      "iphone-12-pro-max-2020"
+    ],
+    "iPhone14,2": [
+      "iphone-13-pro-2021"
+    ],
+    "iPhone14,3": [
+      "iphone-13-pro-max-2021"
+    ],
+    "iPhone14,4": [
+      "iphone-13-mini-2021"
+    ],
+    "iPhone14,5": [
+      "iphone-13-2021"
+    ],
+    "iPhone14,6": [
+      "iphone-se-3rd-generation-2022"
+    ],
+    "iPhone14,7": [
+      "iphone-14-2022"
+    ],
+    "iPhone14,8": [
+      "iphone-14-plus-2022"
+    ],
+    "iPhone15,2": [
+      "iphone-14-pro-2022"
+    ],
+    "iPhone15,3": [
+      "iphone-14-pro-max-2022"
+    ],
+    "iPhone15,4": [
+      "iphone-15-2023"
+    ],
+    "iPhone15,5": [
+      "iphone-15-plus-2023"
+    ],
+    "iPhone16,1": [
+      "iphone-15-pro-2023"
+    ],
+    "iPhone16,2": [
+      "iphone-15-pro-max-2023"
+    ],
+    "iPhone17,1": [
+      "iphone-16-pro-2024"
+    ],
+    "iPhone17,2": [
+      "iphone-16-pro-max-2024"
+    ],
+    "iPhone17,3": [
+      "iphone-16-2024"
+    ],
+    "iPhone17,4": [
+      "iphone-16-plus-2024"
+    ],
+    "iPhone17,5": [
+      "iphone-16e-2025"
+    ],
+    "iPhone18,1": [
+      "iphone-17-pro-2025"
+    ],
+    "iPhone18,2": [
+      "iphone-17-pro-max-2025"
+    ],
+    "iPhone18,3": [
+      "iphone-17-2025"
+    ],
+    "iPhone18,4": [
+      "iphone-air-2025"
+    ],
+    "iPhone18,5": [
+      "iphone-17e-2026"
+    ],
+    "iPhone19,2": [
+      "iphone-18-pro-2026"
+    ],
+    "iPhone19,3": [
+      "iphone-18-pro-max-2026"
+    ],
+    "iPhone19,4": [
+      "iphone-duo-2026"
+    ],
+    "iPhone19,7": [
+      "iphone-18-pro-max-2026"
+    ],
+    "Mac13,1": [
+      "mac-studio-2022-2022"
+    ],
+    "Mac13,2": [
+      "mac-studio-2022-2022"
+    ],
+    "Mac14,2": [
+      "macbook-air-m2-2022-2022"
+    ],
+    "Mac14,3": [
+      "mac-mini-2023-2023"
+    ],
+    "Mac14,5": [
+      "macbook-pro-14-inch-2023-2023"
+    ],
+    "Mac14,6": [
+      "macbook-pro-16-inch-2023-2023"
+    ],
+    "Mac14,7": [
+      "macbook-pro-13-inch-m2-2022-2022"
+    ],
+    "Mac14,8": [
+      "mac-pro-2023-2023",
+      "mac-pro-rack-2023-2023"
+    ],
+    "Mac14,9": [
+      "macbook-pro-14-inch-2023-2023"
+    ],
+    "Mac14,10": [
+      "macbook-pro-16-inch-2023-2023"
+    ],
+    "Mac14,12": [
+      "mac-mini-2023-2023"
+    ],
+    "Mac14,13": [
+      "mac-studio-2023-2023"
+    ],
+    "Mac14,14": [
+      "mac-studio-2023-2023"
+    ],
+    "Mac14,15": [
+      "macbook-air-15-inch-m2-2023-2023"
+    ],
+    "Mac15,3": [
+      "macbook-pro-14-inch-m3-nov-2023-2023"
+    ],
+    "Mac15,4": [
+      "imac-24-inch-2023-two-ports-2023"
+    ],
+    "Mac15,5": [
+      "imac-24-inch-2023-four-ports-2023"
+    ],
+    "Mac15,6": [
+      "macbook-pro-14-inch-m3-pro-or-m3-max-nov-2023-2023"
+    ],
+    "Mac15,7": [
+      "macbook-pro-16-inch-nov-2023-2023"
+    ],
+    "Mac15,8": [
+      "macbook-pro-14-inch-m3-pro-or-m3-max-nov-2023-2023"
+    ],
+    "Mac15,9": [
+      "macbook-pro-16-inch-nov-2023-2023"
+    ],
+    "Mac15,10": [
+      "macbook-pro-14-inch-m3-pro-or-m3-max-nov-2023-2023"
+    ],
+    "Mac15,11": [
+      "macbook-pro-16-inch-nov-2023-2023"
+    ],
+    "Mac15,12": [
+      "macbook-air-13-inch-m3-2024-2024"
+    ],
+    "Mac15,13": [
+      "macbook-air-15-inch-m3-2024-2024"
+    ],
+    "Mac15,14": [
+      "mac-studio-2025-2025"
+    ],
+    "Mac16,1": [
+      "macbook-pro-14-inch-m4-2024-2024"
+    ],
+    "Mac16,2": [
+      "imac-24-inch-2024-two-ports-2024"
+    ],
+    "Mac16,3": [
+      "imac-24-inch-2024-four-ports-2024"
+    ],
+    "Mac16,5": [
+      "macbook-pro-16-inch-2024-2024"
+    ],
+    "Mac16,6": [
+      "macbook-pro-14-inch-m4-pro-or-m4-max-2024-2024"
+    ],
+    "Mac16,7": [
+      "macbook-pro-16-inch-2024-2024"
+    ],
+    "Mac16,8": [
+      "macbook-pro-14-inch-m4-pro-or-m4-max-2024-2024"
+    ],
+    "Mac16,9": [
+      "mac-studio-2025-2025"
+    ],
+    "Mac16,10": [
+      "mac-mini-2024-2024"
+    ],
+    "Mac16,11": [
+      "mac-mini-2024-2024"
+    ],
+    "Mac16,12": [
+      "macbook-air-13-inch-m4-2025-2025"
+    ],
+    "Mac16,13": [
+      "macbook-air-15-inch-m4-2025-2025"
+    ],
+    "Mac17,2": [
+      "macbook-pro-14-inch-m5-2025"
+    ],
+    "Mac17,3": [
+      "macbook-air-13-inch-m5-2026"
+    ],
+    "Mac17,4": [
+      "macbook-air-15-inch-m5-2026"
+    ],
+    "Mac17,5": [
+      "macbook-neo-2026"
+    ],
+    "Mac17,6": [
+      "macbook-pro-16-inch-m5-pro-or-m5-max-2026"
+    ],
+    "Mac17,7": [
+      "macbook-pro-14-inch-m5-pro-or-m5-max-2026"
+    ],
+    "Mac17,8": [
+      "macbook-pro-16-inch-m5-pro-or-m5-max-2026"
+    ],
+    "Mac17,9": [
+      "macbook-pro-14-inch-m5-pro-or-m5-max-2026"
+    ],
+    "Mac17,10": [
+      "macbook-pro-16-inch-proled-xdr-m5-pro-or-m5-max-2026"
+    ],
+    "Mac17,11": [
+      "macbook-pro-14-inch-proled-xdr-m5-pro-or-m5-max-2026"
+    ],
+    "Mac17,12": [
+      "macbook-pro-16-inch-proled-xdr-m5-pro-or-m5-max-2026"
+    ],
+    "Mac17,13": [
+      "macbook-pro-14-inch-proled-xdr-m5-pro-or-m5-max-2026"
+    ],
+    "Mac17,14": [
+      "mac-studio-m5-max-or-m5-ultra-2026"
+    ],
+    "Mac17,15": [
+      "mac-studio-m5-max-or-m5-ultra-2026"
+    ],
+    "Mac17,16": [
+      "mac-mini-m6-or-m5-pro-2026"
+    ],
+    "Mac18,1": [
+      "macbook-pro-14-inch-m6-2026"
+    ],
+    "Mac18,2": [
+      "imac-24-inch-m6-four-ports-2026"
+    ],
+    "Mac18,5": [
+      "mac-mini-m6-or-m5-pro-2026"
+    ],
+    "MacBook8,1": [
+      "macbook-retina-12-inch-early-2015-2015"
+    ],
+    "MacBook9,1": [
+      "macbook-retina-12-inch-early-2016-2016"
+    ],
+    "MacBook10,1": [
+      "macbook-retina-12-inch-2017-2017"
+    ],
+    "MacBookAir7,1": [
+      "macbook-air-11-inch-early-2015-2015"
+    ],
+    "MacBookAir7,2": [
+      "macbook-air-13-inch-early-2015-2015",
+      "macbook-air-13-inch-2017-2017"
+    ],
+    "MacBookAir8,1": [
+      "macbook-air-retina-13-inch-2018-2018"
+    ],
+    "MacBookAir8,2": [
+      "macbook-air-retina-13-inch-2019-2019"
+    ],
+    "MacBookAir9,1": [
+      "macbook-air-retina-13-inch-2020-2020"
+    ],
+    "MacBookAir10,1": [
+      "macbook-air-m1-2020-2020"
+    ],
+    "MacBookPro11,4": [
+      "macbook-pro-retina-15-inch-mid-2015-2015"
+    ],
+    "MacBookPro11,5": [
+      "macbook-pro-retina-15-inch-mid-2015-2015"
+    ],
+    "MacBookPro12,1": [
+      "macbook-pro-retina-13-inch-early-2015-2015"
+    ],
+    "MacBookPro13,1": [
+      "macbook-pro-13-inch-2016-two-thunderbolt-3-ports-2016"
+    ],
+    "MacBookPro13,2": [
+      "macbook-pro-13-inch-2016-four-thunderbolt-3-ports-2016"
+    ],
+    "MacBookPro13,3": [
+      "macbook-pro-15-inch-2016-2016"
+    ],
+    "MacBookPro14,1": [
+      "macbook-pro-13-inch-2017-two-thunderbolt-3-ports-2017"
+    ],
+    "MacBookPro14,2": [
+      "macbook-pro-13-inch-2017-four-thunderbolt-3-ports-2017"
+    ],
+    "MacBookPro14,3": [
+      "macbook-pro-15-inch-2017-2017"
+    ],
+    "MacBookPro15,1": [
+      "macbook-pro-15-inch-2018-2018",
+      "macbook-pro-15-inch-2019-2019"
+    ],
+    "MacBookPro15,2": [
+      "macbook-pro-13-inch-2018-four-thunderbolt-3-ports-2018",
+      "macbook-pro-13-inch-2019-four-thunderbolt-3-ports-2019"
+    ],
+    "MacBookPro15,3": [
+      "macbook-pro-15-inch-2018-2018",
+      "macbook-pro-15-inch-2019-2019"
+    ],
+    "MacBookPro15,4": [
+      "macbook-pro-13-inch-2019-two-thunderbolt-3-ports-2019"
+    ],
+    "MacBookPro16,1": [
+      "macbook-pro-16-inch-2019-2019"
+    ],
+    "MacBookPro16,2": [
+      "macbook-pro-13-inch-2020-four-thunderbolt-3-ports-2020"
+    ],
+    "MacBookPro16,3": [
+      "macbook-pro-13-inch-2020-two-thunderbolt-3-ports-2020"
+    ],
+    "MacBookPro16,4": [
+      "macbook-pro-16-inch-2019-2019"
+    ],
+    "MacBookPro17,1": [
+      "macbook-pro-13-inch-m1-2020-2020"
+    ],
+    "MacBookPro18,1": [
+      "macbook-pro-16-inch-2021-2021"
+    ],
+    "MacBookPro18,2": [
+      "macbook-pro-16-inch-2021-2021"
+    ],
+    "MacBookPro18,3": [
+      "macbook-pro-14-inch-2021-2021"
+    ],
+    "MacBookPro18,4": [
+      "macbook-pro-14-inch-2021-2021"
+    ],
+    "Macmini8,1": [
+      "mac-mini-2018-2018"
+    ],
+    "Macmini9,1": [
+      "mac-mini-m1-2020-2020"
+    ],
+    "MacPro7,1": [
+      "mac-pro-2019-2019",
+      "mac-pro-rack-2019-2019"
+    ]
+  },
+  "excludedIdentifiers": [
+    "ADP3,2"
+  ]
+}

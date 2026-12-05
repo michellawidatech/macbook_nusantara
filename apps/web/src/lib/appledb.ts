@@ -1,193 +1,118 @@
 /**
- * AppleDB — the real Mac catalogue, fetched from the community database at
- * https://api.appledb.dev (see littlebyteorg/appledb, API.md).
+ * The AppleDB import list — every Mac, iPad and iPhone AppleDB knows about,
+ * with the variants Apple itself lists for it.
  *
- * The endpoint is static JSON on a CDN with `access-control-allow-origin: *`,
- * so the browser fetches it directly. There is no key, no rate limit worth
- * pacing, and no backend hop to add — which is why this lives in the web app
- * rather than behind our own API.
+ * Two sources, each for what it is good at (owner, 2026-12-05: *"AppleDB
+ * didn't give the correct RAM / SSD variants, and iPad mini didn't show up at
+ * all"* → *"import from AppleDB … but also check it against Apple to see the
+ * correct variant. actually should import all and make sure it is correct"*):
  *
- * Two things AppleDB does NOT give us, and how each is handled:
+ * 1. **AppleDB says which models exist.** `https://api.appledb.dev` (see
+ *    littlebyteorg/appledb, API.md) is static JSON on a CDN with
+ *    `access-control-allow-origin: *`, so the browser fetches it directly —
+ *    no key, no backend hop. It names each model and gives its Apple model
+ *    identifier, chip and release date. Its own memory/storage block covers
+ *    about 13 of 135 Macs and no iPad, which is why it is no longer read.
+ * 2. **Apple's Tech Specs pages say which variants it came in.**
+ *    `src/data/appleSpecs.json`, written by `tools/apple-specs/merge.ts` from
+ *    pages read one by one, keyed by Apple model identifier. A row takes its
+ *    variants from there and nowhere else:
+ *    - `specSource: "apple"` — from a verified Apple page.
+ *    - `"unverified"` — an entry exists but nobody confirmed it on the page.
+ *    - `"missing"` — no entry. The row is listed but cannot be imported until
+ *      a person types its variants (Add product) or the data file gains it.
+ *      There is no guessed fallback any more: a confident wrong variant list
+ *      is how the owner got 8/16GB on machines that never came that way.
  *
- * 1. **Configurable specs are patchy.** Only ~13 of 130 Mac laptops carry an
- *    `info` block with `Memory.RAM` / `Memory.Storage` — broadly, the Apple
- *    Silicon ones. Every Intel model, *including the 2016 MacBooks the owner
- *    asked for by name*, arrives with a name and a date and nothing to build
- *    variants from. `FALLBACK_SPECS` fills those in from Apple's published
- *    build-to-order options, and `specSource` reports which of the two a row
- *    came from so the import screen can say so rather than implying AppleDB
- *    knew.
- * 2. **No prices.** Obviously — it is a hardware database, not a market. An
- *    imported model's variants are created at a price of 0 and priced by hand,
- *    which is the honest default for second-hand stock anyway.
+ * Variant axes: a Mac is RAM × SSD; an iPad is Storage × Connectivity; an
+ * iPhone is Storage. AppleDB lists an iPad's Wi-Fi and Wi-Fi + Cellular
+ * models (and an iPhone's GSM/CDMA ones) as separate rows; rows of one Apple
+ * model are ONE candidate. RAM is not a variant of an iPad or an iPhone.
+ *
+ * No prices: an imported model's variants start at Rp 0 and are priced by
+ * hand, which is the honest default for second-hand stock anyway.
  */
+import bundled from "../data/appleSpecs.json";
+import type {
+  AppleSpec,
+  AppleSpecsData,
+} from "../../../../tools/apple-specs/mergeSpecs.js";
 
 /** The subset of an AppleDB device row this app reads. */
-interface AppleDbDevice {
+export interface AppleDbDevice {
   name: string;
   identifier?: string[];
   type?: string;
   soc?: string;
   released?: string | string[];
-  /**
-   * `RAM`/`Storage` are an array on most rows and a bare string on some — a
-   * single-configuration model arrives as `RAM: "16GB"`. Both shapes are real
-   * data in the live feed; `specList` normalises them.
-   */
-  info?: {
-    type?: string;
-    RAM?: string[] | string;
-    Storage?: string[] | string;
-  }[];
   key?: string;
 }
 
-/**
- * One spec field as a list, whichever shape AppleDB sent it in.
- *
- * A bare string must NOT be spread: `[..."16GB"]` is `["1","6","G","B"]`, and
- * that is exactly how "1, 6, G, B" reached the import screen — `.length` on
- * the string was truthy, so the array branch ran on it.
- */
-function specList(value: string[] | string | undefined): string[] {
-  if (Array.isArray(value)) {
-    return value.map((v) => String(v).trim()).filter(Boolean);
-  }
-  if (typeof value === "string" && value.trim() !== "") return [value.trim()];
-  return [];
-}
+export type DeviceKind = "mac" | "ipad" | "iphone";
 
 export interface ImportCandidate {
-  /** AppleDB's stable key — used as the dedupe identity on re-import. */
+  /** AppleDB's stable key (of the first row) — the hide/dedupe identity. */
   key: string;
+  /** Apple's page title where Apple has a page for it alone. */
   name: string;
-  /** AppleDB's `type`, e.g. "MacBook Pro". Becomes our category. */
+  /** The shop's category: the Mac line, or "iPad" / "iPhone". */
   category: string;
+  kind: DeviceKind;
   releaseYear: number;
+  /** The first row's Apple model identifier. */
   identifier: string;
+  /** Every AppleDB row folded into this candidate. */
+  identifiers: string[];
   chip?: string;
-  ram: string[];
-  ssd: string[];
-  /** Where the RAM/SSD lists came from. Shown in the import screen. */
-  specSource: "appledb" | "curated" | "generic";
+  /** RAM × SSD, Storage × Connectivity or Storage. Empty when missing. */
+  axes: { name: string; values: string[] }[];
+  specSource: "apple" | "unverified" | "missing";
+  /** False for a missing row: nothing to build variants from. */
+  importable: boolean;
+  /** RAM/SSD differs by chip and is not settled for this row. */
+  checkChip: boolean;
+  /**
+   * Why: `chip` — AppleDB's chip did not pick one of Apple's tiers, so every
+   * tier is offered; `inferred` — Apple's page mixes chips and the split was
+   * partly inferred when it was read.
+   */
+  checkWhy?: "chip" | "inferred";
+  /** The Apple Tech Specs page the variants came from. */
+  sourceUrl?: string;
+  note?: string;
 }
 
 const ENDPOINT = "https://api.appledb.dev/device/main.json";
 
-/** Mac laptop families. The shop deals in MacBooks; desktops are opt-in. */
-export const LAPTOP_TYPES = ["MacBook", "MacBook Air", "MacBook Pro"] as const;
-export const DESKTOP_TYPES = [
+/** AppleDB `type`s listed, and the shop category each becomes. */
+export const MAC_TYPES = [
+  "MacBook",
+  "MacBook Air",
+  "MacBook Pro",
+  "MacBook Neo",
   "iMac",
   "Mac mini",
   "Mac Studio",
   "Mac Pro",
 ] as const;
+export const IPAD_TYPES = [
+  "iPad",
+  "iPad mini",
+  "iPad Air",
+  "iPad Pro",
+] as const;
+export const IPHONE_TYPES = ["iPhone"] as const;
 
-/**
- * Build-to-order RAM and SSD options for models AppleDB has no `info` block
- * for, keyed by Apple's model identifier. Sourced from Apple's own tech specs.
- *
- * This is deliberately a short, curated list rather than an attempt at all 130
- * Intel Macs: it covers what a second-hand Apple shop in Indonesia actually
- * turns over, and everything outside it falls through to `GENERIC_SPECS` and is
- * labelled as a guess in the UI. A wrong-but-confident spec table would be
- * worse than an obvious placeholder.
- */
-const FALLBACK_SPECS: Record<string, { ram: string[]; ssd: string[] }> = {
-  // The 2016 laptops the owner called out by name. AppleDB lists all four but
-  // carries no configurable specs for any of them.
-  "MacBook9,1": { ram: ["8GB"], ssd: ["256GB", "512GB"] }, // MacBook 12" Early 2016
-  "MacBookPro13,1": { ram: ["8GB", "16GB"], ssd: ["256GB", "512GB", "1TB"] }, // 13" 2 TB3
-  "MacBookPro13,2": { ram: ["8GB", "16GB"], ssd: ["256GB", "512GB", "1TB"] }, // 13" 4 TB3
-  "MacBookPro13,3": { ram: ["16GB"], ssd: ["256GB", "512GB", "1TB", "2TB"] }, // 15" 2016
-  // Neighbouring years that trade in the same volume.
-  "MacBookPro14,1": {
-    ram: ["8GB", "16GB"],
-    ssd: ["128GB", "256GB", "512GB", "1TB"],
-  },
-  "MacBookPro14,2": { ram: ["8GB", "16GB"], ssd: ["256GB", "512GB", "1TB"] },
-  "MacBookPro14,3": { ram: ["16GB"], ssd: ["256GB", "512GB", "1TB", "2TB"] },
-  "MacBookPro15,1": {
-    ram: ["16GB", "32GB"],
-    ssd: ["256GB", "512GB", "1TB", "2TB", "4TB"],
-  },
-  "MacBookPro15,2": {
-    ram: ["8GB", "16GB"],
-    ssd: ["128GB", "256GB", "512GB", "1TB", "2TB"],
-  },
-  "MacBookPro15,4": {
-    ram: ["8GB", "16GB"],
-    ssd: ["128GB", "256GB", "512GB", "1TB", "2TB"],
-  },
-  "MacBookPro16,1": {
-    ram: ["16GB", "32GB", "64GB"],
-    ssd: ["512GB", "1TB", "2TB", "4TB", "8TB"],
-  },
-  "MacBookPro16,2": {
-    ram: ["16GB", "32GB"],
-    ssd: ["512GB", "1TB", "2TB", "4TB"],
-  },
-  "MacBookAir7,2": { ram: ["8GB"], ssd: ["128GB", "256GB", "512GB"] }, // Air 13" 2015-2017
-  "MacBookAir8,1": {
-    ram: ["8GB", "16GB"],
-    ssd: ["128GB", "256GB", "512GB", "1TB"],
-  }, // Air 2018
-  "MacBookAir8,2": {
-    ram: ["8GB", "16GB"],
-    ssd: ["128GB", "256GB", "512GB", "1TB"],
-  }, // Air 2019
-  "MacBookAir9,1": {
-    ram: ["8GB", "16GB"],
-    ssd: ["256GB", "512GB", "1TB", "2TB"],
-  }, // Air 2020 Intel
-  // M3 and M4. AppleDB carries `info` blocks for M1 and M2 but not for these,
-  // and they are the bulk of what a second-hand shop turns over today, so
-  // leaving the whole Apple Silicon range on the generic guess would make the
-  // "Specs guessed" tag the normal case rather than the exception.
-  "Mac15,3": { ram: ["8GB", "16GB", "24GB"], ssd: ["512GB", "1TB", "2TB"] }, // MBP 14 M3
-  "Mac15,6": { ram: ["18GB", "36GB"], ssd: ["512GB", "1TB", "2TB", "4TB"] }, // MBP 14 M3 Pro
-  "Mac15,7": { ram: ["18GB", "36GB"], ssd: ["512GB", "1TB", "2TB", "4TB"] }, // MBP 16 M3 Pro
-  "Mac15,8": {
-    ram: ["48GB", "64GB", "128GB"],
-    ssd: ["1TB", "2TB", "4TB", "8TB"],
-  }, // MBP 14 M3 Max 16c
-  "Mac15,9": {
-    ram: ["48GB", "64GB", "128GB"],
-    ssd: ["1TB", "2TB", "4TB", "8TB"],
-  }, // MBP 16 M3 Max 16c
-  "Mac15,10": { ram: ["36GB", "96GB"], ssd: ["1TB", "2TB", "4TB", "8TB"] }, // MBP 14 M3 Max 14c
-  "Mac15,11": { ram: ["36GB", "96GB"], ssd: ["1TB", "2TB", "4TB", "8TB"] }, // MBP 16 M3 Max 14c
-  "Mac15,12": {
-    ram: ["8GB", "16GB", "24GB"],
-    ssd: ["256GB", "512GB", "1TB", "2TB"],
-  }, // Air 13 M3
-  "Mac15,13": {
-    ram: ["8GB", "16GB", "24GB"],
-    ssd: ["256GB", "512GB", "1TB", "2TB"],
-  }, // Air 15 M3
-  "Mac16,1": { ram: ["16GB", "24GB", "32GB"], ssd: ["512GB", "1TB", "2TB"] }, // MBP 14 M4
-  "Mac16,8": { ram: ["24GB", "48GB"], ssd: ["512GB", "1TB", "2TB", "4TB"] }, // MBP 14 M4 Pro
-  "Mac16,7": { ram: ["24GB", "48GB"], ssd: ["512GB", "1TB", "2TB", "4TB"] }, // MBP 16 M4 Pro
-  "Mac16,6": {
-    ram: ["36GB", "48GB", "64GB", "128GB"],
-    ssd: ["1TB", "2TB", "4TB", "8TB"],
-  }, // MBP 14 M4 Max
-  "Mac16,5": {
-    ram: ["36GB", "48GB", "64GB", "128GB"],
-    ssd: ["1TB", "2TB", "4TB", "8TB"],
-  }, // MBP 16 M4 Max
-  "Mac16,12": {
-    ram: ["16GB", "24GB", "32GB"],
-    ssd: ["256GB", "512GB", "1TB", "2TB"],
-  }, // Air 13 M4
-  "Mac16,13": {
-    ram: ["16GB", "24GB", "32GB"],
-    ssd: ["256GB", "512GB", "1TB", "2TB"],
-  }, // Air 15 M4
-};
+function kindOf(type: string | undefined): DeviceKind | null {
+  if (!type) return null;
+  if ((MAC_TYPES as readonly string[]).includes(type)) return "mac";
+  if ((IPAD_TYPES as readonly string[]).includes(type)) return "ipad";
+  if ((IPHONE_TYPES as readonly string[]).includes(type)) return "iphone";
+  return null;
+}
 
-/** Last resort: a plausible modern configuration, flagged as a guess. */
-const GENERIC_SPECS = { ram: ["8GB", "16GB"], ssd: ["256GB", "512GB"] };
+const categoryOf = (kind: DeviceKind, type: string) =>
+  kind === "ipad" ? "iPad" : kind === "iphone" ? "iPhone" : type;
 
 /** `released` is a string on most rows and an array on refreshed models. */
 function releaseYear(released: string | string[] | undefined): number {
@@ -196,64 +121,274 @@ function releaseYear(released: string | string[] | undefined): number {
   return Number.isFinite(year) && year > 1980 ? year : 0;
 }
 
-function specsFor(
-  device: AppleDbDevice,
-  identifier: string,
-): {
-  ram: string[];
-  ssd: string[];
-  specSource: ImportCandidate["specSource"];
-} {
-  const memory = device.info?.find((i) => i.type === "Memory");
-  const ram = specList(memory?.RAM);
-  const ssd = specList(memory?.Storage);
-  if (ram.length > 0 && ssd.length > 0) {
-    return { ram, ssd, specSource: "appledb" };
+/** "1.5TB" → 1536, "1TB Fusion Drive" → 1024: for ordering only. */
+function gigabytes(v: string): number {
+  const m = /^(\d+(?:\.\d+)?)\s*(GB|TB)/i.exec(v);
+  if (!m) return Number.MAX_SAFE_INTEGER;
+  return Number(m[1]) * (m[2]!.toUpperCase() === "TB" ? 1024 : 1);
+}
+
+/** Every tier's options, smallest first, each once. */
+function union(lists: readonly (readonly string[])[]): string[] {
+  const seen = [...new Set(lists.flat())];
+  return seen
+    .map((v, i) => ({ v, i }))
+    .sort((a, b) => gigabytes(a.v) - gigabytes(b.v) || a.i - b.i)
+    .map((x) => x.v);
+}
+
+const chipKey = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/^apple\s+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/**
+ * One chip's options from a per-chip table. AppleDB's `soc` ("M3 Pro") must
+ * name a tier exactly; "M2" does not pick between "M2 8-core GPU" and "M2
+ * 10-core GPU", so every tier is offered and the row is marked to check.
+ */
+function tierFor(
+  table: Readonly<Record<string, string[]>>,
+  soc: string | undefined,
+): { values: string[]; matched: boolean } {
+  const keys = Object.keys(table);
+  if (keys.length === 1)
+    return { values: [...table[keys[0]!]!], matched: true };
+  const hit = soc ? keys.find((k) => chipKey(k) === chipKey(soc)) : undefined;
+  if (hit) return { values: [...table[hit]!], matched: true };
+  return { values: union(Object.values(table)), matched: false };
+}
+
+const variantsKey = (s: AppleSpec) =>
+  JSON.stringify([s.ram, s.ramByChip, s.storage, s.storageByChip]);
+const nameKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/**
+ * The Apple entry for one AppleDB row. Apple reuses an identifier across
+ * years (`MacBookAir7,2` is the Early 2015 AND the 2017 Air), so the year
+ * decides between entries; when it cannot — no entry within a year, or
+ * entries that disagree — there is no entry, not a guess.
+ */
+function specFor(
+  data: AppleSpecsData,
+  identifiers: readonly string[],
+  year: number,
+  rowName: string,
+): AppleSpec | null {
+  for (const identifier of identifiers) {
+    const found = (data.byIdentifier[identifier] ?? [])
+      .map((id) => data.entries[id])
+      .filter((s): s is AppleSpec => s !== undefined);
+    if (found.length === 0) continue;
+    let pool = found.filter((s) => s.year === year);
+    if (pool.length === 0)
+      pool = found.filter((s) => year === 0 || Math.abs(s.year - year) <= 1);
+    if (pool.length === 0) return null;
+    if (new Set(pool.map(variantsKey)).size > 1) return null;
+    return pool.find((s) => nameKey(s.name) === nameKey(rowName)) ?? pool[0]!;
   }
-  const curated = FALLBACK_SPECS[identifier];
-  if (curated) return { ...curated, specSource: "curated" };
-  return { ...GENERIC_SPECS, specSource: "generic" };
+  return null;
+}
+
+/** "iPad mini 2 Wi-Fi + Cellular (TD-LTE)" → "iPad mini 2". */
+function baseName(name: string): string {
+  return name
+    .replace(/\s*Wi-Fi \+ Cellular/, "")
+    .replace(/\s*Wi-Fi/, "")
+    .replace(
+      /\s*\((?:TD-LTE|MM|1TB|1 or 2 TB|GSM|CDMA|Global|US|China mainland)\)/g,
+      "",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const connectivityOf = (name: string) =>
+  /Wi-Fi \+ Cellular/.test(name)
+    ? "Wi-Fi + Cellular"
+    : /Wi-Fi/.test(name)
+      ? "Wi-Fi"
+      : null;
+
+const SPECS = bundled as unknown as AppleSpecsData;
+
+/**
+ * The import list from AppleDB's rows, newest first. Pure: `fetchAppleModels`
+ * is this plus the fetch.
+ */
+export function candidatesFrom(
+  devices: readonly AppleDbDevice[],
+  data: AppleSpecsData = SPECS,
+): ImportCandidate[] {
+  const excluded = new Set(data.excludedIdentifiers);
+  const out: ImportCandidate[] = [];
+  /** iPad / iPhone rows of one Apple model, in feed order. */
+  const groups = new Map<
+    string,
+    { rows: AppleDbDevice[]; spec: AppleSpec | null; kind: DeviceKind }
+  >();
+
+  for (const d of devices) {
+    const kind = kindOf(d.type);
+    if (!kind) continue;
+    // Prototypes AppleDB knows of but Apple never sold.
+    if (/^Unreleased\b/i.test(d.name)) continue;
+    const ids = d.identifier?.length ? d.identifier : [d.key ?? d.name];
+    if (ids.some((i) => excluded.has(i))) continue;
+    const year = releaseYear(d.released);
+    const spec = specFor(data, ids, year, d.name);
+
+    if (kind === "mac") {
+      out.push(macCandidate(d, ids, year, spec));
+      continue;
+    }
+    const k = spec ? `spec:${spec.id}` : `name:${baseName(d.name)}|${year}`;
+    const g = groups.get(k) ?? { rows: [], spec, kind };
+    g.rows.push(d);
+    groups.set(k, g);
+  }
+
+  for (const { rows, spec, kind } of groups.values()) {
+    out.push(groupCandidate(rows, spec, kind));
+  }
+
+  // Newest first: a shop importing a catalogue wants this year's models at the
+  // top, not a 2007 iPhone.
+  return out.sort(
+    (a, b) => b.releaseYear - a.releaseYear || a.name.localeCompare(b.name),
+  );
+}
+
+function sourceOf(spec: AppleSpec | null) {
+  if (!spec) {
+    return {
+      specSource: "missing" as const,
+      importable: false,
+    };
+  }
+  return {
+    specSource: spec.verified ? ("apple" as const) : ("unverified" as const),
+    importable: true,
+    sourceUrl: spec.sourceUrl,
+    ...(spec.note ? { note: spec.note } : {}),
+  };
+}
+
+function macCandidate(
+  d: AppleDbDevice,
+  ids: readonly string[],
+  year: number,
+  spec: AppleSpec | null,
+): ImportCandidate {
+  const base = {
+    key: d.key ?? ids[0]!,
+    category: categoryOf("mac", d.type!),
+    kind: "mac" as const,
+    releaseYear: year,
+    identifier: ids[0]!,
+    identifiers: [...ids],
+    ...(d.soc ? { chip: d.soc } : {}),
+  };
+  if (!spec) {
+    return {
+      ...base,
+      name: d.name,
+      axes: [],
+      checkChip: false,
+      ...sourceOf(null),
+    };
+  }
+  const ram = spec.ram
+    ? { values: [...spec.ram], matched: true }
+    : tierFor(spec.ramByChip ?? {}, d.soc);
+  const ssd = spec.storage
+    ? { values: [...spec.storage], matched: true }
+    : tierFor(spec.storageByChip ?? {}, d.soc);
+  // One Apple page for several chips (a 14-inch M3 Pro AND M3 Max) is several
+  // products for the shop: each keeps AppleDB's own, chip-specific name.
+  const splitByChip =
+    Object.keys(spec.ramByChip ?? {}).length > 1 ||
+    Object.keys(spec.storageByChip ?? {}).length > 1;
+  const name = splitByChip && spec.identifiers.length > 1 ? d.name : spec.name;
+  const unmatched = !ram.matched || !ssd.matched;
+  return {
+    ...base,
+    name,
+    axes: [
+      { name: "RAM", values: ram.values },
+      { name: "SSD", values: ssd.values },
+    ],
+    checkChip: unmatched || spec.check === true,
+    ...(unmatched
+      ? { checkWhy: "chip" as const }
+      : spec.check
+        ? { checkWhy: "inferred" as const }
+        : {}),
+    ...sourceOf(spec),
+  };
+}
+
+function groupCandidate(
+  rows: readonly AppleDbDevice[],
+  spec: AppleSpec | null,
+  kind: DeviceKind,
+): ImportCandidate {
+  const first = rows[0]!;
+  const identifiers = [
+    ...new Set(rows.flatMap((r) => r.identifier ?? [r.key ?? r.name])),
+  ];
+  const base = {
+    key: first.key ?? identifiers[0]!,
+    category: categoryOf(kind, first.type!),
+    kind,
+    releaseYear: releaseYear(first.released),
+    identifier: identifiers[0]!,
+    identifiers,
+    ...(first.soc ? { chip: first.soc } : {}),
+    checkChip: false,
+  };
+  if (!spec) {
+    return { ...base, name: baseName(first.name), axes: [], ...sourceOf(null) };
+  }
+  const axes = [
+    {
+      name: "Storage",
+      values: spec.storage
+        ? [...spec.storage]
+        : union(Object.values(spec.storageByChip ?? {})),
+    },
+  ];
+  if (kind === "ipad") {
+    const fromRows = [
+      ...new Set(
+        rows.map((r) => connectivityOf(r.name)).filter((c) => c !== null),
+      ),
+    ].sort();
+    const connectivity = spec.connectivity?.length
+      ? [...spec.connectivity]
+      : fromRows;
+    if (connectivity.length > 0)
+      axes.push({ name: "Connectivity", values: connectivity });
+  }
+  return { ...base, name: spec.name, axes, ...sourceOf(spec) };
 }
 
 /**
- * Fetch every Mac AppleDB knows about, newest first.
+ * Fetch every Mac, iPad and iPhone AppleDB knows about, newest first, with
+ * Apple's variants.
  *
  * Throws on a network or HTTP failure so the caller can show the real reason —
  * an import that silently yields an empty list is indistinguishable from an
  * import that found nothing, and the fix for the two is different.
  */
-export async function fetchMacModels(
+export async function fetchAppleModels(
   signal?: AbortSignal,
 ): Promise<ImportCandidate[]> {
   const res = await fetch(ENDPOINT, { signal });
   if (!res.ok) {
     throw new Error(`AppleDB responded ${res.status} ${res.statusText}`);
   }
-  const devices = (await res.json()) as AppleDbDevice[];
-  const wanted = new Set<string>([...LAPTOP_TYPES, ...DESKTOP_TYPES]);
-
-  return (
-    devices
-      .filter((d) => d.type && wanted.has(d.type))
-      .map((d) => {
-        const identifier = d.identifier?.[0] ?? d.key ?? d.name;
-        const { ram, ssd, specSource } = specsFor(d, identifier);
-        return {
-          key: d.key ?? identifier,
-          name: d.name,
-          category: d.type!,
-          releaseYear: releaseYear(d.released),
-          identifier,
-          chip: d.soc,
-          ram,
-          ssd,
-          specSource,
-        };
-      })
-      // Newest first: a shop importing a catalogue wants this year's models at
-      // the top, not a 2006 iBook.
-      .sort(
-        (a, b) => b.releaseYear - a.releaseYear || a.name.localeCompare(b.name),
-      )
-  );
+  return candidatesFrom((await res.json()) as AppleDbDevice[]);
 }

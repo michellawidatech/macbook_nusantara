@@ -41,7 +41,8 @@ import { EditableTable } from "../../components/EditableTable";
 import { MoneyInput } from "../../components/MoneyInput";
 import { useLayoutMode } from "../../layouts/useLayoutMode";
 import { fmtNone, fmtRp } from "../../lib/format.js";
-import { fetchMacModels, type ImportCandidate } from "../../lib/appledb.js";
+import { fetchAppleModels, type ImportCandidate } from "../../lib/appledb.js";
+import { applyAppleImport } from "../../lib/appleImport.js";
 import { useDb, mutate, nextId } from "../../mock/store.js";
 import type { CatalogModel, Sku } from "../../mock/seed.js";
 import { useTranslation } from "react-i18next";
@@ -53,11 +54,7 @@ import {
   skuCodeFor,
 } from "../../lib/skuCode.js";
 import { COLUMN } from "../../theme/tokens";
-import {
-  fullModelName,
-  fullNameRenames,
-  modelIdentity,
-} from "../../lib/modelName.js";
+import { fullNameRenames } from "../../lib/modelName.js";
 import { duplicateGroups, matchAppleDb } from "../../lib/catalogMerge.js";
 import { DuplicateReviewModal } from "./DuplicateReviewModal";
 import {
@@ -89,20 +86,64 @@ function combos(axes: { name: string; values: string[] }[]): string[] {
   );
 }
 
-const SPEC_SOURCE_TAG: Record<
-  ImportCandidate["specSource"],
-  { color: string; text: string }
-> = {
-  appledb: { color: "green", text: "AppleDB specs" },
-  curated: { color: "blue", text: "Specs filled in" },
-  generic: { color: "orange", text: "Specs guessed" },
-};
-
 export function ProductsPage() {
   const { t } = useTranslation();
   const db = useDb();
   const { message, modal } = App.useApp();
   const { compact } = useLayoutMode();
+
+  /** Where an import row's variants came from, as the table shows it. */
+  const specTag = (
+    c: ImportCandidate,
+  ): { color: string; text: string; tip: string } => {
+    if (c.specSource === "missing") {
+      return {
+        color: "red",
+        text: t("products.specsMissing", "No specs — fill in"),
+        tip: t(
+          "products.specsMissingTip",
+          "Apple's specs for this model are not in our data, so it cannot be imported from here. Add it by hand with Add product and type its variants.",
+        ),
+      };
+    }
+    if (c.specSource === "unverified") {
+      return {
+        color: "orange",
+        text: t("products.specsUnverified", "Unverified"),
+        tip: t(
+          "products.specsUnverifiedTip",
+          "These options were not confirmed on Apple's page — check them after importing.",
+        ),
+      };
+    }
+    if (c.checkChip) {
+      return {
+        color: "gold",
+        text: t(
+          "products.specsAppleCheckChip",
+          "Apple specs ✓ — check chip RAM",
+        ),
+        tip:
+          c.checkWhy === "chip"
+            ? t(
+                "products.specsCheckChipTip",
+                "Apple's RAM/SSD options differ by chip and AppleDB does not say which chip this is, so every chip's options are offered. Check the machine before pricing.",
+              )
+            : t(
+                "products.specsCheckInferredTip",
+                "From Apple's page, but the page mixes chips and the per-chip memory was partly inferred. Check the machine's chip and RAM.",
+              ),
+      };
+    }
+    return {
+      color: "green",
+      text: t("products.specsApple", "Apple specs ✓"),
+      tip: t(
+        "products.specsAppleTip",
+        "Variant options read off Apple's Tech Specs page.",
+      ),
+    };
+  };
   const [editing, setEditing] = useState<CatalogModel | null>(null);
   const [newAxis, setNewAxis] = useState("");
   const [newValue, setNewValue] = useState<Record<string, string>>({});
@@ -278,7 +319,7 @@ export function ProductsPage() {
     setImporting(true);
     setImportError(null);
     try {
-      setCandidates(await fetchMacModels());
+      setCandidates(await fetchAppleModels());
     } catch (err) {
       // The real reason, not "something went wrong": offline, blocked by a
       // corporate proxy and a 500 from the CDN need three different responses.
@@ -289,124 +330,26 @@ export function ProductsPage() {
   };
 
   /**
-   * Import the picked AppleDB models, skipping any already imported (matched on
-   * AppleDB's identifier, which is stable across renames). Variants are
-   * generated at price 0 — AppleDB has no prices, and a made-up one would be
-   * indistinguishable from a real one once it is in the table.
+   * Import the picked AppleDB models (`lib/appleImport.ts`): variants from each
+   * candidate's own axes, at price 0, linked onto a product already here. A
+   * row with no Apple specs is never imported.
    */
   const runImport = (picked: ImportCandidate[]) => {
-    let added = 0;
-    let linked = 0;
-    let skus = 0;
-    let skipped = 0;
+    let counts = { added: 0, linked: 0, skus: 0, skipped: 0, missing: 0 };
     mutate((d) => {
-      const taken = new Set(d.skus.map((x) => x.code));
-      for (const c of picked) {
-        /*
-         * One product, one row (2026-10-21): an entry whose machine is
-         * already in the catalogue — typed in by hand, from B2Soft, or under
-         * another AppleDB identifier — is LINKED to that product, and only
-         * the RAM × SSD it lacks is added. It is never copied in beside it.
-         */
-        const match = matchAppleDb(d, c);
-        // A possible match is a person's call: it is listed, not imported.
-        if (match.status === "LINKED" || match.status === "POSSIBLE") {
-          skipped += 1;
-          continue;
-        }
-        const labels = combos([
-          { name: "RAM", values: c.ram },
-          { name: "SSD", values: c.ssd },
-        ]);
-        if (match.status === "MATCH") {
-          const m = d.models.find((x) => x.id === match.model.id)!;
-          m.identifiers = [
-            ...new Set([...(m.identifiers ?? []), c.identifier]),
-          ];
-          linked += 1;
-          // Only onto a RAM × SSD product: one with a processor option
-          // cannot take a variant that names none.
-          const keys = m.axes
-            .map((a) => a.name.toUpperCase())
-            .sort()
-            .join("|");
-          if (keys !== "RAM|SSD") continue;
-          for (const label of labels) {
-            if (
-              d.skus.some(
-                (s) =>
-                  isLiveSku(s) &&
-                  s.modelId === m.id &&
-                  sameVariant(s.variantLabel, label),
-              )
-            ) {
-              continue;
-            }
-            const [ram, ssd] = label.split(" / ");
-            for (const a of m.axes) {
-              const v = a.name.toUpperCase() === "RAM" ? ram! : ssd!;
-              if (!a.values.includes(v)) a.values.push(v);
-            }
-            const code = freeSkuCode(
-              taken,
-              skuCodeFor(m.name, m.releaseYear, label, ["RAM", "SSD"]),
-            );
-            taken.add(code);
-            d.skus.push({
-              id: nextId("sku"),
-              modelId: m.id,
-              code,
-              name: m.name,
-              variantLabel: label,
-              price: 0,
-            });
-            skus += 1;
-          }
-          continue;
-        }
-        const id = nextId("m");
-        const identity = modelIdentity(c.name, c.releaseYear);
-        const name = identity ? fullModelName(identity) : c.name;
-        d.models.push({
-          id,
-          name,
-          category: c.category,
-          releaseYear: c.releaseYear,
-          identifier: c.identifier,
-          source: "APPLEDB",
-          axes: [
-            { name: "RAM", values: c.ram },
-            { name: "SSD", values: c.ssd },
-          ],
-          ...(identity
-            ? {
-                family: identity.family,
-                ...(identity.sizeInch ? { sizeInch: identity.sizeInch } : {}),
-                ...(/^M\d/.test(identity.era) ? { chip: identity.era } : {}),
-                ...(identity.extra ? { extra: identity.extra } : {}),
-              }
-            : {}),
-        });
-        added += 1;
-        for (const label of labels) {
-          const code = freeSkuCode(
-            taken,
-            skuCodeFor(name, c.releaseYear, label, ["RAM", "SSD"]),
-          );
-          taken.add(code);
-          d.skus.push({
-            id: nextId("sku"),
-            modelId: id,
-            code,
-            name,
-            variantLabel: label,
-            price: 0,
-          });
-          skus += 1;
-        }
-      }
+      counts = applyAppleImport(d, picked, nextId);
     });
+    const { added, linked, skus, skipped, missing } = counts;
     setImportOpen(false);
+    if (missing > 0) {
+      message.warning(
+        t(
+          "products.importMissingSkipped",
+          "{{n}} model(s) have no Apple specs and were not imported — add them by hand with Add product.",
+          { n: missing },
+        ),
+      );
+    }
     if (added === 0 && linked === 0) {
       message.info(
         t(
@@ -891,6 +834,7 @@ export function ProductsPage() {
                 </Flex>
               }
               selectable
+              rowSelectable={(c) => c.importable}
               cards={false}
               pageSize={20}
               bulkActions={(rows, clearSelection) => (
@@ -1002,36 +946,48 @@ export function ProductsPage() {
                   searchable: true,
                 },
                 {
-                  title: "RAM",
-                  key: "ram",
-                  sortValue: (c) => c.ram.join(", "),
-                  render: (_, c) => c.ram.join(", "),
-                },
-                {
-                  title: "SSD",
-                  key: "ssd",
-                  sortValue: (c) => c.ssd.join(", "),
-                  render: (_, c) => c.ssd.join(", "),
+                  // RAM × SSD for a Mac, Storage × Connectivity for an iPad,
+                  // Storage for an iPhone — straight from Apple's page.
+                  title: t("products.variantOptions", "Variant options"),
+                  key: "axes",
+                  sortValue: (c) =>
+                    c.axes.map((a) => a.values.join(", ")).join(" · "),
+                  render: (_, c) =>
+                    c.axes.length === 0 ? (
+                      fmtNone()
+                    ) : (
+                      <Flex vertical>
+                        {c.axes.map((a) => (
+                          <span key={a.name}>
+                            {a.name}: {a.values.join(", ")}
+                          </span>
+                        ))}
+                      </Flex>
+                    ),
                 },
                 {
                   title: t("products.specs", "Specs"),
                   key: "specSource",
                   facet: true,
-                  sortValue: (c) => SPEC_SOURCE_TAG[c.specSource].text,
+                  sortValue: (c) => specTag(c).text,
+                  facetValue: (c) => specTag(c).text,
                   render: (_, c) => {
-                    const tag = SPEC_SOURCE_TAG[c.specSource];
+                    const tag = specTag(c);
                     return (
-                      <Tooltip
-                        title={
-                          c.specSource === "appledb"
-                            ? "RAM and SSD options came from AppleDB"
-                            : c.specSource === "curated"
-                              ? "AppleDB has no specs for this model; these are Apple's published build-to-order options"
-                              : "AppleDB has no specs for this model and it is not in our table — check the variants after importing"
-                        }
-                      >
-                        <Tag color={tag.color}>{tag.text}</Tag>
-                      </Tooltip>
+                      <Flex vertical align="start" gap={2}>
+                        <Tooltip title={tag.tip}>
+                          <Tag color={tag.color}>{tag.text}</Tag>
+                        </Tooltip>
+                        {c.sourceUrl && (
+                          <Typography.Link
+                            href={c.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {t("products.applePage", "Apple page")}
+                          </Typography.Link>
+                        )}
+                      </Flex>
                     );
                   },
                 },
