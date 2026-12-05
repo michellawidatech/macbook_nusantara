@@ -2614,24 +2614,34 @@ Decisions that outlived those documents:
   major change. So I need this to be just 1 web … when we click the Macbook
   Nusantara logo in the top left, they can choose the store (drop down), no
   need different subdomain"*; *"when they login we must automatically map that
-  account to the appropriate store"*; option A, one app and two databases.
-  Gading Serpong (`main`, `DATABASE_URL`) and Pagedangan (`store2`,
-  `STORE2_DATABASE_URL`, `nusantara_pos_store2`, no chatbot). `docs/stores.md`
-  is the runbook, the spec is `docs/superpowers/specs/2026-12-04-store-switcher-design.md`.
-  The same day's `dashboard.macbooknusantara.com` second install was built,
-  deployed, never published, and removed.
-  - Accounts and sessions live ONLY in the main database (`Staff.homeStore`,
-    `stores`, `canManageStores`; `StaffSession.store`). `createApp` builds the
-    business routers once per store; chatbot routers exist only for `main`.
-  - Every account write copies the row into Pagedangan's database
-    (`auth/mirror.ts`) — its rows name staff by FK. Never `defaultLocationId`.
-  - The web app sends `X-Store`; a mismatch is 409 `TOKO_BERUBAH`. Drafts are
-    keyed per store (`draftKey`), Gading Serpong's keys unchanged.
-  - ⚠️ A migration runs on BOTH databases, which diverge from 2026-12-04 —
-    one that backfills from the shop's data must still hold on Pagedangan's.
-  - ⚠️ Per-store permissions do not exist: role, approve and finance are per
-    account and apply in every store it may open (owner: Pagedangan has staff
-    only for now).
+  account to the appropriate store"*. Gading Serpong (`main`, GS) and
+  Pagedangan (`store2`, PGD, no chatbot). The same day's
+  `dashboard.macbooknusantara.com` second install was built, deployed, never
+  published, and removed; so was the two-database build that followed it
+  (`v2026.12.04.2`, Pagedangan on `nusantara_pos_store2`).
+- **One database, two stores — 2026-12-04.** *"Make it just use 1 database
+  but different business unit"*. `docs/stores.md` is the runbook (incl. the
+  cutover), the spec is `docs/superpowers/specs/2026-12-04-one-database-stores-design.md`.
+  - Every store-owned table has `"storeId"` (`main` default, CHECK, never
+    updated); `packages/db/src/storeOwnership.ts` classifies EVERY Prisma model
+    (store / child / master / chatbot / account) — a new model must be added
+    there. The sync engine filters and stamps per collection
+    (`store/scope.ts`) and a commit gate refuses the other store's ids; a row
+    of the other store is "not found".
+  - Accounts: `Staff` is the person, `StaffStore` the role per store
+    (`SUPERADMIN | ADMIN`, Finance and Approve per store). The legacy
+    `Staff.role/canApprove/canViewFinance/homeStore/stores/canManageStores`
+    columns are written in step, never read, until a later release drops them.
+  - Serials, variant/discount/warehouse codes, phones, model identifiers are
+    unique PER STORE; Pagedangan's document numbers carry `-PGD-`.
+  - The chatbot reads Gading Serpong only (`CHATBOT_STORE`).
+  - ⚠️ Nothing reads `STORE2_DATABASE_URL` any more; `nusantara_pos_store2`
+    (renamed `…_retired` at the cutover) is refused as `DATABASE_URL`
+    (`RETIRED_STORE_DATABASES`). Ops repair scripts take `--store store2`;
+    `reset-transactions` refuses once Pagedangan has rows. Installer 6 refuses
+    an install or rollback of a release from before one database once
+    Pagedangan lives in it (`ONE_DATABASE_IN_USE_SQL`, tested by
+    `packages/db/test/rollbackGuard.test.ts`).
 - **Four asks, 2026-10-08.**
   - **The till's catalogue is one row per variant AND grade** — *"per row is
     per unit with same grade and same spec, then the grade is on the left
@@ -5002,8 +5012,8 @@ there is the comment/DM ingest this build has not written yet.
   commit to the Mac mini (`docs/deploy-pipeline.md`). `v2026.09.18` itself is
   taken (a failed run at `f6f5f3c`). Rollback in seconds, on the Mac mini:
   `sudo /usr/local/libexec/nusantara-deploy rollback`
-- A tag deploys both stores (`docs/stores.md`); there is no staging any more
-  (retired 2026-12-04).
+- A tag deploys the one database both stores live in (`docs/stores.md`);
+  there is no staging any more (retired 2026-12-04).
 - Ports: web 3000, api 4000, webhook 3001, wa-gateway 3002 (loopback), monitor
   4100; on the Mac mini, api 4000 and Caddy 8080
 - Database: `nusantara_pos_rebuild` on `localhost:5432`, role `nusantara`

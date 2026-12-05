@@ -19,16 +19,12 @@ else
   home=/opt/nusantara
 fi
 pgbin=${PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
-# Every store's database (2026-12-04, docs/stores.md): Gading Serpong's from
-# DATABASE_URL, Pagedangan's from STORE2_DATABASE_URL when common.env has it.
-# NUSANTARA_DB names exactly one instead (reset-transactions uses it).
-dbof() { sed -nE "s#^$1=['\"]?[^/]*//[^/]*/([A-Za-z0-9_]+).*#\\1#p" $home/etc/common.env 2>/dev/null | head -n 1 }
-if [[ -n ${NUSANTARA_DB:-} ]]; then
-  dbs=($NUSANTARA_DB)
-else
-  dbs=($(dbof DATABASE_URL) $(dbof STORE2_DATABASE_URL))
-fi
-(( $#dbs )) || { print -u2 "backup: no database named in $home/etc/common.env"; exit 78 }
+# ONE database, both stores in it (docs/stores.md): the one common.env's
+# DATABASE_URL names. NUSANTARA_DB names another instead (reset-transactions
+# uses it). Pagedangan's old database is not dumped: it is only ever read,
+# by the move, and the last dumps of it are the ones taken before the move.
+dbname=${NUSANTARA_DB:-$(sed -nE "s#^DATABASE_URL=['\"]?[^/]*//[^/]*/([A-Za-z0-9_]+).*#\\1#p" $home/etc/common.env 2>/dev/null | head -n 1)}
+[[ -n $dbname ]] || { print -u2 "backup: no database named in $home/etc/common.env"; exit 78 }
 dest=$home/backups
 label=${1:-}
 [[ -z $label || $label =~ '^[A-Za-z0-9][A-Za-z0-9._-]*$' ]] || { print -u2 "backup: not a label: $label"; exit 64 }
@@ -39,19 +35,17 @@ stamp=$(date +%Y%m%d-%H%M)
 export PGPASSFILE=$home/etc/pgpass
 mkdir -p $dest
 
-for dbname in $dbs; do
-  # The main store's file keeps its old name; any other carries its database.
-  case $dbname in
-    nusantara_pos_prod|nusantara_pos_rebuild) file=$dest/nusantara-$stamp${label:+-$label}.dump ;;
-    *) file=$dest/nusantara-$stamp${label:+-$label}-$dbname.dump ;;
-  esac
-  # Custom format: compressed, and pg_restore can pick single tables out of it.
-  $pgbin/pg_dump --host=127.0.0.1 --username=nusantara --dbname=$dbname \
-    --format=custom --file=$file.partial
-  # A dump pg_restore cannot read is not a backup either.
-  $pgbin/pg_restore --list $file.partial > /dev/null
-  mv $file.partial $file
-  print "backup ok: $file ($(du -h $file | cut -f1))"
-done
+# The shop's file keeps its old name; any other database's carries its name.
+case $dbname in
+  nusantara_pos_prod|nusantara_pos_rebuild) file=$dest/nusantara-$stamp${label:+-$label}.dump ;;
+  *) file=$dest/nusantara-$stamp${label:+-$label}-$dbname.dump ;;
+esac
+# Custom format: compressed, and pg_restore can pick single tables out of it.
+$pgbin/pg_dump --host=127.0.0.1 --username=nusantara --dbname=$dbname \
+  --format=custom --file=$file.partial
+# A dump pg_restore cannot read is not a backup either.
+$pgbin/pg_restore --list $file.partial > /dev/null
+mv $file.partial $file
+print "backup ok: $file ($(du -h $file | cut -f1))"
 
 find $dest -name 'nusantara-*.dump' -mtime +30 -delete

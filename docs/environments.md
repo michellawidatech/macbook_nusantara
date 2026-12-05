@@ -1,15 +1,16 @@
 # Environments
 
 Two of them — `dev` and `prod` — and each one is a trigger that promotes code
-into it. Since 2026-12-04 each has **two store databases** (`docs/stores.md`):
-Gading Serpong's on `DATABASE_URL` and Pagedangan's on `STORE2_DATABASE_URL`,
-opened by the same API. `stage` and the same day's `dashboard` environment were
-retired on 2026-12-04.
+into it. Each is ONE database holding both stores, Gading Serpong and
+Pagedangan, as rows (`storeId`, `docs/stores.md`) — `DATABASE_URL`, and
+nothing else. `stage` and the same day's `dashboard` environment were retired
+on 2026-12-04; Pagedangan's own database of the two-database days
+(`nusantara_pos_store2`) is retired at the cutover and kept, renamed
+`nusantara_pos_store2_retired`.
 
 | | dev | prod |
 |---|---|---|
-| Gading Serpong | `nusantara_pos_rebuild` | `nusantara_pos_prod` |
-| Pagedangan | `nusantara_pos_rebuild_store2` (optional) | `nusantara_pos_store2` |
+| Database (both stores) | `nusantara_pos_rebuild` | `nusantara_pos_prod` |
 | Enters on | any push | a `v*` tag |
 | GitHub Environment | `dev` | `prod` |
 | Refs allowed in | any | `v*` tags only |
@@ -31,9 +32,11 @@ process: `resolveDatabaseUrl` in `packages/db/src/environment.ts` refuses it in
 every environment, before a connection is opened. The same function refuses a
 missing `DATABASE_URL`, a DSN it cannot parse, and — the wrong deploy that is
 easiest to make — an `APP_ENV` that disagrees with the database the DSN names.
-`APP_ENV=prod` pointed at `nusantara_pos_store2` as its MAIN database throws
-instead of writing to the wrong shop, and so does Pagedangan's URL pointed at
-a main database (`stores.ts`).
+And Pagedangan's old databases — `nusantara_pos_store2`,
+`nusantara_pos_store2_retired`, `nusantara_pos_rebuild_store2`
+(`RETIRED_STORE_DATABASES`) — are refused as `DATABASE_URL` in every
+environment: a process opening one would serve a frozen copy of the shop. The
+move reads its source directly and never through this guard.
 
 ## Configuring one
 
@@ -91,15 +94,15 @@ it, switched on when WhatsApp moves there. Render and Netlify hosted them from
 2026-09-02 until they were retired on 2026-09-18.
 `monitor` is a package with a typecheck and no server to start.
 
-**CI deploys `prod`** — both stores' databases (`docs/stores.md`); staging,
+**CI deploys `prod`** — the one database, both stores in it (`docs/stores.md`); staging,
 2026-10-06 to 2026-12-04, is gone. Until 2026-09-18 it deployed
 nothing, for a reason that still stands: `prisma migrate status` lies in this
 project, so the step that would report a bad deploy was the one that could not
 be trusted. The pipeline never asks it. After `prisma migrate deploy` it asks
 the database — every migration the tag carries is applied and finished, none is
 half-done, and `nusantara_app`'s grants still read `t|f|t|f|t` — and it
-switches no code on until all three hold — of `nusantara_pos_prod` and of
-`nusantara_pos_store2`. `dev` has no host, so a push to any
+switches no code on until all three hold — of `nusantara_pos_prod`.
+`dev` has no host, so a push to any
 other branch is checked and goes no further.
 
 **`prod` has no required-reviewer gate.** That protection rule needs a paid plan

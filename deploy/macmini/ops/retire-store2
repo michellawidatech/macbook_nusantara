@@ -1,0 +1,156 @@
+#!/bin/zsh
+# One database (docs/stores.md) — the one-time part on the Mac mini, as an
+# admin, AFTER Pagedangan has been moved into nusantara_pos_prod
+# (`ops/run move-pagedangan --commit`):
+#
+#   sudo zsh retire-store2
+#
+# from a directory holding this script and nusantara-deploy side by side.
+#
+#   1. refuses unless the live release knows one database and
+#      nusantara_pos_prod has a Pagedangan (`store2`) warehouse — the move's
+#      mark. Before it, Pagedangan's database is still the only place its
+#      stock is;
+#   2. takes STORE2_DATABASE_URL (and the comment setup-stores wrote above it)
+#      out of /opt/nusantara/etc/common.env, and the nusantara_pos_store2 line
+#      out of pgpass — each file kept as it was beside it, `.pre-retire-store2`;
+#   3. renames nusantara_pos_store2 → nusantara_pos_store2_retired. Nothing in
+#      it is changed or dropped: it is kept until the owner says delete;
+#   4. installs installer 6, which refuses a rollback past one database once
+#      Pagedangan lives in it;
+#   5. restarts the services that are loaded, so none still holds the old
+#      configuration, and waits for the API to answer.
+#
+# Re-runnable: each step checks first and keeps what is already done.
+# Gading Serpong's database, its data and every other line of the
+# configuration are untouched.
+setopt err_exit no_unset pipe_fail
+umask 022
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+# Every path is fixed on the Mac mini. The overrides exist for rehearsing this
+# script against a scratch directory and scratch databases; sudo resets the
+# environment, so on the Mac mini none of them can be set.
+shop=${NUSANTARA_HOME:-/opt/nusantara}
+pgdata=${NUSANTARA_PGDATA:-/opt/homebrew/var/postgresql@16}
+pgbin=${NUSANTARA_PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
+pghost=${NUSANTARA_PGHOST:-/tmp}
+prod_db=${NUSANTARA_PGDATABASE:-nusantara_pos_prod}
+old_db=${NUSANTARA_STORE2_DB:-nusantara_pos_store2}
+installer=${NUSANTARA_INSTALLER:-/usr/local/libexec/nusantara-deploy}
+launchctl=${NUSANTARA_LAUNCHCTL:-/bin/launchctl}
+curl=${NUSANTARA_CURL:-/usr/bin/curl}
+label=local.nusantara
+here=${0:A:h}
+retired=${old_db}_retired
+env=$shop/etc/common.env
+pgpass=$shop/etc/pgpass
+
+die() { print -u2 -- "✗ retire-store2: $*"; exit 1 }
+say() { print -r -- "$*" }
+
+(( EUID == 0 )) || [[ -n ${NUSANTARA_HOME:-} ]] || die "run it with sudo"
+[[ -f $here/nusantara-deploy ]] || die "nusantara-deploy must sit next to this script"
+zsh -n $here/nusantara-deploy || die "$here/nusantara-deploy does not parse"
+next_installer=$(sed -n 's/^INSTALLER_VERSION=//p' $here/nusantara-deploy | head -n 1)
+(( next_installer >= 6 )) || die "the nusantara-deploy beside this script is installer $next_installer, not 6 — copy the repo's"
+[[ -r $env ]] || die "$env is missing"
+pg_owner=$(stat -f %Su $pgdata 2>/dev/null) || die "cannot read $pgdata — is PostgreSQL there?"
+[[ -n $pg_owner && $pg_owner != root ]] || die "cannot tell who runs PostgreSQL ($pgdata)"
+
+as_pg() {
+  local tool=$1
+  local -a as=()
+  shift
+  [[ $pg_owner == $(id -un) ]] || as=(sudo -u $pg_owner)
+  (cd / && $as $pgbin/$tool --host=$pghost "$@")
+}
+q() { as_pg psql -X -tA -v ON_ERROR_STOP=1 --dbname=$1 -c $2 }
+db_exists() { [[ $(q postgres "select 1 from pg_database where datname = '$1'") == 1 ]] }
+
+# 1. Only once Pagedangan lives in the one database, and the code serving it
+#    knows that.
+live=$shop/current
+[[ -r $live/RELEASE ]] || die "no live release at $live"
+grep -q '^one-database=' $live/RELEASE ||
+  die "the live release (${$(readlink $live):t}) predates one database — it still reads Pagedangan's own database. Deploy the one-database release first (docs/stores.md)"
+db_exists $prod_db || die "$prod_db does not exist"
+moved=$(q $prod_db "select count(*) from \"Location\" where \"storeId\" = 'store2'") ||
+  die "$prod_db could not be asked for Pagedangan's warehouses — has the one-database release migrated it?"
+(( moved > 0 )) ||
+  die "$prod_db has no Pagedangan warehouse — Pagedangan has not been moved in. Run ops/run move-pagedangan --commit first (docs/stores.md)"
+say "✓ $prod_db holds Pagedangan ($moved warehouse(s)); the live release knows one database"
+
+# 2. Nothing names Pagedangan's own database any more.
+if grep -q '^STORE2_DATABASE_URL=' $env; then
+  [[ -e $env.pre-retire-store2 ]] || cp -p $env $env.pre-retire-store2
+  # The line, and the comment setup-stores wrote above it (2026-12-04).
+  awk '
+    /^# Pagedangan, the second store \(2026-12-04, docs\/stores.md\): the same login,$/ { held = $0; next }
+    held != "" && /^# its own database\.$/ { held = held "\n" $0; next }
+    /^STORE2_DATABASE_URL=/ { held = ""; next }
+    held != "" { print held; held = "" }
+    { print }
+    END { if (held != "") print held }
+  ' $env >$env.next
+  grep -q '^STORE2_DATABASE_URL=' $env.next && die "could not take STORE2_DATABASE_URL out of $env"
+  grep -q '^DATABASE_URL=' $env.next || die "$env.next lost DATABASE_URL — nothing was changed"
+  chmod 600 $env.next
+  if (( EUID == 0 )); then chown _nusantara:staff $env.next; fi
+  mv -f $env.next $env
+  say "✓ STORE2_DATABASE_URL out of common.env (was kept as common.env.pre-retire-store2)"
+else
+  say "  common.env names no STORE2_DATABASE_URL — kept"
+fi
+if [[ -r $pgpass ]] && grep -q ":$old_db:" $pgpass; then
+  [[ -e $pgpass.pre-retire-store2 ]] || cp -p $pgpass $pgpass.pre-retire-store2
+  grep -v ":$old_db:" $pgpass >$pgpass.next || true
+  chmod 600 $pgpass.next
+  if (( EUID == 0 )); then chown _nusantara:staff $pgpass.next; fi
+  mv -f $pgpass.next $pgpass
+  say "✓ the pgpass line for $old_db is gone"
+fi
+
+# 3. Kept, under a name nothing opens: the app refuses it as DATABASE_URL
+#    (packages/db/src/environment.ts, RETIRED_STORE_DATABASES).
+if db_exists $retired; then
+  if db_exists $old_db; then
+    die "both $old_db and $retired exist — look before anything is renamed"
+  fi
+  say "  $retired already exists — kept"
+elif db_exists $old_db; then
+  q postgres "select pg_terminate_backend(pid) from pg_stat_activity where datname = '$old_db' and pid <> pg_backend_pid()" >/dev/null
+  q postgres "alter database \"$old_db\" rename to \"$retired\"" >/dev/null
+  say "✓ renamed $old_db → $retired (kept until the owner says delete)"
+else
+  die "neither $old_db nor $retired exists"
+fi
+
+# 4. Installer 6.
+if (( EUID == 0 )); then
+  install -m 755 -o root -g wheel $here/nusantara-deploy $installer
+else
+  install -m 755 $here/nusantara-deploy $installer
+fi
+say "✓ installer $(sed -n 's/^INSTALLER_VERSION=//p' $installer | head -n 1)"
+
+# 5. Every loaded service restarts on the configuration as it is now.
+for svc in api worker webhook wa-gateway; do
+  if $launchctl print system/$label.$svc >/dev/null 2>&1; then
+    $launchctl kickstart -k system/$label.$svc
+    say "✓ restarted $label.$svc"
+  fi
+done
+ok=
+for try in {1..60}; do
+  if $curl -fsS --max-time 3 http://127.0.0.1:4000/api/health 2>/dev/null | grep -q '"ok":true'; then
+    ok=1
+    break
+  fi
+  sleep 1
+done
+[[ -n $ok ]] || die "the API does not answer on :4000 after the restart — look at $shop/logs/api.log now"
+say "✓ the API answers"
+
+say "
+Done on the Mac mini: one database. Next: the smoke test in docs/stores.md."

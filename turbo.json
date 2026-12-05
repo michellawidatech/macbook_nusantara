@@ -13,7 +13,6 @@
     "test": {
       "passThroughEnv": [
         "TEST_DATABASE_URL",
-        "TEST_STORE2_DATABASE_URL",
         "TEST_MOVE_SOURCE_DATABASE_URL",
         "DATABASE_URL",
         "TEST_PGHOST",

@@ -28,11 +28,15 @@ the command line says: the deploy key has a forced command, so the job cannot
 open a shell there, and the script accepts four verbs — `status`, `backup`,
 `install` and `rollback` — and nothing else.
 
-**Both stores, one deploy** (2026-12-04, `docs/stores.md`): Gading Serpong
-and Pagedangan are two databases of the one install, so `deploy` backs up,
-migrates and verifies `nusantara_pos_prod` AND `nusantara_pos_store2` before
-it switches any code. Installer 5; staging (`--stage`) and the same day's
-`--dashboard` install are gone, and so is their key.
+**Both stores, one database** (`docs/stores.md`): Gading Serpong and
+Pagedangan are two stores of `nusantara_pos_prod`, so `deploy` backs up,
+migrates and verifies that one database before it switches any code.
+Pagedangan's database of the two-database days, `nusantara_pos_store2`, is
+never migrated again — the move reads it as it stopped — and is renamed
+`nusantara_pos_store2_retired` at the cutover. Installer 6 refuses an install
+or rollback of a release from before one database once Pagedangan lives in
+it. Staging (`--stage`) and the same day's `--dashboard` install are gone, and
+so is their key.
 
 ## Why it has this shape
 
@@ -189,6 +193,10 @@ sudo /usr/local/libexec/nusantara-deploy rollback
 It switches to the release that was live before the last deploy, restarts,
 and health-checks it. Migrations are not touched.
 
+Both ways refuse a release from before one database once Pagedangan lives in
+it (installer 6, `docs/stores.md` → "Operating it"): `… predates one database
+and Pagedangan lives in it`. Go forward with a fixed tag instead.
+
 **Through the pipeline — any earlier tag.** Actions → **CI** → **Run workflow**
 → *Use workflow from* → **Tags** → the tag to go back to. The gates run again,
 the release job finds that tag's tarball already on its GitHub Release and
@@ -216,6 +224,7 @@ once no deployed code reads the old shape.
 | What is live now: `sudo: a password is required` | the sudoers rule is missing | re-run setup-deploy-access |
 | Migrate | a migration failed partway | nothing was switched; the API still runs the old release against the database. Read the migration's error, fix it, tag again |
 | Verify the schema | a migration is missing or half-applied, or the grants changed | nothing was switched. The message says which |
+| Install / rollback: `… predates one database and Pagedangan lives in it` | the release asked for reads no store and no role, and Pagedangan's rows are in the database | nothing was switched; deploy a tag that knows one database |
 | Install: `sha256 mismatch` / `refusing the tarball` | the upload was damaged, or not a release | nothing was switched; re-run the job |
 | Install: `failed its health check; … is serving again` | the new release did not come up; the installer put the old one back | the log lines above it are the new release's own; fix, tag again |
 | Install: `… is not healthy either` | neither release comes up — most likely the database or the machine itself | look at the Mac mini now |
@@ -230,4 +239,4 @@ once no deployed code reads the old shape.
 | `deploy/macmini/ops/setup-deploy-access` | the one-time setup on the Mac mini |
 | `deploy/macmini/ops/run` | exports `NUSANTARA_RELEASE`, which `/api/health` reports |
 | `deploy/macmini/ops/backup` | takes the `predeploy-<version>` label |
-| `docs/stores.md` | both stores' databases in `deploy`, `setup-stores`, the rollback guard |
+| `docs/stores.md` | one database for both stores, the rollback guard, the cutover (`retire-store2`) |

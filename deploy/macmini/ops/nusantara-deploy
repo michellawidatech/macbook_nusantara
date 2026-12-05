@@ -21,9 +21,9 @@
 #
 #   sudo /usr/local/libexec/nusantara-deploy status
 #
-# One install serves both stores (2026-12-04, docs/stores.md): Gading Serpong
-# and Pagedangan are two databases behind the same API, so there is one
-# target and one key.
+# One install serves both stores (docs/stores.md): Gading Serpong and
+# Pagedangan are two stores of ONE database, nusantara_pos_prod, behind the
+# same API — one target, one key.
 #
 # ⚠️ This file is the lock, not the key. Every release carries a copy in ops/,
 # but a release can never replace the installed one: a change here reaches the
@@ -41,7 +41,9 @@ export LC_ALL=C
 # 5 (2026-12-04): the same day's `--dashboard` install is gone too — the second
 # store is a second database of this one install. Rollback refuses to go back
 # to a release that predates stores once an account lives in Pagedangan.
-INSTALLER_VERSION=5
+# 6 (2026-12-05): one database. Install and rollback also refuse a release
+# from before one database once Pagedangan lives in it (refuse_pre_one_database).
+INSTALLER_VERSION=6
 
 target=prod
 
@@ -78,6 +80,18 @@ usage() {
 }
 
 (( EUID == 0 )) || [[ -n ${NUSANTARA_HOME:-} ]] || die "run it as root: sudo $0 $*"
+
+# Is Pagedangan in the one database? 1 or 0, asked of nusantara_pos_prod by
+# refuse_pre_one_database. ONE line, read verbatim by
+# packages/db/test/rollbackGuard.test.ts, so what runs here is what is tested.
+# A Pagedangan warehouse or unit, or a Pagedangan admin (the release before
+# ignores roles) — or anything Pagedangan holds under a key that is unique
+# only per store since one database (a variant, product or model code, a
+# phone, a discount code, a reconciled day): the release before looks those
+# up with findUnique, and with the same key in both stores it would pick
+# either store's row. A superadmin's store2 row is NOT Pagedangan living here:
+# every superadmin has one from the backfill.
+ONE_DATABASE_IN_USE_SQL="select case when exists(select 1 from \"Location\" where \"storeId\" <> 'main') or exists(select 1 from \"Unit\" where \"storeId\" <> 'main') or exists(select 1 from \"StaffStore\" where store <> 'main' and role = 'ADMIN') or exists(select 1 from \"Sku\" where \"storeId\" <> 'main') or exists(select 1 from \"CatalogModel\" where \"storeId\" <> 'main') or exists(select 1 from \"ModelIdentifier\" where \"storeId\" <> 'main') or exists(select 1 from \"Customer\" where \"storeId\" <> 'main') or exists(select 1 from \"Discount\" where \"storeId\" <> 'main') or exists(select 1 from \"Reconciliation\" where \"storeId\" <> 'main') then 1 else 0 end"
 
 # The directory a link points at, or nothing.
 target() {
@@ -341,8 +355,10 @@ cmd_install() {
 
   # A release from before stores over one that has them — CI's "Run workflow"
   # on an old tag is a rollback too — is refused while anybody lives in
-  # Pagedangan, exactly like `rollback`.
+  # Pagedangan, exactly like `rollback`; and one from before one database
+  # once Pagedangan lives in it.
   refuse_pre_stores $dest $was
+  refuse_pre_one_database $dest $was
 
   # 3. A Caddyfile that does not parse would take the whole site down on the
   #    restart below, so it is checked before anything is switched — read
@@ -383,11 +399,21 @@ cmd_install() {
 # and would sign a Pagedangan cashier into Gading Serpong. Such a release says
 # nothing about stores in its RELEASE file.
 knows_stores() { grep -q '^stores=' $1/RELEASE 2>/dev/null }
-pagedangan_accounts() {
-  local owner
+
+# prod_sql <query>: the one value nusantara_pos_prod answers, asked as the
+# user PostgreSQL runs as, over its socket — or "?" when it cannot be asked,
+# which every guard below reads as "refuse". The NUSANTARA_PG* overrides are
+# for a rehearsal against a scratch database, like the paths above.
+prod_sql() {
+  local owner pgbin=${NUSANTARA_PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
+  local -a as=()
   owner=$(stat -f %Su ${NUSANTARA_PGDATA:-/opt/homebrew/var/postgresql@16} 2>/dev/null) || { print -r -- "?"; return }
-  (cd / && sudo -u $owner ${NUSANTARA_PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}/psql --host=/tmp -X -tA \
-    --dbname=nusantara_pos_prod -c 'select count(*) from "Staff" where "homeStore" <> '"'"'main'"'"' and active' 2>/dev/null) || print -r -- "?"
+  [[ $owner == $(id -un) ]] || as=(sudo -u $owner)
+  (cd / && $as $pgbin/psql --host=${NUSANTARA_PGHOST:-/tmp} -X -tA \
+    --dbname=${NUSANTARA_PGDATABASE:-nusantara_pos_prod} -c $1 2>/dev/null) || print -r -- "?"
+}
+pagedangan_accounts() {
+  prod_sql 'select count(*) from "Staff" where "homeStore" <> '"'"'main'"'"' and active'
 }
 
 # refuse_pre_stores <release going live> <release live now>
@@ -401,11 +427,30 @@ refuse_pre_stores() {
     die "${next:t} predates stores and ${n} account(s) live in Pagedangan — it would sign them into Gading Serpong. Move them home to Gading Serpong first, or deploy a fixed tag instead."
 }
 
+# A release from before one database (2026-12-05) reads no `storeId` and no
+# role: once Pagedangan lives in the one database it would show Pagedangan's
+# stock in Gading Serpong and ignore roles. Such a release has no
+# `one-database=` line in its RELEASE file.
+knows_one_database() { grep -q '^one-database=' $1/RELEASE 2>/dev/null }
+
+# refuse_pre_one_database <release going live> <release live now>
+refuse_pre_one_database() {
+  local next=$1 now=${2:-}
+  [[ -n $now ]] || return 0
+  knows_one_database $next && return 0
+  knows_one_database $now || return 0
+  local answer=$(prod_sql $ONE_DATABASE_IN_USE_SQL)
+  [[ $answer == 0 ]] && return 0
+  [[ $answer == 1 ]] || say "  nusantara_pos_prod could not be asked whether Pagedangan lives in it (answer: ${answer:-nothing}) — refusing to be safe"
+  die "${next:t} predates one database and Pagedangan lives in it — it would show Pagedangan's stock in Gading Serpong and ignore roles"
+}
+
 cmd_rollback() {
   local cur=$(target $home/current) prev=$(target $home/previous)
   [[ -n $prev && -d $prev ]] || die "no previous release is recorded"
   [[ $prev != $cur ]] || die "the previous release is the live one"
   refuse_pre_stores $prev $cur
+  refuse_pre_one_database $prev $cur
   lock
   say "  switching back: ${cur:t} → ${prev:t}"
   activate $prev $cur

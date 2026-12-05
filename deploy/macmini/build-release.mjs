@@ -312,7 +312,7 @@ for (const f of [
   "backup",
   "nusantara-deploy",
   "setup-deploy-access",
-  "setup-stores",
+  "retire-store2",
   "reset-transactions",
   "fix-skus",
   "void-sale",
@@ -334,6 +334,10 @@ writeFileSync(
     // installer will not roll back past a release without this line once an
     // account lives in Pagedangan.
     "stores=main,store2",
+    // Both stores in ONE database (2026-12-05, docs/stores.md). Installer 6
+    // will not install or roll back to a release without this line once
+    // Pagedangan lives in it.
+    "one-database=1",
     "",
   ].join("\n"),
 );

@@ -2,9 +2,9 @@
  * Which database this process is allowed to talk to.
  *
  * Two environments — dev and prod — each a database, one migration history
- * each. Since 2026-12-04 each also has a SECOND STORE's database (Pagedangan,
- * `stores.ts`), opened by the same process. Nothing about a connection string
- * says which one you meant, so pointing one at another is a single edited
+ * each. Both stores live in that one database (docs/stores.md): Pagedangan's
+ * rows carry `storeId = 'store2'`. Nothing about a connection string says
+ * which database you meant, so pointing one at another is a single edited
  * character and no error message.
  *
  * ## Why this is code and not a convention
@@ -30,7 +30,7 @@
 
 /**
  * The environments. `stage` was retired on 2026-12-04, and so was the same
- * day's `dashboard`: the second store is a second DATABASE of prod
+ * day's `dashboard`: the second store is rows of prod's database
  * (`stores.ts`), not an environment of its own.
  */
 export const APP_ENVIRONMENTS = ["dev", "prod"] as const;
@@ -51,14 +51,18 @@ export const ENVIRONMENT_DATABASE: Readonly<Record<AppEnvironment, string>> = {
 };
 
 /**
- * The second store's database per environment (Pagedangan, `stores.ts`).
- * Here rather than there so `resolveDatabaseUrl` can refuse it as the MAIN
- * store's database.
+ * Pagedangan's own databases from the two-database days (2026-12-04 to the
+ * move, docs/stores.md). Since the move Pagedangan lives in the one
+ * database; its old one is only ever read — by the move — and is then kept,
+ * renamed `…_retired`, until the owner says delete. A process opening any
+ * of them would serve a frozen copy of the shop, so none may be
+ * `DATABASE_URL`. (The move opens its source directly, never through here.)
  */
-export const STORE2_DATABASE: Readonly<Record<AppEnvironment, string>> = {
-  dev: "nusantara_pos_rebuild_store2",
-  prod: "nusantara_pos_store2",
-};
+export const RETIRED_STORE_DATABASES: readonly string[] = [
+  "nusantara_pos_store2",
+  "nusantara_pos_store2_retired",
+  "nusantara_pos_rebuild_store2",
+];
 
 /**
  * The previous build's database. Live, still written to by the old system, and
@@ -132,9 +136,9 @@ export interface ResolvedDatabase {
  *   2. a DSN that will not parse — an unreadable target cannot be checked, and
  *      an unchecked target is the one case this function exists to prevent;
  *   3. the retired database, under any environment, always;
- *   4. a known environment database that disagrees with APP_ENV, and the
- *      second store's database named as the main one — either is a deploy that
- *      silently writes to the wrong shop.
+ *   4. a known environment database that disagrees with APP_ENV, and
+ *      Pagedangan's old database (renamed or not) — either is a deploy that
+ *      silently writes to the wrong books.
  *
  * A DSN naming none of the three is allowed through: that is CI against its
  * throwaway container, and the suites against `nusantara_pos_test`. Rule 3
@@ -169,11 +173,10 @@ export function resolveDatabaseUrl(
     );
   }
 
-  if (Object.values(STORE2_DATABASE).includes(database)) {
+  if (RETIRED_STORE_DATABASES.includes(database)) {
     throw new DatabaseEnvironmentError(
-      `DATABASE_URL names ${database}, the second store's database. ` +
-        `The main store wants ${ENVIRONMENT_DATABASE[environment]}; ` +
-        `Pagedangan's goes in STORE2_DATABASE_URL.`,
+      `DATABASE_URL names ${database}, Pagedangan's old database. ` +
+        `Both stores live in ${ENVIRONMENT_DATABASE[environment]} now (docs/stores.md).`,
     );
   }
 
