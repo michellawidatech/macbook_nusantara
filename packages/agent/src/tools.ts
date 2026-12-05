@@ -4056,7 +4056,7 @@ async function proposeReservation(
     select: { name: true },
   });
   const customer = await write.customer.findFirst({
-    where: { phone: { in: phoneForms(ctx.from) } },
+    where: { ...GS, phone: { in: phoneForms(ctx.from) } },
     select: { name: true },
   });
   const asked = realName(clip(args["custName"], 80));

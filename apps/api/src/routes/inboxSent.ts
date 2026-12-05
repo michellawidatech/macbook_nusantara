@@ -642,8 +642,9 @@ export function registerInboxSent(
       // is wrong. A picture from staff's device goes only with the whole
       // conversation, and is served only to the thread it was sent to.
       const photo = photoId
-        ? await db.unitNotePhoto.findUnique({
-            where: { id: photoId },
+        ? await db.unitNotePhoto.findFirst({
+            // A Gading Serpong unit's photo only (2026-12-04).
+            where: { id: photoId, note: { unit: { storeId: CHATBOT_STORE } } },
             select: { data: true, contentType: true },
           })
         : await db.chatMedia.findFirst({

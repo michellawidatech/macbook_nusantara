@@ -386,6 +386,28 @@ describe("a reservation request (2026-10-27)", () => {
     expect(out).toMatchObject({ requested: true, custName: "Sari" });
   });
 
+  it("never takes the name Pagedangan has for the number (2026-12-04)", async () => {
+    // One database, two stores: the chatbot is Gading Serpong's, and a
+    // customer only Pagedangan knows is not one it may name.
+    await db.customer.create({
+      data: {
+        id: "cus_pgd",
+        storeId: "store2",
+        name: "Rina Pagedangan",
+        phone: `+${FROM}`,
+        createdAt: NOW,
+      },
+    });
+    const out = await propose(
+      { serials: "MBP1", when: TOMORROW_2PM },
+      { ...ctx(), profileName: "Budi WA" },
+    );
+    expect(out).toMatchObject({ requested: true, custName: "Budi WA" });
+    expect(JSON.stringify(out)).not.toContain("Rina");
+    const filed = await db.reservationProposal.findFirstOrThrow();
+    expect(filed.custName).toBe("Budi WA");
+  });
+
   it("asks for a time rather than inventing one", async () => {
     expect(await propose({ serials: "MBP1", custName: "Budi" })).toMatchObject({
       needWhen: true,
