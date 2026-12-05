@@ -473,12 +473,14 @@ export const reconciliations: Adapter<"reconciliations"> = {
       };
       if (r.base === undefined) {
         // The store's own day or month: each store reconciles its own money.
-        const taken = await tx.reconciliation.findFirst({
+        const taken = await tx.reconciliation.findUnique({
           where: {
-            storeId: ctx.store,
-            kind: n.kind,
-            pot: n.pot,
-            periodStart: n.periodStart,
+            storeId_kind_pot_periodStart: {
+              storeId: ctx.store,
+              kind: n.kind,
+              pot: n.pot,
+              periodStart: n.periodStart,
+            },
           },
           select: { id: true },
         });

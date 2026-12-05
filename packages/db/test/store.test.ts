@@ -1549,7 +1549,8 @@ describe("a till's commit", () => {
           diffStore({ skus: [b2!] }, { skus: [{ ...b2!, code: a2!.code }] }),
         ),
       }),
-    ).rejects.toThrow();
+      // In the till's words: the code, not the store the key is kept per.
+    ).rejects.toThrow("Data dengan nilai yang sama sudah ada (code).");
   }, 180_000);
 
   it("deletes a product by archiving it with its variants, and refuses a variant with history (2026-10-21)", async () => {
@@ -1759,7 +1760,7 @@ describe("a till's commit", () => {
       ),
     });
     const before = await db.unit.findUniqueOrThrow({
-      where: { serial: from },
+      where: { storeId_serial: { storeId: "main", serial: from } },
       select: { id: true },
     });
 
@@ -1789,7 +1790,7 @@ describe("a till's commit", () => {
 
     // One unit, renamed in place — not an archive and a fresh unit.
     const after = await db.unit.findUniqueOrThrow({
-      where: { serial: to },
+      where: { storeId_serial: { storeId: "main", serial: to } },
       select: { id: true, archivedAt: true },
     });
     expect(after.id).toBe(before.id);
@@ -1858,7 +1859,7 @@ describe("a till's commit", () => {
       (p["items"] as Row[]).some((i) => i["serial"] === from),
     );
     const before = await db.unit.findUniqueOrThrow({
-      where: { serial: from },
+      where: { storeId_serial: { storeId: "main", serial: from } },
       select: { id: true },
     });
     // What the stock take's Match sends: the browser's `renameUnitSerial`,
@@ -2010,7 +2011,7 @@ describe("a till's commit", () => {
       await db.unitEvent.count({ where: { id: previous["id"] as string } }),
     ).toBe(0);
     const still = await db.unit.findUniqueOrThrow({
-      where: { serial },
+      where: { storeId_serial: { storeId: "main", serial: serial } },
       select: { status: true },
     });
     expect(still.status).toBe(sold["status"]);
@@ -2045,7 +2046,9 @@ describe("a till's commit", () => {
       },
     );
     const row = await db.unit.findUniqueOrThrow({
-      where: { serial: shelf["serial"] as string },
+      where: {
+        storeId_serial: { storeId: "main", serial: shelf["serial"] as string },
+      },
       select: { status: true, locationId: true },
     });
     expect(row.status).toBe(before["toStatus"]);
@@ -2134,7 +2137,7 @@ describe("a till's commit", () => {
     ).toBe(true);
     for (const s of serials) {
       const u = await db.unit.findUniqueOrThrow({
-        where: { serial: s },
+        where: { storeId_serial: { storeId: "main", serial: s } },
         select: { status: true, soldOrderItemId: true },
       });
       expect(u.status).not.toBe("TERJUAL");
@@ -2185,7 +2188,7 @@ describe("a till's commit", () => {
     for (const s of serials) {
       const prev = historyOf(s).at(-2)!;
       const u = await db.unit.findUniqueOrThrow({
-        where: { serial: s },
+        where: { storeId_serial: { storeId: "main", serial: s } },
         select: { status: true, soldOrderItemId: true, id: true },
       });
       expect(u.status).toBe(prev["toStatus"]);
@@ -2262,7 +2265,7 @@ describe("a till's commit", () => {
     });
     const prev = historyOf(off).at(-2)!;
     const u = await db.unit.findUniqueOrThrow({
-      where: { serial: off },
+      where: { storeId_serial: { storeId: "main", serial: off } },
       select: { id: true, status: true, soldOrderItemId: true },
     });
     expect(u.status).toBe(prev["toStatus"]);
@@ -2275,7 +2278,7 @@ describe("a till's commit", () => {
     // A unit still on the sale keeps its sold row.
     if (serials[1] !== undefined) {
       const kept = await db.unit.findUniqueOrThrow({
-        where: { serial: serials[1] },
+        where: { storeId_serial: { storeId: "main", serial: serials[1] } },
         select: { status: true },
       });
       expect(kept.status).toBe("TERJUAL");
@@ -2423,7 +2426,7 @@ describe("a till's commit", () => {
     expect(line.returnedAt).toBeNull();
     expect(line.returnReason).toBeNull();
     const u = await db.unit.findUniqueOrThrow({
-      where: { serial },
+      where: { storeId_serial: { storeId: "main", serial: serial } },
       select: { status: true, soldOrderItemId: true },
     });
     expect(u.status).toBe("TERJUAL");
@@ -2629,7 +2632,7 @@ describe("a till's commit", () => {
         prices[keep]! + 100_000,
       );
     const offRow = await db.unit.findUniqueOrThrow({
-      where: { serial: off },
+      where: { storeId_serial: { storeId: "main", serial: off } },
       select: { status: true, soldOrderItemId: true, buy: true },
     });
     expect(offRow.status).toBe(prev["toStatus"]);
@@ -2865,13 +2868,13 @@ describe("a till's commit", () => {
       await app.$disconnect();
     }
     const offRow = await db.unit.findUniqueOrThrow({
-      where: { serial: off },
+      where: { storeId_serial: { storeId: "main", serial: off } },
       select: { status: true, soldOrderItemId: true },
     });
     expect(offRow.status).toBe(prev["toStatus"]);
     expect(offRow.soldOrderItemId).toBeNull();
     const onRow = await db.unit.findUniqueOrThrow({
-      where: { serial: onSerial },
+      where: { storeId_serial: { storeId: "main", serial: onSerial } },
       select: { status: true, soldOrderItemId: true },
     });
     expect(onRow.status).toBe("TERJUAL");
@@ -3596,12 +3599,19 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       expect(dup).toMatchObject({ archived: true, mergedIntoId: "s_full" });
       expect(
         (await db.unit.findUnique({
-          where: { serial: unit["serial"] as string },
+          where: {
+            storeId_serial: {
+              storeId: "main",
+              serial: unit["serial"] as string,
+            },
+          },
         }))!.skuId,
       ).toBe("s_full");
       expect(
         (await db.modelIdentifier.findUnique({
-          where: { identifier: "ZZ99,1" },
+          where: {
+            storeId_identifier: { storeId: "main", identifier: "ZZ99,1" },
+          },
         }))!.modelId,
       ).toBe("m_full");
       const full = await db.catalogModel.findUnique({
@@ -5066,7 +5076,12 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
     expect(
       (
         await db.unit.findUniqueOrThrow({
-          where: { serial: unit["serial"] as string },
+          where: {
+            storeId_serial: {
+              storeId: "main",
+              serial: unit["serial"] as string,
+            },
+          },
         })
       ).status,
     ).toBe("TERSEDIA");
@@ -5194,7 +5209,12 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
       });
       expect(rv.heldUntil?.toISOString()).toBe("2026-09-20T04:00:00.000Z");
       const held = await db.unit.findUniqueOrThrow({
-        where: { serial: s.unit["serial"] as string },
+        where: {
+          storeId_serial: {
+            storeId: "main",
+            serial: s.unit["serial"] as string,
+          },
+        },
       });
       expect(held.status).toBe("DIRESERVASI");
 
@@ -5849,7 +5869,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       )!;
       const serial = sold["serial"] as string;
       const was = await db.unit.findUniqueOrThrow({
-        where: { serial },
+        where: { storeId_serial: { storeId: "main", serial: serial } },
         select: { id: true, soldOrderItemId: true },
       });
       expect(was.soldOrderItemId).not.toBeNull();
@@ -5924,7 +5944,9 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       );
 
       // The same row, not a second unit.
-      const unit = await db.unit.findUniqueOrThrow({ where: { serial } });
+      const unit = await db.unit.findUniqueOrThrow({
+        where: { storeId_serial: { storeId: "main", serial: serial } },
+      });
       expect(unit).toMatchObject({
         id: was.id,
         status: "TERSEDIA",
@@ -5975,7 +5997,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       )!;
       const serial = sold["serial"] as string;
       const was = await db.unit.findUniqueOrThrow({
-        where: { serial },
+        where: { storeId_serial: { storeId: "main", serial: serial } },
         select: { id: true, soldOrderItemId: true },
       });
       // Another invoice than the one it first came in on.
@@ -6026,7 +6048,9 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
           ],
         },
       );
-      const unit = await db.unit.findUniqueOrThrow({ where: { serial } });
+      const unit = await db.unit.findUniqueOrThrow({
+        where: { storeId_serial: { storeId: "main", serial: serial } },
+      });
       expect(unit).toMatchObject({
         id: was.id,
         status: "QC",
@@ -6381,7 +6405,9 @@ describe("a unit's value written down, as nusantara_app (2026-11-24)", () => {
       (u) => u["status"] === "TERJUAL",
     )!;
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: sold["serial"] as string },
+      where: {
+        storeId_serial: { storeId: "main", serial: sold["serial"] as string },
+      },
     });
     // Written long before the sale, then the unit came back on the shelf.
     await db.unitWriteDown.create({

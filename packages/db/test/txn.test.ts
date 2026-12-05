@@ -262,7 +262,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
     await intake("SER-A");
     // Corrupt the projection the way drift would (08 §6 check 1).
     await db.unit.update({
-      where: { serial: "SER-A" },
+      where: { storeId_serial: { storeId: "main", serial: "SER-A" } },
       data: { status: "TERJUAL" },
     });
 
@@ -296,7 +296,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
     expect(ev.toStatus).toBe("QC");
 
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SER-A" },
+      where: { storeId_serial: { storeId: "main", serial: "SER-A" } },
     });
     expect(unit.status).toBe("QC");
     expect(unit.version).toBe(2); // projection bumped the optimistic lock
@@ -323,7 +323,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
     );
 
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SER-A" },
+      where: { storeId_serial: { storeId: "main", serial: "SER-A" } },
     });
     expect(unit.locationId).toBe(LOC2);
 
@@ -449,7 +449,7 @@ describe("appendUnitEvent — 08 §1 and §4", () => {
     ).rejects.toThrow("boom");
 
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SER-A" },
+      where: { storeId_serial: { storeId: "main", serial: "SER-A" } },
     });
     expect(unit.status).toBe("TERSEDIA");
     // only the intake pair (arrival + QC pass) survived

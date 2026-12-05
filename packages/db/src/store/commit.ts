@@ -271,8 +271,14 @@ function translate(e: unknown): unknown {
           "Nomor telepon ini sudah tersimpan untuk pelanggan lain — pilih pelanggan itu dari daftar.",
         );
       }
+      // A key is kept per store (`storeId, serial`, `storeId, code`…), and
+      // the store is never what the person typed: name the rest.
+      const target = e.meta?.["target"];
+      const fields = Array.isArray(target)
+        ? target.filter((f) => f !== "storeId").join(",")
+        : String(target ?? "");
       return new StoreValidationError(
-        `Data dengan nilai yang sama sudah ada (${String(e.meta?.["target"] ?? "")}).`,
+        `Data dengan nilai yang sama sudah ada (${fields}).`,
       );
     }
     if (e.code === "P2003") {

@@ -332,7 +332,9 @@ describe("no placeholder for a name (owner report 2026-10-27)", () => {
 
 describe("how many photos each unit has (2026-10-27)", () => {
   const photograph = async (serial: string, n: number) => {
-    const unit = await db.unit.findUniqueOrThrow({ where: { serial } });
+    const unit = await db.unit.findUniqueOrThrow({
+      where: { storeId_serial: { storeId: "main", serial: serial } },
+    });
     await db.unitNote.create({
       data: {
         unitId: unit.id,

@@ -295,6 +295,200 @@ describe("rows that must agree on their store", () => {
   });
 });
 
+describe("unique per store", () => {
+  // Each store has its own product and variant, so a store's unit, variant
+  // and identifier hang off rows of that same store.
+  beforeEach(async () => {
+    for (const [store, sfx] of [
+      ["main", "gs"],
+      ["store2", "pgd"],
+    ] as const) {
+      await owner.query(
+        `INSERT INTO "CatalogModel" (id, "categoryId", name, archived, "createdAt", "storeId")
+         VALUES ($1,$2,'MacBook Air M1',false,now(),$3)`,
+        [`od_model_${sfx}`, CAT, store],
+      );
+      await owner.query(
+        `INSERT INTO "Sku" (id, "modelId", code, name, price, landed, archived, "createdAt", "storeId")
+         VALUES ($1,$2,$3,'MacBook Air M1 8/256',12000000,9000000,false,now(),$4)`,
+        [`od_sku_${sfx}`, `od_model_${sfx}`, `OD-SKU-${sfx}`, store],
+      );
+    }
+  });
+
+  const sfx = (store: string) => (store === "main" ? "gs" : "pgd");
+  let n = 0;
+  const insert: Record<
+    string,
+    (store: string, value: string) => Promise<unknown>
+  > = {
+    "Unit.serial": (store, value) =>
+      owner.query(
+        `INSERT INTO "Unit" (id, serial, "skuId", status, "locationId", buy, landed, "intakeAt", version, "storeId")
+         VALUES ($1,$2,$3,'TERSEDIA',$4,1,1,now(),1,$5)`,
+        [
+          `od_u${++n}`,
+          value,
+          `od_sku_${sfx(store)}`,
+          store === "main" ? LOC : LOC2,
+          store,
+        ],
+      ),
+    "Sku.code": (store, value) =>
+      owner.query(
+        `INSERT INTO "Sku" (id, "modelId", code, name, price, landed, archived, "createdAt", "storeId")
+         VALUES ($1,$2,$3,'MacBook Air M1 8/512',13000000,9000000,false,now(),$4)`,
+        [`od_s${++n}`, `od_model_${sfx(store)}`, value, store],
+      ),
+    "Location.code": (store, value) =>
+      owner.query(
+        `INSERT INTO "Location" (id, code, name, kind, active, "sortOrder", "storeId")
+         VALUES ($1,$2,'Gudang','GUDANG',true,2,$3)`,
+        [`od_l${++n}`, value, store],
+      ),
+    "Customer.phone": (store, value) =>
+      owner.query(
+        `INSERT INTO "Customer" (id, name, phone, "createdAt", "storeId")
+         VALUES ($1,'Budi',$2,now(),$3)`,
+        [`od_c${++n}`, value, store],
+      ),
+    "Discount.code": (store, value) =>
+      owner.query(
+        `INSERT INTO "Discount" (id, code, used, active, scope, type, "amountRp", "storeId")
+         VALUES ($1,$2,0,true,'SEMUA','NOMINAL',10000,$3)`,
+        [`od_d${++n}`, value, store],
+      ),
+    "ModelIdentifier.identifier": (store, value) =>
+      owner.query(
+        `INSERT INTO "ModelIdentifier" (id, "modelId", identifier, "createdAt", "storeId")
+         VALUES ($1,$2,$3,now(),$4)`,
+        [`od_i${++n}`, `od_model_${sfx(store)}`, value, store],
+      ),
+  };
+
+  it.each([
+    ["Unit", "serial"],
+    ["Sku", "code"],
+    ["Location", "code"],
+    ["Customer", "phone"],
+    ["Discount", "code"],
+    ["ModelIdentifier", "identifier"],
+  ])(
+    "lets %s.%s repeat across stores but not within one",
+    async (table, column) => {
+      const write = insert[`${table}.${column}`]!;
+      const value = "C02XK0AAJGH5";
+      await write("main", value);
+      await write("store2", value);
+      expect(await rejection(() => write("store2", value))).toMatch(
+        new RegExp(
+          `duplicate key value violates unique constraint "${table}_storeId_${column}_key"`,
+        ),
+      );
+      expect(await rejection(() => write("main", value))).toMatch(
+        /duplicate key/,
+      );
+      const { rows } = await owner.query<{ storeId: string }>(
+        `SELECT "storeId" FROM ${JSON.stringify(table)} WHERE ${JSON.stringify(column)} = $1 ORDER BY 1`,
+        [value],
+      );
+      expect(rows.map((r) => r.storeId)).toEqual(["main", "store2"]);
+    },
+  );
+
+  it("refuses a document code twice in one store", async () => {
+    const order = (id: string) =>
+      owner.query(
+        `INSERT INTO "Order" (id, code, ts, platform, fulfill, status, subtotal, discount, extra,
+                              total, "paidTotal", cogs, "tradeCredit", "belowFloor", "soldById",
+                              "locationId", "storeId")
+         VALUES ($1,'SI-PGD-2026/12-000007',now(),'OFFLINE','PICKUP','LUNAS',100,0,0,100,100,50,0,false,$2,$3,'store2')`,
+        [id, STAFF, LOC2],
+      );
+    await order("od_o1");
+    expect(await rejection(() => order("od_o2"))).toMatch(
+      /duplicate key value violates unique constraint "Order_storeId_code_key"/,
+    );
+  });
+
+  it("keeps a product's live key per store", async () => {
+    const model = (id: string, store: string, name: string, archived = false) =>
+      owner.query(
+        `INSERT INTO "CatalogModel" (id, "categoryId", name, year, "productKey", archived, "createdAt", "storeId")
+         VALUES ($1,$2,$3,'2022','macbook-air-m2',$4,now(),$5)`,
+        [id, CAT, name, archived, store],
+      );
+    await model("od_k1", "main", "MacBook Air M2");
+    await model("od_k2", "store2", "MacBook Air M2");
+    expect(
+      await rejection(() => model("od_k3", "store2", "MacBook Air M2 (2)")),
+    ).toMatch(/CatalogModel_productKey_live/);
+    // An archived product never held the key.
+    await model("od_k4", "store2", "MacBook Air M2 (old)", true);
+    // A product's name and year are per store too.
+    expect(
+      await rejection(() => model("od_k5", "store2", "MacBook Air M2", true)),
+    ).toMatch(/CatalogModel_storeId_categoryId_name_year_key/);
+  });
+
+  it("holds every per-store key in the database, and none of the old global ones", async () => {
+    const { rows } = await owner.query<{ indexname: string; indexdef: string }>(
+      `SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'`,
+    );
+    const def = new Map(rows.map((r) => [r.indexname, r.indexdef]));
+    const perStore: Record<string, string> = {
+      Location_storeId_code_key: `"Location" USING btree ("storeId", code)`,
+      Sku_storeId_code_key: `"Sku" USING btree ("storeId", code)`,
+      Discount_storeId_code_key: `"Discount" USING btree ("storeId", code)`,
+      Unit_storeId_serial_key: `"Unit" USING btree ("storeId", serial)`,
+      Customer_storeId_phone_key: `"Customer" USING btree ("storeId", phone)`,
+      ModelIdentifier_storeId_identifier_key: `"ModelIdentifier" USING btree ("storeId", identifier)`,
+      CatalogModel_storeId_categoryId_name_year_key: `"CatalogModel" USING btree ("storeId", "categoryId", name, year)`,
+      CatalogModel_productKey_live: `"CatalogModel" USING btree ("storeId", "productKey") WHERE ((archived = false) AND ("productKey" IS NOT NULL))`,
+      Reconciliation_storeId_kind_pot_periodStart_key: `"Reconciliation" USING btree ("storeId", kind, pot, "periodStart")`,
+      FinSettings_storeId_key: `"FinSettings" USING btree ("storeId")`,
+      PettyCash_storeId_key: `"PettyCash" USING btree ("storeId")`,
+    };
+    for (const t of [
+      "PurchaseOrder",
+      "SupplierReturn",
+      "OpnameSession",
+      "Order",
+      "Reservation",
+      "WarrantyClaim",
+      "UnitReturn",
+      "CustomerPurchase",
+      "ChangeRequest",
+    ]) {
+      perStore[`${t}_storeId_code_key`] =
+        `"${t}" USING btree ("storeId", code)`;
+    }
+    for (const [name, on] of Object.entries(perStore)) {
+      expect(def.get(name), name).toBe(
+        `CREATE UNIQUE INDEX "${name}" ON public.${on}`,
+      );
+    }
+    const gone = [
+      "Location_code_key",
+      "Sku_code_key",
+      "Discount_code_key",
+      "Unit_serial_key",
+      "Customer_phone_key",
+      "ModelIdentifier_identifier_key",
+      "CatalogModel_categoryId_name_year_key",
+      "Reconciliation_kind_pot_periodStart_key",
+      ...Object.keys(perStore)
+        .filter((k) => k.endsWith("_storeId_code_key"))
+        .map((k) => k.replace("_storeId_code_key", "_code_key")),
+      // A plain storeId index is redundant behind a unique that leads with it.
+      ...Object.keys(perStore)
+        .filter((k) => k !== "CatalogModel_productKey_live")
+        .map((k) => `${k.split("_")[0]}_storeId_idx`),
+    ];
+    expect(gone.filter((g) => def.has(g))).toEqual([]);
+  });
+});
+
 describe("Activity", () => {
   it("clears only one store's activity", async () => {
     const log = (id: string, store: string) =>

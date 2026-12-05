@@ -759,7 +759,7 @@ describe("documents and the ledger across the two stores", () => {
    * Pagedangan's own shop, catalogue and one machine on its shelf, committed
    * in store2 beside whatever Gading Serpong holds. Returns the unit.
    */
-  async function pagedanganMachine() {
+  async function pagedanganMachine(serial = "PGDSERIAL0001") {
     const warehouse = {
       id: "wh_pgd_1",
       code: "PGD-01",
@@ -787,7 +787,7 @@ describe("documents and the ledger across the two stores", () => {
       price: 8_000_000,
     };
     const unit = {
-      serial: "PGDSERIAL0001",
+      serial,
       skuId: sku.id,
       status: "TERSEDIA",
       locationId: warehouse.id,
@@ -1104,5 +1104,251 @@ describe("documents and the ledger across the two stores", () => {
         where: { orderId: order["id"] as string, unit: { storeId: "store2" } },
       }),
     ).toBe(0);
+  }, 180_000);
+
+  /**
+   * The same serial in both stores (spec: a record per store, each with its
+   * own history): Gading Serpong's demo machine on the shelf, and Pagedangan's
+   * own machine under the same serial. Returns the serial and both units' ids.
+   */
+  async function twinMachines() {
+    await truncateAll(db);
+    await actor();
+    await loadDemo("main");
+    const gsShop = await shopOf("main");
+    const gsUnit = gsShop["units"]!.find(
+      (u) =>
+        u["status"] === "TERSEDIA" &&
+        gsShop["events"]!.filter((e) => e["serial"] === u["serial"]).length > 1,
+    )!;
+    const serial = gsUnit["serial"] as string;
+    await pagedanganMachine(serial);
+    const ids = await db.unit.findMany({
+      where: { serial },
+      orderBy: { storeId: "asc" },
+      select: { id: true, storeId: true },
+    });
+    expect(ids.map((u) => u.storeId)).toEqual(["main", "store2"]);
+    return { serial, gsShop, gsId: ids[0]!.id, pgdId: ids[1]!.id };
+  }
+
+  /** A unit's row and its whole ledger, as the database holds them. */
+  async function unitState(id: string) {
+    return JSON.stringify(
+      {
+        unit: await db.unit.findUniqueOrThrow({ where: { id } }),
+        events: await db.unitEvent.findMany({
+          where: { unitId: id },
+          orderBy: { seq: "asc" },
+        }),
+      },
+      (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v),
+    );
+  }
+
+  it("sells Pagedangan's machine of a serial Gading Serpong also holds, and only Pagedangan's unit and ledger move", async () => {
+    // The commit's pre-write unit lookup, the ledger check and lastEvents
+    // each read the serial: each must read the commit's store's unit only.
+    // Gading Serpong's unit has a longer history, so a lookup that strayed
+    // to it would number Pagedangan's sale against the wrong chain.
+    const { serial, gsShop, gsId, pgdId } = await twinMachines();
+    const gsBefore = await unitState(gsId);
+
+    const pgdShop = await shopOf("store2");
+    expect(pgdShop["units"]!.map((u) => u["serial"])).toEqual([serial]);
+    const pgdSale = saleOf(pgdShop, "o_pgd_twin", pgdShop["units"]![0]!);
+    await commit("store2", pgdSale.changes);
+
+    expect(await unitState(gsId)).toBe(gsBefore);
+    const pgd = await db.unit.findUniqueOrThrow({
+      where: { id: pgdId },
+      select: { status: true },
+    });
+    expect(pgd.status).toBe("TERJUAL");
+    expect(
+      (
+        await db.unitEvent.findMany({
+          where: { unitId: pgdId },
+          orderBy: { seq: "asc" },
+          select: { id: true, seq: true },
+        })
+      ).map((e) => [e.id, e.seq]),
+    ).toEqual([
+      ["ev_pgd_intake", 1],
+      ["o_pgd_twin_ev", 2],
+    ]);
+
+    // And Gading Serpong sells its own machine of that serial afterwards,
+    // its sale numbered against its own history.
+    const pgdAfter = await unitState(pgdId);
+    const gsUnit = gsShop["units"]!.find((u) => u["serial"] === serial)!;
+    await commit("main", saleOf(gsShop, "o_gs_twin", gsUnit).changes);
+    expect(await unitState(pgdId)).toBe(pgdAfter);
+    const gsEvents = await db.unitEvent.findMany({
+      where: { unitId: gsId },
+      orderBy: { seq: "asc" },
+      select: { id: true, seq: true },
+    });
+    expect(gsEvents.at(-1)).toEqual({
+      id: "o_gs_twin_ev",
+      seq: gsShop["events"]!.filter((e) => e["serial"] === serial).length + 1,
+    });
+    expect(
+      (await db.unit.findUniqueOrThrow({ where: { id: gsId } })).status,
+    ).toBe("TERJUAL");
+    // Each store's tracker shows its own machine.
+    expect(
+      (await shopOf("store2"))
+        ["events"]!.filter((e) => e["serial"] === serial)
+        .map((e) => e["id"]),
+    ).toEqual(["ev_pgd_intake", "o_pgd_twin_ev"]);
+  }, 180_000);
+
+  it("corrects a Pagedangan serial onto one only Gading Serpong holds, and refuses one Pagedangan holds", async () => {
+    const { serial, gsShop, gsId, pgdId } = await twinMachines();
+    // Another of Gading Serpong's serials, which Pagedangan has never had.
+    const other = gsShop["units"]!.find((u) => u["serial"] !== serial)!;
+    const to = other["serial"] as string;
+    const otherId = (
+      await db.unit.findFirstOrThrow({
+        where: { serial: to, storeId: "main" },
+        select: { id: true },
+      })
+    ).id;
+    const gsBefore = await unitState(gsId);
+    const otherBefore = await unitState(otherId);
+
+    // What the browser sends for a correction: the old key removed, the new
+    // one inserted, the ledger renamed.
+    const rename = async (from: string, into: string) => {
+      const shop = await shopOf("store2");
+      const unit = shop["units"]!.find((u) => u["serial"] === from)!;
+      const mine = shop["events"]!.filter((e) => e["serial"] === from);
+      return commit(
+        "store2",
+        encodeChangeset(
+          diffStore(
+            { units: [unit], events: mine } as unknown as StoreShape,
+            {
+              units: [{ ...unit, serial: into }],
+              events: mine.map((e) => ({ ...e, serial: into })),
+            } as unknown as StoreShape,
+          ),
+        ),
+      );
+    };
+    await rename(serial, to);
+
+    const renamed = await db.unit.findUniqueOrThrow({
+      where: { id: pgdId },
+      select: { serial: true, storeId: true, archivedAt: true },
+    });
+    expect(renamed).toEqual({
+      serial: to,
+      storeId: "store2",
+      archivedAt: null,
+    });
+    expect(
+      (
+        await db.unitEvent.findMany({
+          where: { unitId: pgdId },
+          select: { serial: true },
+        })
+      ).map((e) => e.serial),
+    ).toEqual([to]);
+    // Gading Serpong's two machines — the old serial's and the new one's —
+    // are untouched, history and all.
+    expect(await unitState(gsId)).toBe(gsBefore);
+    expect(await unitState(otherId)).toBe(otherBefore);
+
+    // A serial Pagedangan already holds is refused by name before the
+    // database's unique index is reached: the till did not know that unit,
+    // so its insert is a stale write of a key the store already has.
+    await pagedanganUnit("PGDSERIAL0002");
+    const pgdBefore = await unitState(pgdId);
+    await expect(rename(to, "PGDSERIAL0002")).rejects.toThrow(
+      'Data units "PGDSERIAL0002" sudah diubah di perangkat lain. Muat ulang lalu ulangi.',
+    );
+    expect(await unitState(pgdId)).toBe(pgdBefore);
+  }, 180_000);
+
+  /** One more machine on Pagedangan's shelf, beside `pagedanganMachine`'s. */
+  async function pagedanganUnit(serial: string) {
+    const unit = {
+      serial,
+      skuId: "m_pgd_air_v1",
+      status: "TERSEDIA",
+      locationId: "wh_pgd_1",
+      buy: 7_000_000,
+      description: "",
+      poId: null,
+    };
+    const intake = {
+      id: `ev_${serial}`,
+      serial,
+      seq: 1,
+      type: "DITERIMA",
+      at: NOW.toISOString(),
+      fromStatus: "-",
+      toStatus: "TERSEDIA",
+      locationId: "wh_pgd_1",
+      staff: "Isolation Test",
+    };
+    await commit(
+      "store2",
+      encodeChangeset(
+        diffStore(
+          { units: [], events: [] } as unknown as StoreShape,
+          { units: [unit], events: [intake] } as unknown as StoreShape,
+        ),
+      ),
+    );
+  }
+
+  it("reconciles the same day in each store, and refuses it twice in one", async () => {
+    await truncateAll(db);
+    await actor();
+    const day = (id: string) => ({
+      id,
+      kind: "DAILY",
+      pot: "BANK",
+      periodStart: "2026-09-13",
+      periodEnd: "2026-09-13",
+      posBalance: 1_000_000,
+      actualBalance: 1_000_000,
+      status: "OPEN",
+      staff: "Isolation Test",
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+      asides: [],
+      edits: [],
+    });
+    const reconcile = (store: StoreKey, id: string) =>
+      commit(
+        store,
+        encodeChangeset(
+          diffStore(
+            { reconciliations: [] } as unknown as StoreShape,
+            { reconciliations: [day(id)] } as unknown as StoreShape,
+          ),
+        ),
+      );
+    await reconcile("main", "rc_gs_day");
+    await reconcile("store2", "rc_pgd_day");
+    expect(
+      (
+        await db.reconciliation.findMany({
+          orderBy: { storeId: "asc" },
+          select: { id: true, storeId: true },
+        })
+      ).map((r) => [r.id, r.storeId]),
+    ).toEqual([
+      ["rc_gs_day", "main"],
+      ["rc_pgd_day", "store2"],
+    ]);
+    await expect(reconcile("store2", "rc_pgd_again")).rejects.toThrow(
+      "Bank 2026-09-13 sudah direkonsiliasi di perangkat lain — muat ulang halaman ini.",
+    );
+    expect(await db.reconciliation.count()).toBe(2);
   }, 180_000);
 });

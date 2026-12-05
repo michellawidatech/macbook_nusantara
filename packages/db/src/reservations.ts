@@ -154,8 +154,10 @@ async function resolveCustomer(
     if (found === null) throw new NotFoundError("Pelanggan", who.customerId);
     return found;
   }
-  const existing = await tx.customer.findFirst({
-    where: { storeId: store, phone: who.phone },
+  // Find-then-create, not an upsert: the agent role may INSERT a customer
+  // but never UPDATE one, and an upsert is an UPDATE to Postgres.
+  const existing = await tx.customer.findUnique({
+    where: { storeId_phone: { storeId: store, phone: who.phone } },
     select,
   });
   if (existing !== null) return existing;

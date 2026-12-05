@@ -218,7 +218,7 @@ describe("a unit's photos go to a chat once (2026-11-06, W7)", () => {
   // are the same ones (this REVERSES 2026-11-06's "once per chat").
   it("sends the same pictures again when asked again, saying they are the same", async () => {
     const unit = await owner.unit.findUniqueOrThrow({
-      where: { serial: "MBP1" },
+      where: { storeId_serial: { storeId: "main", serial: "MBP1" } },
     });
     await owner.unitNote.create({
       data: {
@@ -260,7 +260,9 @@ describe("a unit's photos go to a chat once (2026-11-06, W7)", () => {
 
 /** Photos for a unit, as QC takes them. */
 async function photograph(serial: string, count: number) {
-  const unit = await owner.unit.findUniqueOrThrow({ where: { serial } });
+  const unit = await owner.unit.findUniqueOrThrow({
+    where: { storeId_serial: { storeId: "main", serial: serial } },
+  });
   await owner.unitNote.create({
     data: {
       id: `note_${serial}`,
@@ -411,7 +413,7 @@ describe('"ada yang lain?" after a unit\'s photos (owner, 2026-11-12)', () => {
 describe("the owner's asks of 2026-11-16, through the worker", () => {
   async function photograph() {
     const unit = await owner.unit.findUniqueOrThrow({
-      where: { serial: "MBP1" },
+      where: { storeId_serial: { storeId: "main", serial: "MBP1" } },
     });
     await owner.unitNote.create({
       data: {

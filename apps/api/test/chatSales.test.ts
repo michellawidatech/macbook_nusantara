@@ -84,7 +84,7 @@ beforeAll(async () => {
   await backfillAccess(db);
   staffId = staff.id;
   const loc = await db.location.upsert({
-    where: { code: "FN" },
+    where: { storeId_code: { storeId: "main", code: "FN" } },
     update: {},
     create: {
       code: "FN",
@@ -288,7 +288,7 @@ describe("the funnel", () => {
   it("counts only Gading Serpong's visits and sales — the chatbot's store (2026-12-04)", async () => {
     await inbound(PHONE, 2 * DAY);
     const pgd = await db.location.upsert({
-      where: { code: "FNP" },
+      where: { storeId_code: { storeId: "store2", code: "FNP" } },
       update: {},
       create: {
         storeId: "store2",

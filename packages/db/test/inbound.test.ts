@@ -79,7 +79,7 @@ describe("receiveUnit", () => {
     await receive("SC02AA001AAA");
 
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA001AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA001AAA" } },
       select: {
         status: true,
         locationId: true,
@@ -135,7 +135,7 @@ describe("acceptUnits", () => {
     );
 
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA004AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA004AAA" } },
       select: { status: true, grade: true, description: true },
     });
     expect(unit.status).toBe("TERSEDIA");
@@ -163,7 +163,7 @@ describe("acceptUnits", () => {
       }),
     );
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA005AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA005AAA" } },
       select: { status: true, grade: true, description: true },
     });
     // "New needs neither" — there is nothing to inspect in an unopened box.
@@ -193,7 +193,7 @@ describe("acceptUnits", () => {
     // The good one must NOT have been accepted: a half-accepted invoice leaves
     // the operator working out which rows went through by reading the grid.
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA006AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA006AAA" } },
       select: { status: true },
     });
     expect(unit.status).toBe("QC");

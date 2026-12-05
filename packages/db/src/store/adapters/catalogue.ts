@@ -244,8 +244,8 @@ async function linkIdentifiers(
   for (const identifier of new Set(identifiers.map((i) => i.trim()))) {
     if (identifier === "") continue;
     // Held in this store: another store's catalogue links its own products.
-    const held = await ctx.tx.modelIdentifier.findFirst({
-      where: { identifier, storeId: ctx.store },
+    const held = await ctx.tx.modelIdentifier.findUnique({
+      where: { storeId_identifier: { storeId: ctx.store, identifier } },
     });
     if (held?.modelId === modelId) continue;
     if (held) {
@@ -610,8 +610,8 @@ export const skus: Adapter<"skus"> = {
       if (r.base !== undefined && r.base.code === n.code) continue;
       // Only this store's archived rows are this commit's to rename; a code
       // the other store holds is that store's.
-      const holder = await tx.sku.findFirst({
-        where: { code: n.code, ...scopeWhere(ctx, "skus") },
+      const holder = await tx.sku.findUnique({
+        where: { storeId_code: { storeId: ctx.store, code: n.code } },
         select: { id: true, archived: true, mergedIntoId: true },
       });
       // A MERGED variant is archived too, but the browser sees it and its

@@ -284,6 +284,47 @@ describe("documents numbered with the store's mark", () => {
     expect(gsHold.code).toMatch(/^RV-\d{4}\/\d{2}-\d{6}$/);
   });
 
+  it("books a hold for the same phone in each store as two customers", async () => {
+    const phone = "+6281200000009";
+    const hold = async (store: StoreKey, name: string) => {
+      const unit = await stocked(store);
+      return db.$transaction((tx) =>
+        createHold(tx, {
+          store,
+          serials: [unit],
+          staffId: SYSTEM_STAFF_ID,
+          customer: { phone, name },
+          source: "STAF",
+          at: NOW,
+        }),
+      );
+    };
+    const gs = await hold(GS, "Sari");
+    const pgd = await hold(PGD, "Sari P");
+    // A second hold in Pagedangan finds Pagedangan's customer again.
+    const pgdAgain = await hold(PGD, "Sari P");
+
+    const customers = await db.customer.findMany({
+      where: { phone },
+      orderBy: { storeId: "asc" },
+      select: { id: true, storeId: true, name: true },
+    });
+    expect(customers.map((c) => [c.storeId, c.name])).toEqual([
+      [GS, "Sari"],
+      [PGD, "Sari P"],
+    ]);
+    const customerOf = async (id: string) =>
+      (
+        await db.reservation.findUniqueOrThrow({
+          where: { id },
+          select: { customerId: true },
+        })
+      ).customerId;
+    expect(await customerOf(gs.id)).toBe(customers[0]!.id);
+    expect(await customerOf(pgd.id)).toBe(customers[1]!.id);
+    expect(await customerOf(pgdAgain.id)).toBe(customers[1]!.id);
+  });
+
   it("numbers a Pagedangan change request CR-PGD-…, and the database refuses a Gading Serpong number on it", async () => {
     const pgd = await request(PGD);
     expect(pgd.code).toMatch(/^CR-PGD-/);
@@ -357,7 +398,7 @@ describe("intake", () => {
       }),
     );
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: s } })).storeId,
+      (await db.unit.findFirstOrThrow({ where: { serial: s } })).storeId,
     ).toBe(PGD);
 
     const other = serial();

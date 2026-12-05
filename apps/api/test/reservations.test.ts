@@ -224,7 +224,9 @@ describe("POST /api/reservations", () => {
     const res = await post("/", newHold(["RSV0"]));
     expect(res.status).toBe(201);
 
-    const unit = await db.unit.findUniqueOrThrow({ where: { serial: "RSV0" } });
+    const unit = await db.unit.findUniqueOrThrow({
+      where: { storeId_serial: { storeId: "main", serial: "RSV0" } },
+    });
     expect(unit.status).toBe("DIRESERVASI");
 
     const ev = await db.unitEvent.findFirstOrThrow({
@@ -313,7 +315,7 @@ describe("POST /api/reservations", () => {
       // Nothing was written: the whole hold is one transaction.
       expect(await db.reservation.count()).toBe(0);
       const unit = await db.unit.findUniqueOrThrow({
-        where: { serial: "RSV0" },
+        where: { storeId_serial: { storeId: "main", serial: "RSV0" } },
       });
       expect(unit.status).toBe("TERSEDIA");
     });
@@ -395,10 +397,18 @@ describe("releasing", () => {
     expect(res.body.reservation.status).toBe("TERJADWAL");
 
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: "RSV0" } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "RSV0" } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: "RSV1" } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "RSV1" } },
+        })
+      ).status,
     ).toBe("DIRESERVASI");
   });
 
@@ -469,10 +479,18 @@ describe("releasing", () => {
     expect(res.status).toBe(200);
     // The sold one stayed sold; the other went back to stock.
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: "RSV0" } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "RSV0" } },
+        })
+      ).status,
     ).toBe("TERJUAL");
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: "RSV1" } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "RSV1" } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
     // Something on it sold, so the hold reads collected rather than cancelled.
     expect(res.body.reservation.status).toBe("SELESAI");
@@ -503,7 +521,11 @@ describe("releasing", () => {
 
     // And it certainly must not release the other customer's machine.
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: "RSV0" } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "RSV0" } },
+        })
+      ).status,
     ).toBe("DIRESERVASI");
     const holder = await db.reservation.findUniqueOrThrow({
       where: { id: second.body.reservation.id },
@@ -606,7 +628,9 @@ describe("a bot visit and the counter", () => {
     expect(row.code).toBe(booked["code"]);
     expect(row.items).toEqual([]);
 
-    const unit = await db.unit.findUniqueOrThrow({ where: { serial: "RSV0" } });
+    const unit = await db.unit.findUniqueOrThrow({
+      where: { storeId_serial: { storeId: "main", serial: "RSV0" } },
+    });
     expect(unit.status).toBe("TERSEDIA");
   });
 

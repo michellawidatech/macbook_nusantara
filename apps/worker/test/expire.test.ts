@@ -201,7 +201,9 @@ describe("a hold that has run out", () => {
     const result = await sweep();
 
     expect(result).toEqual({ expired: 1, released: 1, dpExpired: 0 });
-    const unit = await db.unit.findUniqueOrThrow({ where: { serial: "EXP1" } });
+    const unit = await db.unit.findUniqueOrThrow({
+      where: { storeId_serial: { storeId: "main", serial: "EXP1" } },
+    });
     expect(unit.status).toBe("TERSEDIA");
     expect((await db.reservation.findFirstOrThrow()).status).toBe("BATAL");
   });
@@ -234,7 +236,11 @@ describe("a hold that has run out", () => {
 
     expect(await sweep()).toEqual({ expired: 0, released: 0, dpExpired: 0 });
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: "EXP1" } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "EXP1" } },
+        })
+      ).status,
     ).toBe("DIRESERVASI");
   });
 
@@ -279,7 +285,11 @@ describe("whose booking it is", () => {
     expect(await sweep()).toEqual({ expired: 0, released: 0, dpExpired: 0 });
     expect((await db.reservation.findFirstOrThrow()).status).toBe("TERJADWAL");
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: "EXP1" } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "EXP1" } },
+        })
+      ).status,
     ).toBe("DIRESERVASI");
   });
 

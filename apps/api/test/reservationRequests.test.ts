@@ -257,8 +257,11 @@ describe("approving a request", () => {
     expect(r.payments).toHaveLength(0);
     // Without a DP nothing is held: the unit stays on sale.
     expect(
-      (await owner.unit.findUniqueOrThrow({ where: { serial: "SREQ1" } }))
-        .status,
+      (
+        await owner.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "SREQ1" } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
     expect(
       await owner.reservationProposal.findUniqueOrThrow({
@@ -324,8 +327,11 @@ describe("approving a request", () => {
     });
     expect(r.payments[0]!.method.code).toBe("TRANSFER");
     expect(
-      (await owner.unit.findUniqueOrThrow({ where: { serial: "SREQ1" } }))
-        .status,
+      (
+        await owner.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "SREQ1" } },
+        })
+      ).status,
     ).toBe("DIRESERVASI");
     expect(
       await owner.unitEvent.count({
@@ -456,7 +462,7 @@ describe("approving a request", () => {
       },
     });
     const unit = await owner.unit.findUniqueOrThrow({
-      where: { serial: "SREQ1" },
+      where: { storeId_serial: { storeId: "main", serial: "SREQ1" } },
     });
     const now = new Date();
     const p = await owner.reservationProposal.create({

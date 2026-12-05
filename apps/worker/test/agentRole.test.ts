@@ -396,8 +396,11 @@ describe("the worker as nusantara_agent", () => {
     expect(booked.ok).toBe(true);
     // A visit: the unit never left the shelf.
     expect(
-      (await owner.unit.findUniqueOrThrow({ where: { serial: "SERX" } }))
-        .status,
+      (
+        await owner.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "SERX" } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
 
     const result = await expirePass({
@@ -441,8 +444,11 @@ describe("the worker as nusantara_agent", () => {
     // Nothing was booked and nothing held: a person approves it.
     expect(await owner.reservation.count()).toBe(0);
     expect(
-      (await owner.unit.findUniqueOrThrow({ where: { serial: "SERX" } }))
-        .status,
+      (
+        await owner.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "SERX" } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
     const request = await owner.reservationProposal.findUniqueOrThrow({
       where: { id: filed.requestId! },
@@ -1208,8 +1214,11 @@ describe("selling, as nusantara_agent (2026-10-27)", () => {
       ).status,
     ).toBe("BATAL");
     expect(
-      (await owner.unit.findUniqueOrThrow({ where: { serial: "SERX" } }))
-        .status,
+      (
+        await owner.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "SERX" } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
   });
 
@@ -1707,7 +1716,9 @@ describe("a DP hold, as nusantara_agent (2026-10-27)", () => {
 
     const r = await expire(new Date(HELD_UNTIL.getTime() + 60_000));
     expect(r).toMatchObject({ dpExpired: 1, released: 1 });
-    const unit = await owner.unit.findUnique({ where: { serial: "PGDX" } });
+    const unit = await owner.unit.findUnique({
+      where: { storeId_serial: { storeId: "store2", serial: "PGDX" } },
+    });
     expect(unit?.status).toBe("TERSEDIA");
     expect(await owner.chatAction.count()).toBe(0);
     // Announced to Pagedangan's tills alone.
@@ -1742,8 +1753,11 @@ describe("a DP hold, as nusantara_agent (2026-10-27)", () => {
     const after = new Date(HELD_UNTIL.getTime() + 3_600_000);
     expect(await expire(after)).toMatchObject({ dpExpired: 1, released: 1 });
     expect(
-      (await owner.unit.findUniqueOrThrow({ where: { serial: "SERX" } }))
-        .status,
+      (
+        await owner.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "SERX" } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
     // The hold stays open, waiting on the refund / keep decision…
     expect(

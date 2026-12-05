@@ -217,7 +217,7 @@ describe("booking a visit", () => {
     const [serial] = await seedShop(1);
     await book({ when: TOMORROW_3PM, serials: serial });
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: serial! },
+      where: { storeId_serial: { storeId: "main", serial: serial! } },
     });
     expect(unit.status).toBe("TERSEDIA");
     expect(await db.unitEvent.count({ where: { type: "DIRESERVASI" } })).toBe(
@@ -394,7 +394,11 @@ describe("what it refuses", () => {
     )) as Record<string, unknown>;
     expect(out).toMatchObject({ error: "Unknown tool create_reservation." });
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: serial! } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: serial! } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
   });
 });
@@ -452,7 +456,11 @@ describe("cancelling and moving", () => {
     const out = await cancel({});
     expect(out).toMatchObject({ ok: true, released: 1 });
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: serial! } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: serial! } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
   });
 

@@ -276,8 +276,8 @@ async function renameUnit(
   // An archived serial is moved aside (`~ARSIP~`), so any row under `to` is
   // a live unit and the correction would merge two units. A serial names one
   // unit per store: the other store's machine of that serial is its own.
-  const taken = await tx.unit.findFirst({
-    where: { serial: to, storeId: ctx.store },
+  const taken = await tx.unit.findUnique({
+    where: { storeId_serial: { storeId: ctx.store, serial: to } },
     select: { id: true },
   });
   if (taken !== null) {
@@ -457,7 +457,7 @@ export const units: Adapter<"units"> = {
         ctx.rememberUnit(n.serial, unitId);
       } else {
         const updated = await tx.unit.update({
-          where: { serial: n.serial, storeId: ctx.store },
+          where: { storeId_serial: { storeId: ctx.store, serial: n.serial } },
           data: { ...data, version: { increment: 1 } },
           select: { id: true },
         });
