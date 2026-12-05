@@ -138,7 +138,7 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit) {
 
 vi.mock("../src/lib/session.js", async (original) => ({
   ...(await original<typeof import("../src/lib/session.js")>()),
-  useSession: () => ({ data: { role: "STAFF" } }),
+  useSession: () => ({ data: { role: "ADMIN" } }),
 }));
 
 const { CommentsPanel } =

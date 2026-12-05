@@ -818,6 +818,100 @@ describe("the account screen, per store", () => {
   });
 });
 
+/**
+ * The till's salesperson picker is the store's accounts (2026-12-04), so an
+ * open till must hear of every account change that moves it — through the
+ * change feed, the way it hears of any other row.
+ */
+describe("an open till's salesperson picker", () => {
+  type Delta = {
+    cursor: string;
+    rows: { salesmen?: Array<{ id: string; name: string; active: boolean }> };
+    removed: { salesmen?: string[] };
+  };
+  async function since(cookie: string, cursor: string): Promise<Delta> {
+    const res = await request(app)
+      .get(`/api/store/changes?after=${cursor}`)
+      .set("Cookie", cookie);
+    expect([res.status, res.body]).toEqual([200, expect.anything()]);
+    return res.body as Delta;
+  }
+  async function cursorOf(cookie: string): Promise<string> {
+    return (await since(cookie, "0")).cursor;
+  }
+
+  it("hears of a person added, renamed, switched off, or taken out of the store", async () => {
+    const gs = await login("ersen");
+    const pgd = await loginIn("store2", "widatech");
+
+    // Added to Gading Serpong.
+    let at = await cursorOf(gs);
+    const made = await request(app)
+      .post("/api/staff")
+      .set("Cookie", gs)
+      .send({ username: "mila", name: "Mila", role: "ADMIN" })
+      .expect(201);
+    const mila = made.body.account.id as string;
+    let delta = await since(gs, at);
+    expect(delta.rows.salesmen).toEqual([
+      { id: mila, name: "Mila", active: true },
+    ]);
+
+    // Renamed.
+    at = delta.cursor;
+    await request(app)
+      .patch("/api/staff/s_hardi")
+      .set("Cookie", gs)
+      .send({ name: "Hardi S." })
+      .expect(200);
+    delta = await since(gs, at);
+    expect(delta.rows.salesmen).toEqual([
+      { id: "s_hardi", name: "Hardi S.", active: true },
+    ]);
+
+    // Switched off: gone from the picker.
+    at = delta.cursor;
+    await request(app)
+      .patch("/api/staff/s_hardi")
+      .set("Cookie", gs)
+      .send({ active: false })
+      .expect(200);
+    delta = await since(gs, at);
+    expect(delta.removed.salesmen).toEqual(["s_hardi"]);
+
+    // Added to Pagedangan, then taken out of it again.
+    at = await cursorOf(pgd);
+    await request(app)
+      .put("/api/staff/s_ririn/access")
+      .set("Cookie", pgd)
+      .send({ role: "ADMIN", canApprove: false, canViewFinance: false })
+      .expect(200);
+    delta = await since(pgd, at);
+    expect(delta.rows.salesmen).toEqual([
+      { id: "s_ririn", name: "Ririn", active: true },
+    ]);
+    at = delta.cursor;
+    await request(app)
+      .delete("/api/staff/s_ririn/access")
+      .set("Cookie", pgd)
+      .expect(200);
+    delta = await since(pgd, at);
+    expect(delta.removed.salesmen).toEqual(["s_ririn"]);
+
+    // Made a superadmin from Gading Serpong: Pagedangan's till hears too.
+    at = await cursorOf(pgd);
+    await request(app)
+      .put(`/api/staff/${mila}/access`)
+      .set("Cookie", gs)
+      .send({ role: "SUPERADMIN", canApprove: false, canViewFinance: false })
+      .expect(200);
+    delta = await since(pgd, at);
+    expect(delta.rows.salesmen).toEqual([
+      { id: mila, name: "Mila", active: true },
+    ]);
+  });
+});
+
 describe("the staff command", () => {
   const stdin = (pw: string) => async () => pw;
 

@@ -345,7 +345,7 @@ describe("the account menu", () => {
     id: "s1",
     username: "widatech",
     name: "Widatech",
-    role: "OWNER",
+    role: "SUPERADMIN",
     canApprove: true,
     canViewFinance: true,
     canViewAudit,

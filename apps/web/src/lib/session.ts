@@ -30,7 +30,13 @@ export interface Staff {
   readonly id: string;
   readonly username: string;
   readonly name: string;
-  readonly role: "OWNER" | "STAFF";
+  /**
+   * The role in the CURRENT store (2026-12-04, one database, two stores): a
+   * SUPERADMIN has every store, the Master settings and every account; an
+   * ADMIN runs their store. Ask `isSuperadmin`, not the string.
+   */
+  readonly role: "SUPERADMIN" | "ADMIN";
+  /** Per store, per person, like Finance — this store's switch. */
   readonly canApprove: boolean;
   /**
    * May open Financial & Report (owner ask 2026-10-16: "only Ersen and
@@ -54,10 +60,19 @@ export interface Staff {
   readonly store?: StoreRef;
   /** Every store this account may open here. More than one: a dropdown. */
   readonly stores?: readonly StoreRef[];
-  /** May change who may open which store — Ersen and Widatech (2026-12-04). */
-  readonly canManageStores?: boolean;
   /** Client-side only: this tab was loaded for another store than the session is on now. */
   readonly storeMoved?: boolean;
+}
+
+/**
+ * Master settings, account management, the chatbot's settings and clearing
+ * Activity are a superadmin's (2026-12-04). The API checks again on every
+ * write; this only decides what is drawn.
+ */
+export function isSuperadmin(
+  staff: Pick<Staff, "role"> | null | undefined,
+): boolean {
+  return staff?.role === "SUPERADMIN";
 }
 
 export interface StoreRef {
@@ -111,7 +126,24 @@ export function hasChatbot(staff: { readonly chatbot?: boolean }): boolean {
 
 export const sessionKey = ["auth", "me"] as const;
 
+/**
+ * What the gate shows when the session check is the request that hears the
+ * store moved and nothing is known about the account yet: enough of a `Staff`
+ * for the other-store screen, which needs none of it.
+ */
+const MOVED_UNKNOWN: Staff = {
+  id: "",
+  username: "",
+  name: "",
+  role: "ADMIN",
+  canApprove: false,
+  canViewFinance: false,
+  mustChangePassword: false,
+  storeMoved: true,
+};
+
 export function useSession() {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: sessionKey,
     queryFn: async () => {
@@ -122,6 +154,17 @@ export function useSession() {
         // Not signed in is an answer, not a failure: it must not retry or
         // surface as an error screen.
         if (e instanceof ApiRequestError && e.status === 401) return null;
+        // The store this session was in is gone or another tab moved it
+        // (409 TOKO_BERUBAH, 2026-12-04): the other-store screen, which
+        // reloads — not an error, and not the sign-in form.
+        if (
+          e instanceof ApiRequestError &&
+          e.status === 409 &&
+          e.code === "TOKO_BERUBAH"
+        ) {
+          const known = qc.getQueryData<Staff | null>(sessionKey);
+          return { ...(known ?? MOVED_UNKNOWN), storeMoved: true };
+        }
         throw e;
       }
     },

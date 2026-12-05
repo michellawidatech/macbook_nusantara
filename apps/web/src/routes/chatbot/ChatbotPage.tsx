@@ -41,7 +41,7 @@ import { KnowledgePanel } from "./KnowledgePage";
 import { EvaluationPanel } from "./EvaluationPanel";
 import { BotSettings } from "./BotSettings";
 import { CommentsPanel } from "./CommentsPanel";
-import { useSession } from "../../lib/session.js";
+import { isSuperadmin, useSession } from "../../lib/session.js";
 import { useChatWaiting } from "../../hooks/useChatWaiting.js";
 
 type TabKey = "chat" | "comments" | "knowledge" | "evaluation" | "settings";
@@ -107,7 +107,7 @@ export function ChatbotPage() {
   }
   const newComments = useChatWaiting().comments;
   // Delete conversation is offered to the owner; the server checks again.
-  const isOwner = useSession().data?.role === "OWNER";
+  const isOwner = isSuperadmin(useSession().data);
 
   return (
     <PageContainer title="Chatbot" fill>

@@ -43,6 +43,7 @@ import { Router, type Request, type RequestHandler } from "express";
 import { z } from "zod";
 import {
   accessOf,
+  announcePeople,
   isServiceAccount,
   removeStoreAccess,
   setStoreAccess,
@@ -410,6 +411,13 @@ export function staffRouter(deps: StaffRouterDeps): Router {
               data: { revokedAt: now },
             });
           }
+          // A rename or a switch-off moves the till's salesperson picker in
+          // every store the person is in (setStoreAccess announces the rest).
+          await announcePeople(
+            tx,
+            id,
+            found.access.map((a) => a.store),
+          );
           // One audit row per field that actually moved, with both values —
           // neither is a secret.
           const moved = (

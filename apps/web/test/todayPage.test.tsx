@@ -31,7 +31,7 @@ const person = (over: Partial<Staff> = {}): Staff => ({
   id: "s1",
   username: "ersen",
   name: "Ersen",
-  role: "OWNER",
+  role: "SUPERADMIN",
   canApprove: true,
   canViewFinance: true,
   mustChangePassword: false,

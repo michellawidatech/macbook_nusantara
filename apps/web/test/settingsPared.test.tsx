@@ -2,7 +2,8 @@
  * Settings pared back (owner ask 2026-10-22: *"remove settings that are not
  * important. Like … supplier code"*). A supplier has no origin code any more:
  * the serial stopped carrying one on 2026-09-21 and nothing has read it
- * since, so neither place that adds or edits a supplier asks for it.
+ * since, so the Suppliers page — the one place a supplier is added since
+ * Settings lost its Suppliers item (2026-12-04) — does not ask for it.
  */
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -14,12 +15,27 @@ import { SettingsPage } from "../src/routes/settings/SettingsPage.js";
 import { SuppliersPage } from "../src/routes/suppliers/SuppliersPage.js";
 import { getDb } from "../src/mock/store.js";
 import { pressPageAction } from "./pageActions.js";
+import { sessionKey, type Staff } from "../src/lib/session.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
+/** Master items are a superadmin's (2026-12-04). */
+const SUPERADMIN: Staff = {
+  id: "s_ersen",
+  username: "ersen",
+  name: "Ersen",
+  role: "SUPERADMIN",
+  canApprove: true,
+  canViewFinance: true,
+  mustChangePassword: false,
+  store: { key: "main", name: "Gading Serpong" },
+};
+
 function wrap(node: React.ReactNode) {
+  const client = new QueryClient();
+  client.setQueryData(sessionKey, SUPERADMIN);
   return render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <AntdApp>
         <MemoryRouter>{node}</MemoryRouter>
       </AntdApp>
@@ -28,27 +44,6 @@ function wrap(node: React.ReactNode) {
 }
 
 describe("a supplier without an origin code", () => {
-  it("is added in Settings with no code box and no Code column", async () => {
-    wrap(<SettingsPage />);
-    fireEvent.click(await screen.findByRole("tab", { name: "Suppliers" }));
-    const panel = screen.getByRole("tabpanel");
-    expect(within(panel).queryByPlaceholderText("Code (AS)")).toBeNull();
-    expect(
-      within(panel).queryByRole("columnheader", { name: "Code" }),
-    ).toBeNull();
-
-    await userEvent.type(
-      within(panel).getByPlaceholderText("Supplier name"),
-      "Toko Baru Elektronik",
-    );
-    await userEvent.click(within(panel).getByRole("button", { name: "Add" }));
-    const added = getDb().suppliers.find(
-      (s) => s.name === "Toko Baru Elektronik",
-    );
-    expect(added).toBeDefined();
-    expect(added!.code).toBeUndefined();
-  });
-
   it("is added on Suppliers without being asked for one", async () => {
     wrap(<SuppliersPage />);
     pressPageAction("Add supplier");
@@ -87,17 +82,19 @@ describe("a supplier without an origin code", () => {
 describe("Settings without the settings that reach nothing", () => {
   it("keeps the listing markup and drops the marketplace fee boxes", async () => {
     wrap(<SettingsPage />);
-    fireEvent.click(await screen.findByRole("tab", { name: "Marketplace" }));
-    const panel = screen.getByRole("tabpanel");
-    expect(within(panel).getByLabelText("Listing markup")).toBeInTheDocument();
-    expect(within(panel).queryByLabelText(/ fee$/)).toBeNull();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Marketplace" }),
+    );
+    expect(await screen.findByLabelText("Listing markup")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/ fee$/)).toBeNull();
   });
 
   it("keeps the shop's contact and drops its address", async () => {
     wrap(<SettingsPage />);
-    fireEvent.click(await screen.findByRole("tab", { name: "Shop identity" }));
-    const panel = screen.getByRole("tabpanel");
-    expect(within(panel).getByLabelText("Contact")).toBeInTheDocument();
-    expect(within(panel).queryByLabelText("Address")).toBeNull();
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Shop identity" }),
+    );
+    expect(await screen.findByLabelText("Contact")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Address")).toBeNull();
   });
 });

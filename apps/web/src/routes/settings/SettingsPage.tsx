@@ -1,15 +1,15 @@
 /**
  * The reference data every other screen reads from: warehouses and their racks,
- * suppliers, the reason lists, and the channels a reservation or a customer can
- * come in through.
+ * the reason lists, and the channels a reservation or a customer can come in
+ * through — in two groups since 2026-12-04, Master (both stores, superadmins)
+ * and Store (this store's own). Suppliers have their own page.
  *
  * Nothing here is ever deleted. A warehouse that has held stock, a reason that
  * has been used, a supplier a PO points at — deleting any of them would orphan
  * history, so everything is deactivated instead and stops being offered in new
  * forms while the old records keep resolving.
  */
-import { piecesSold } from "../../lib/stock.js";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   App,
   Button,
@@ -20,28 +20,22 @@ import {
   Form,
   Input,
   InputNumber,
-  Modal,
   Segmented,
   Select,
   Switch,
-  Tabs,
+  Menu,
   Tag,
-  Tooltip,
   Typography,
 } from "antd";
-import { EditOutlined } from "@ant-design/icons";
 import { PageContainer } from "../../components/PageContainer";
 import { CategorySettings } from "./CategorySettings.js";
 import { ScannerSettings } from "./ScannerSettings.js";
-import { StaffAccountsSettings } from "./StaffAccountsSettings.js";
+import { AccountSettings } from "./AccountSettings.js";
 import { ActivitySettings } from "./ActivitySettings.js";
-import { ChangePasswordForm } from "../../components/ChangePasswordForm.js";
-import { useSession } from "../../lib/session.js";
+import { isSuperadmin, useSession } from "../../lib/session.js";
 import { DataTable } from "../../components/DataTable";
 import { ProTable } from "../../components/ProTable";
 import { useLayoutMode } from "../../layouts/useLayoutMode";
-import { fmtNone, fmtRp } from "../../lib/format.js";
-import { upsellOn } from "../../lib/pos.js";
 import { useDb, mutate, nextId } from "../../mock/store.js";
 import {
   BATTERY_GRADE_COLOR,
@@ -52,17 +46,24 @@ import {
   thresholdsFrom,
 } from "../../lib/battery.js";
 import { COLUMN, FORM_CENTRE, SPACE } from "../../theme/tokens";
-import { Link } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { DEFAULT_MARKETPLACE_MARKUP_PCT } from "../../lib/unitPrice.js";
 import { dpRule } from "../../lib/dp.js";
 import { RP_SYMBOL, moneyFormatter, moneyParser } from "../../components/money";
-import type { ReasonActivity, Supplier } from "../../mock/seed.js";
+import type { ReasonActivity } from "../../mock/seed.js";
 import { useTranslation } from "react-i18next";
 import {
   warehouseCode,
   warehouseLabel,
   warehouseLabelOf,
 } from "../../lib/warehouses.js";
+
+/** One entry of the Settings list. */
+interface SettingsItem {
+  readonly key: string;
+  readonly label: string;
+  readonly content: ReactNode;
+}
 
 const REASON_ACTIVITIES: {
   value: ReasonActivity;
@@ -93,41 +94,18 @@ export function SettingsPage() {
   const me = useSession().data ?? null;
   const { message, modal } = App.useApp();
   const { compact } = useLayoutMode();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [whForm] = Form.useForm<{ name: string; code?: string }>();
   const [rackForm] = Form.useForm<{ warehouseId: string; name: string }>();
-  const [supForm] = Form.useForm<{
-    name: string;
-    phone?: string;
-    address?: string;
-  }>();
   const [reasonForm] = Form.useForm<{ label: string }>();
   const [rsvForm] = Form.useForm<{ name: string }>();
   const [refForm] = Form.useForm<{ name: string }>();
-  const [smForm] = Form.useForm<{ name: string }>();
   const [shopForm] = Form.useForm<{
     shopName: string;
     shopTagline: string;
     shopContact: string;
   }>();
   const [activity, setActivity] = useState<ReasonActivity>("ADJUSTMENT");
-  /**
-   * The supplier open in the edit dialog, or null when it is closed.
-   *
-   * Suppliers get a dialog where every other list on this page gets an inline
-   * rename, and the difference is how many fields a row has. A warehouse or a
-   * salesperson IS its name, so antd's `Typography.Text editable` — a pencil
-   * beside the word — is exactly right. A supplier has three editable fields,
-   * which the same treatment turned into three pencils on one row: three
-   * separate edits, three separate saves, and no way to tell at a glance which
-   * pencil belonged to which value (owner report 2026-08-26). One button per
-   * row, one dialog, one save.
-   */
-  const [editingSupplier, setEditingSupplier] = useState<Supplier | null>(null);
-  const [supEditForm] = Form.useForm<{
-    name: string;
-    phone?: string;
-    address?: string;
-  }>();
 
   const unitsIn = (warehouseId: string) =>
     db.units.filter(
@@ -421,288 +399,6 @@ export function SettingsPage() {
     </Flex>
   );
 
-  /**
-   * Opens the dialog on a supplier.
-   *
-   * Deliberately does NOT call `setFieldsValue`: the Modal below is
-   * `destroyOnHidden`, so its Form does not exist yet at this point and
-   * rc-field-form warns that the instance is "not connected to any Form
-   * element". The dialog seeds itself from `initialValues` on mount instead,
-   * which is the supported pairing with a destroyed-on-close Modal.
-   */
-  const openSupplierEdit = (supplier: Supplier) => setEditingSupplier(supplier);
-
-  /**
-   * Saves all three fields at once.
-   *
-   * Only reached once `validateFields` passes, and the duplicate-name rule is
-   * one of those validators — see the dialog. That matters for more than
-   * tidiness: a check done HERE could only refuse with a toast, and because
-   * antd closes a Modal whose `onOk` resolves, the refusal would take the
-   * half-typed name down with it. As a field rule it rejects the validation,
-   * so the dialog stays open and the reason renders under the input that
-   * caused it.
-   */
-  const saveSupplierEdit = () =>
-    supEditForm.validateFields().then((v) => {
-      const target = editingSupplier!;
-      mutate((d) => {
-        const row = d.suppliers.find((x) => x.id === target.id)!;
-        row.name = v.name.trim();
-        // An emptied optional field goes back to absent rather than being
-        // stored as "", so "None" keeps meaning "nobody filled this in".
-        row.phone = v.phone?.trim() || undefined;
-        row.address = v.address?.trim() || undefined;
-      });
-      setEditingSupplier(null);
-      message.success(t("settings.supplierSaved", "Supplier updated."));
-    });
-
-  /**
-   * What antd's `onOk` is handed.
-   *
-   * `saveSupplierEdit` rejects when a field rule fails — that is how the dialog
-   * is kept open — and antd does not catch it, so a duplicate name printed
-   * "Uncaught (in promise)" in the console every time. Swallowing it here is
-   * right rather than lazy: `validateFields` has already painted the offending
-   * field with its reason, so there is nothing left to report.
-   */
-  const onSupplierOk = () => saveSupplierEdit().catch(() => undefined);
-
-  const suppliers = (
-    <Card
-      title={t("settings.suppliers", "Suppliers")}
-      /*
-       * The money moved out on 2026-09-08 (owner ask). What is left here is
-       * the address book — a name, a phone, a code — which is genuinely a
-       * setting: it changes once a year. What the shop OWES a supplier, and
-       * which invoice a deposit settles, is checked before every transfer, and
-       * a screen you visit annually is the wrong place for it.
-       */
-      extra={
-        <Link to="/suppliers">
-          {t("settings.supplierAccounts", "Invoices, deposits & what we owe")}
-        </Link>
-      }
-    >
-      <Form
-        form={supForm}
-        layout={compact ? "vertical" : "inline"}
-        className="responsive-controls"
-        style={{ marginBottom: 16, rowGap: 12 }}
-        onFinish={(v) => {
-          if (
-            db.suppliers.some(
-              (s) => s.name.toLowerCase() === v.name.trim().toLowerCase(),
-            )
-          ) {
-            return void message.warning(
-              "A supplier with that name already exists.",
-            );
-          }
-          mutate((d) => {
-            d.suppliers.push({
-              id: nextId("sup"),
-              name: v.name.trim(),
-              phone: v.phone?.trim() || undefined,
-              address: v.address?.trim() || undefined,
-            });
-          });
-          supForm.resetFields();
-          message.success("Supplier added.");
-        }}
-      >
-        <Form.Item
-          name="name"
-          label={compact ? "Supplier name" : undefined}
-          rules={[{ required: true, message: t("form.nameIt", "Name it") }]}
-        >
-          <Input
-            placeholder={t("settings.supplierName", "Supplier name")}
-            style={{ width: 240 }}
-          />
-        </Form.Item>
-        <Form.Item
-          name="phone"
-          label={compact ? "Phone (optional)" : undefined}
-        >
-          <Input
-            placeholder={t("settings.phoneOptional", "Phone (optional)")}
-            style={{ width: 200 }}
-          />
-        </Form.Item>
-        <Form.Item
-          name="address"
-          label={compact ? "Address (optional)" : undefined}
-        >
-          <Input
-            placeholder={t("settings.addressOptional", "Address (optional)")}
-            style={{ width: 280 }}
-          />
-        </Form.Item>
-        <Button type="primary" htmlType="submit">
-          {t("settings.add", "Add")}
-        </Button>
-      </Form>
-      <ProTable
-        persistKey="settings.suppliers"
-        rowKey="id"
-        dataSource={db.suppliers}
-        searchPlaceholder={t(
-          "settings.searchSupplierPhoneOrAddress",
-          "Search supplier, phone or address",
-        )}
-        columns={[
-          {
-            title: t("settings.supplier", "Supplier"),
-            key: "name",
-            searchable: true,
-            sortValue: (s) => s.name,
-            render: (_, s) => <Typography.Text>{s.name}</Typography.Text>,
-          },
-          {
-            title: t("settings.phone", "Phone"),
-            key: "phone",
-            searchable: true,
-            sortValue: (s) => s.phone ?? "",
-            // Plain text now, and the muted "None" is the only thing left of
-            // the old inline editor: an unset optional field should still read
-            // as "nobody filled this in" rather than as data.
-            render: (_, s) => (
-              <Typography.Text type={s.phone ? undefined : "secondary"}>
-                {s.phone ?? fmtNone()}
-              </Typography.Text>
-            ),
-          },
-          {
-            title: t("settings.address", "Address"),
-            key: "address",
-            searchable: true,
-            sortValue: (s) => s.address ?? "",
-            render: (_, s) => (
-              <Typography.Text type={s.address ? undefined : "secondary"}>
-                {s.address ?? fmtNone()}
-              </Typography.Text>
-            ),
-          },
-          {
-            title: t("settings.purchaseOrders", "Purchase orders"),
-            key: "pos",
-            sortValue: (s) =>
-              db.pos.filter((p) => p.supplierId === s.id).length,
-            render: (_, s) =>
-              db.pos.filter((p) => p.supplierId === s.id).length,
-          },
-          {
-            title: t("settings.openReturns", "Open returns"),
-            key: "returns",
-            sortValue: (s) =>
-              db.returns.filter((r) => r.supplierId === s.id).length,
-            render: (_, s) => {
-              const n = db.returns.filter((r) => r.supplierId === s.id).length;
-              return n > 0 ? <Tag color="orange">{n}</Tag> : 0;
-            },
-          },
-          {
-            // Blank title — this codebase's convention for an actions column,
-            // and what `DataTable` looks for when it drops the column to the
-            // foot of a card on a phone.
-            title: "",
-            key: "actions",
-            width: COLUMN.actions,
-            render: (_, s) => (
-              <Tooltip title={t("settings.editSupplier", "Edit supplier")}>
-                <Button
-                  type="text"
-                  icon={<EditOutlined />}
-                  aria-label={t("settings.editSupplierAria", "Edit {{name}}", {
-                    name: s.name,
-                  })}
-                  onClick={() => openSupplierEdit(s)}
-                />
-              </Tooltip>
-            ),
-          },
-        ]}
-      />
-
-      <Modal
-        open={editingSupplier !== null}
-        title={t("settings.editSupplier", "Edit supplier")}
-        okText={t("settings.save", "Save")}
-        onCancel={() => setEditingSupplier(null)}
-        onOk={onSupplierOk}
-        // Rebuilt per supplier rather than kept alive: the form is seeded in
-        // `openSupplierEdit`, and a retained instance would show the previous
-        // row's values for the frame before that lands.
-        destroyOnHidden
-      >
-        <Form
-          form={supEditForm}
-          layout="vertical"
-          // Seeded here rather than by `setFieldsValue`, because
-          // `destroyOnHidden` means this Form mounts fresh for each supplier —
-          // see `openSupplierEdit`.
-          initialValues={{
-            name: editingSupplier?.name ?? "",
-            phone: editingSupplier?.phone ?? "",
-            address: editingSupplier?.address ?? "",
-          }}
-        >
-          <Form.Item
-            name="name"
-            label={t("settings.supplierName", "Supplier name")}
-            rules={[
-              {
-                required: true,
-                whitespace: true,
-                message: t("settings.nameIt", "Name it"),
-              },
-              {
-                // The same uniqueness rule the Add form applies, minus the row
-                // being edited — without that exclusion, saving a supplier
-                // without touching its name would refuse on the grounds that
-                // it already exists.
-                validator: (_, value: string | undefined) => {
-                  const clean = (value ?? "").trim().toLowerCase();
-                  const clash = db.suppliers.some(
-                    (x) =>
-                      x.id !== editingSupplier?.id &&
-                      x.name.toLowerCase() === clean,
-                  );
-                  return clash
-                    ? Promise.reject(
-                        new Error(
-                          t(
-                            "settings.supplierExists",
-                            "A supplier with that name already exists.",
-                          ),
-                        ),
-                      )
-                    : Promise.resolve();
-                },
-              },
-            ]}
-          >
-            <Input />
-          </Form.Item>
-          <Form.Item
-            name="phone"
-            label={t("settings.phoneOptional", "Phone (optional)")}
-          >
-            <Input />
-          </Form.Item>
-          <Form.Item
-            name="address"
-            label={t("settings.addressOptional", "Address (optional)")}
-          >
-            <Input />
-          </Form.Item>
-        </Form>
-      </Modal>
-    </Card>
-  );
-
   const current = REASON_ACTIVITIES.find((a) => a.value === activity)!;
   const rows = db.reasons.filter((r) => r.activity === activity);
 
@@ -976,221 +672,6 @@ export function SettingsPage() {
   );
 
   /**
-   * Per-salesperson totals.
-   *
-   * Deliberately three plain numbers rather than a dashboard: this is the list
-   * that OWNS the salesperson, and the point of showing sales beside each name
-   * is so nobody switches off a person who has half the quarter's revenue
-   * attached to them. The real KPI screen, when it arrives, reads the same
-   * `salesmanId` this list writes.
-   */
-  const salesStats = (id: string) => {
-    const orders = db.orders.filter((o) => o.salesmanId === id);
-    return {
-      orders: orders.length,
-      units: orders.reduce((t, o) => t + piecesSold(o), 0),
-      revenue: orders.reduce((t, o) => t + o.total, 0),
-      upsell: orders.reduce((t, o) => t + upsellOn(o), 0),
-    };
-  };
-
-  const salespeople = (
-    <Card title={t("settings.salespeople", "Salespeople")}>
-      <Form
-        form={smForm}
-        layout={compact ? "vertical" : "inline"}
-        className="responsive-controls"
-        style={{ marginBottom: 16 }}
-        onFinish={(v) => {
-          const clean = v.name.trim();
-          if (
-            db.salesmen.some(
-              (x) => x.name.toLowerCase() === clean.toLowerCase(),
-            )
-          ) {
-            return void message.warning(
-              "Somebody with that name is already on the list.",
-            );
-          }
-          mutate((d) => {
-            d.salesmen.push({ id: nextId("sm"), name: clean, active: true });
-          });
-          smForm.resetFields();
-          message.success(`${clean} added.`);
-        }}
-      >
-        <Form.Item
-          name="name"
-          rules={[{ required: true, message: t("form.nameThem", "Name them") }]}
-        >
-          <Input
-            placeholder={t("settings.fullName", "Full name")}
-            style={{ width: 260 }}
-          />
-        </Form.Item>
-        <Button type="primary" htmlType="submit">
-          {t("settings.add", "Add")}
-        </Button>
-      </Form>
-      <ProTable
-        persistKey="settings.people"
-        rowKey="id"
-        dataSource={db.salesmen}
-        searchPlaceholder={t("settings.searchAName", "Search a name")}
-        columns={[
-          {
-            title: t("settings.name", "Name"),
-            key: "name",
-            searchable: true,
-            sortValue: (x) => x.name,
-            render: (_, x) => (
-              <Typography.Text
-                editable={{
-                  onChange: (name) => {
-                    const clean = name.trim();
-                    if (!clean || clean === x.name) return;
-                    mutate((d) => {
-                      d.salesmen.find((y) => y.id === x.id)!.name = clean;
-                    });
-                    message.success("Name updated.");
-                  },
-                  tooltip: t("settings.rename", "Rename"),
-                }}
-              >
-                {x.name}
-              </Typography.Text>
-            ),
-          },
-          {
-            title: t("settings.sales", "Sales"),
-            key: "orders",
-            align: "right",
-            sortValue: (x) => salesStats(x.id).orders,
-            render: (_, x) => salesStats(x.id).orders,
-          },
-          {
-            title: t("settings.unitsSold", "Units sold"),
-            key: "units",
-            align: "right",
-            sortValue: (x) => salesStats(x.id).units,
-            render: (_, x) => salesStats(x.id).units,
-          },
-          {
-            title: t("settings.unitSold", "Unit Sold"),
-            key: "revenue",
-            align: "right",
-            defaultSortOrder: "descend",
-            sortValue: (x) => salesStats(x.id).revenue,
-            render: (_, x) => fmtRp(salesStats(x.id).revenue),
-          },
-          {
-            /*
-             * What they sold ABOVE the asking price (owner ask 2026-09-01).
-             *
-             * Revenue beside it says how much passed through their hands, and
-             * that is mostly a fact about who was on shift when an expensive
-             * machine sold. This is the part the salesperson actually did: the
-             * shop asked X, they got X plus, and the difference is theirs.
-             *
-             * A sale that went out UNDER the list price does not subtract from
-             * it — that is a bargain, and it lives on the sale's own record.
-             * Netting the two would let one haggled machine erase a month of
-             * upselling, which is not what the figure is for.
-             */
-            title: t("settings.upsell", "Upsell"),
-            key: "upsell",
-            align: "right",
-            sortValue: (x) => salesStats(x.id).upsell,
-            render: (_, x) => {
-              const { upsell } = salesStats(x.id);
-              return upsell > 0 ? (
-                <Typography.Text type="success">
-                  {fmtRp(upsell)}
-                </Typography.Text>
-              ) : (
-                fmtRp(0)
-              );
-            },
-          },
-          {
-            title: t("settings.active", "Active"),
-            key: "active",
-            width: 90,
-            render: (_, x) => (
-              <Switch
-                size="small"
-                checked={x.active}
-                aria-label={`${x.active ? "Switch off" : "Switch on"} ${x.name}`}
-                onChange={(on) => {
-                  const { orders } = salesStats(x.id);
-                  if (!on && orders > 0) {
-                    return void modal.confirm({
-                      title: `Switch off ${x.name}?`,
-                      content: `${orders} sale(s) are credited to them. Those stay exactly as they are — the name just stops being offered on new sales.`,
-                      onOk: () =>
-                        mutate((d) => {
-                          d.salesmen.find((y) => y.id === x.id)!.active = false;
-                        }),
-                    });
-                  }
-                  mutate((d) => {
-                    d.salesmen.find((y) => y.id === x.id)!.active = on;
-                  });
-                }}
-              />
-            ),
-          },
-        ]}
-      />
-    </Card>
-  );
-
-  const account = (
-    <Flex vertical gap={SPACE.lg}>
-      <Card title={t("settings.myAccount", "My account")}>
-        <Form layout="vertical" style={{ ...FORM_CENTRE, maxWidth: 420 }}>
-          <Form.Item
-            label={t("settings.defaultWarehouse", "Default warehouse")}
-            tooltip={t(
-              "settings.stockInFromThisAccount",
-              "Stock In from this account goes here",
-            )}
-          >
-            <Select
-              value={db.myWarehouseId}
-              options={db.warehouses
-                .filter((w) => w.active)
-                .map((w) => ({ value: w.id, label: warehouseLabel(w) }))}
-              onChange={(v) =>
-                mutate((d) => {
-                  d.myWarehouseId = v;
-                })
-              }
-            />
-          </Form.Item>
-        </Form>
-      </Card>
-      {me !== null && (
-        <Card title={t("settings.changePassword", "Change password")}>
-          <div style={{ ...FORM_CENTRE, maxWidth: 420 }}>
-            <ChangePasswordForm
-              username={me.username}
-              onChanged={() =>
-                message.success(
-                  t(
-                    "settings.passwordChanged",
-                    "Password changed. Every other device signed in as you has been signed out.",
-                  ),
-                )
-              }
-            />
-          </div>
-        </Card>
-      )}
-    </Flex>
-  );
-
-  /**
    * Battery bands, for both eras (owner ask 2026-09-08).
    *
    * Two numbers per era, not three ranges — the owner's original bands
@@ -1404,7 +885,7 @@ export function SettingsPage() {
    */
   const dpCard = (() => {
     const rule = dpRule(db.settings);
-    const ownerOnly = me?.role !== "OWNER";
+    const ownerOnly = !isSuperadmin(me);
     return (
       <Card title={t("settings.dpTitle", "DP to hold a unit")}>
         <Flex vertical gap={SPACE.lg}>
@@ -1546,99 +1027,144 @@ export function SettingsPage() {
     </Card>
   );
 
+  /**
+   * Two groups in one vertical list (2026-12-04, one database, two stores;
+   * owner: *"separate first with a 2 layer vertical list"*). **Master** is
+   * shared by both stores and a superadmin's alone — an admin is not shown
+   * it, and the API refuses its writes from anybody else. **Store** is this
+   * store's, for its admins and the superadmins.
+   *
+   * ⚠️ Grading configuration stays hidden (owner ask 2026-09-20: *"make the
+   * grading configuration disabled for now"*). `GradingSettings` is still on
+   * disk and still tested; switching it back on is one item in Master.
+   *
+   * Suppliers left Settings for their own page, and Salespeople and Staff
+   * accounts became the one Account item (2026-12-04).
+   */
+  const superadmin = isSuperadmin(me);
+  const master: SettingsItem[] = superadmin
+    ? [
+        {
+          key: "bat",
+          label: t("settings.tabBattery", "Battery bands"),
+          content: battery,
+        },
+        {
+          key: "mkt",
+          label: t("settings.tabMarketplace", "Marketplace"),
+          content: marketplace,
+        },
+        { key: "dp", label: t("settings.tabDp", "DP"), content: dpCard },
+        {
+          key: "cat",
+          label: t("settings.tabCategories", "Product categories"),
+          content: <CategorySettings />,
+        },
+        {
+          key: "rsn",
+          label: t("settings.tabReasons", "Reasons"),
+          content: reasons,
+        },
+        {
+          key: "src",
+          label: t("settings.tabChannels", "Channels"),
+          content: sources,
+        },
+      ]
+    : [];
+  const own: SettingsItem[] = [
+    {
+      key: "wh",
+      label: t("settings.tabWarehouses", "Warehouses & locations"),
+      content: warehouses,
+    },
+    {
+      key: "shop",
+      label: t("settings.tabShop", "Shop identity"),
+      content: shopIdentity,
+    },
+    {
+      key: "acc",
+      label: t("settings.tabAccount", "Account"),
+      content: me === null ? null : <AccountSettings me={me} />,
+    },
+    {
+      // Who did what (owner ask 2026-10-22): any account reads its store's;
+      // clearing it is a superadmin's, on the server too.
+      key: "activity",
+      label: t("settings.tabActivity", "Activity"),
+      content: <ActivitySettings canClear={superadmin} />,
+    },
+    {
+      key: "scan",
+      label: t("settings.tabScanner", "Scanner"),
+      content: <ScannerSettings />,
+    },
+  ];
+  const groups = [
+    ...(master.length > 0
+      ? [
+          {
+            key: "master",
+            label: t("settings.groupMaster", "Master — both stores"),
+            items: master,
+          },
+        ]
+      : []),
+    {
+      key: "store",
+      label: t("settings.groupStore", "Store — {{store}}", {
+        store: me?.store?.name ?? "",
+      }),
+      items: own,
+    },
+  ];
+  const every = groups.flatMap((g) => g.items);
+  // The chosen item is in the address (`?item=wh`), so a reload or a link
+  // lands on it. An unknown one — or a Master item asked for by an admin —
+  // is no choice: the first item on a desktop, the list on a phone.
+  const asked = searchParams.get("item");
+  const chosen =
+    every.find((i) => i.key === asked) ?? (compact ? undefined : every[0]);
+
+  const list = (
+    <Menu
+      mode="inline"
+      selectedKeys={chosen === undefined ? [] : [chosen.key]}
+      style={{ borderInlineEnd: "none" }}
+      items={groups.map((g) => ({
+        type: "group" as const,
+        key: g.key,
+        label: g.label,
+        children: g.items.map((i) => ({ key: i.key, label: i.label })),
+      }))}
+      onClick={({ key }) => setSearchParams({ item: key })}
+    />
+  );
+
+  // A phone: the list, then the item on its own screen with a back arrow.
+  if (compact) {
+    return chosen === undefined ? (
+      <PageContainer title={t("settings.settings", "Settings")}>
+        <Card styles={{ body: { padding: SPACE.xs } }}>{list}</Card>
+      </PageContainer>
+    ) : (
+      <PageContainer title={chosen.label} backTo="/settings">
+        {chosen.content}
+      </PageContainer>
+    );
+  }
   return (
     <PageContainer title={t("settings.settings", "Settings")}>
-      <Tabs
-        items={[
-          {
-            key: "wh",
-            label: t("settings.tabWarehouses", "Warehouses & locations"),
-            children: warehouses,
-          },
-          {
-            key: "bat",
-            label: t("settings.tabBattery", "Battery bands"),
-            children: battery,
-          },
-          {
-            key: "mkt",
-            label: t("settings.tabMarketplace", "Marketplace"),
-            children: marketplace,
-          },
-          {
-            key: "shop",
-            label: t("settings.tabShop", "Shop identity"),
-            children: shopIdentity,
-          },
-          {
-            key: "dp",
-            label: t("settings.tabDp", "DP"),
-            children: dpCard,
-          },
-          {
-            key: "cat",
-            label: t("settings.tabCategories", "Product categories"),
-            children: <CategorySettings />,
-          },
-          /*
-           * ⚠️ Grading configuration is hidden (owner ask 2026-09-20: *"make
-           * the grading configuration disabled for now"*). The tab drew
-           * `GradingSettings`, which is still on disk and still tested — the
-           * criteria, the conditions and the per-grade rule table are the
-           * only place those are editable, so switching this back on is one
-           * line. Every screen that offered the checklist BUTTON lost it in
-           * the same revision; a grade is picked by hand now.
-           */
-          {
-            key: "sup",
-            label: t("settings.tabSuppliers", "Suppliers"),
-            children: suppliers,
-          },
-          {
-            key: "rsn",
-            label: t("settings.tabReasons", "Reasons"),
-            children: reasons,
-          },
-          {
-            key: "src",
-            label: t("settings.tabChannels", "Channels"),
-            children: sources,
-          },
-          {
-            key: "sm",
-            label: t("settings.tabSalespeople", "Salespeople"),
-            children: salespeople,
-          },
-          {
-            key: "acc",
-            label: t("settings.tabAccount", "Account"),
-            children: account,
-          },
-          // The owner's alone (08 §9: staff management). `/api/staff` refuses
-          // anybody else whatever this tab does.
-          ...(me?.role === "OWNER"
-            ? [
-                {
-                  key: "staff",
-                  label: t("settings.tabStaffAccounts", "Staff accounts"),
-                  children: <StaffAccountsSettings me={me} />,
-                },
-                // Who did what (owner ask 2026-10-22). `/api/kontrol/audit`
-                // is owner-only on the server too.
-                {
-                  key: "activity",
-                  label: t("settings.tabActivity", "Activity"),
-                  children: <ActivitySettings />,
-                },
-              ]
-            : []),
-          {
-            key: "scan",
-            label: t("settings.tabScanner", "Scanner"),
-            children: <ScannerSettings />,
-          },
-        ]}
-      />
+      <Flex gap={SPACE.lg} align="flex-start">
+        <Card
+          style={{ width: 260, flexShrink: 0, position: "sticky", top: 0 }}
+          styles={{ body: { padding: SPACE.xs } }}
+        >
+          {list}
+        </Card>
+        <div style={{ flex: 1, minWidth: 0 }}>{chosen?.content}</div>
+      </Flex>
     </PageContainer>
   );
 }

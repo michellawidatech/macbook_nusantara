@@ -14,8 +14,13 @@
  *
  * Who may switch Approve on (only the account named `widatech`) is a rule of
  * whoever calls these — they take no actor — and lives in the routes and CLI.
+ *
+ * The till's salesperson picker (`salesmen`) is the store's accounts, so every
+ * write here tells each store it touched (`announcePeople`): an open till
+ * then hears of the person on its next poll instead of at a reload.
  */
 import type { PrismaClient, Tx } from "./client.js";
+import { recordStoreChanges } from "./store/context.js";
 import { MAIN_STORE, STORES, type StoreKey } from "./stores.js";
 
 export type StoreRole = "SUPERADMIN" | "ADMIN";
@@ -110,6 +115,24 @@ export async function setStoreAccess(
     await tx.staffStore.deleteMany({ where: { staffId, store: { not: store } } });
   }
   await syncLegacyColumns(tx, staffId);
+  const after = await accessOf(tx, staffId);
+  await announcePeople(tx, staffId, [...before, ...after].map((a) => a.store));
+}
+
+/**
+ * Tell the open tills of `stores` that this person's place in their
+ * salesperson picker may have moved — joined, left, renamed, switched off.
+ * The feed re-projects the row, or reports it removed when it no longer
+ * projects there.
+ */
+export async function announcePeople(
+  tx: Tx,
+  staffId: string,
+  stores: Iterable<StoreKey>,
+): Promise<void> {
+  for (const store of new Set(stores)) {
+    await recordStoreChanges(tx, store, [["salesmen", staffId]]);
+  }
 }
 
 /** Take a store away from an account — never a superadmin, never the last one. */
@@ -129,6 +152,7 @@ export async function removeStoreAccess(
   }
   await tx.staffStore.delete({ where: { staffId_store: { staffId, store } } });
   await syncLegacyColumns(tx, staffId);
+  await announcePeople(tx, staffId, [store]);
 }
 
 /**

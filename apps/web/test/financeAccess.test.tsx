@@ -47,7 +47,7 @@ const staff = (canViewFinance: boolean): Staff => ({
   id: "s1",
   username: "kasir",
   name: "Kasir",
-  role: "STAFF",
+  role: "ADMIN",
   canApprove: false,
   canViewFinance,
   mustChangePassword: false,

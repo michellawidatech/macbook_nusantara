@@ -22,7 +22,7 @@
  */
 import { Col, Flex, Row } from "antd";
 import { useTranslation } from "react-i18next";
-import { useSession } from "../../lib/session.js";
+import { isSuperadmin, useSession } from "../../lib/session.js";
 import { BotSwitches } from "./BotSwitches.js";
 import { WhatsAppConnection } from "./WhatsAppConnection.js";
 import { InstagramCard } from "./InstagramCard.js";
@@ -32,7 +32,7 @@ import { NumberListCard } from "./NumberListCard.js";
 
 export function BotSettings() {
   const { t } = useTranslation();
-  const isOwner = useSession().data?.role === "OWNER";
+  const isOwner = isSuperadmin(useSession().data);
 
   return (
     <Flex vertical gap={16}>

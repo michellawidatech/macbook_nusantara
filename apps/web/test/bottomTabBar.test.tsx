@@ -22,7 +22,7 @@ const owner: Staff = {
   id: "s1",
   username: "ersen",
   name: "Ersen Tan",
-  role: "OWNER",
+  role: "SUPERADMIN",
   canApprove: false,
   canViewFinance: true,
   mustChangePassword: false,
@@ -127,7 +127,7 @@ describe("More", () => {
   it("lists the places that are not tabs, grouped as the desktop menu is", async () => {
     renderShell(owner, "/more");
     expect(await screen.findByText("Ersen Tan")).toBeInTheDocument();
-    expect(screen.getByText("Owner")).toBeInTheDocument();
+    expect(screen.getByText("Superadmin")).toBeInTheDocument();
     const stock = screen.getByRole("navigation", { name: "Stock" });
     const rows = within(stock)
       .getAllByRole("link")

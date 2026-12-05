@@ -22,7 +22,7 @@ function serve(entries: unknown[]) {
     const body = url.startsWith("/api/staff")
       ? {
           accounts: [
-            { id: "st-dina", name: "Dina", username: "dina", role: "STAFF" },
+            { id: "st-dina", name: "Dina", username: "dina", role: "ADMIN" },
           ],
         }
       : { entries, page: 1, perPage: 50, total: entries.length };
@@ -34,7 +34,7 @@ function serve(entries: unknown[]) {
   return asked;
 }
 
-function renderTab() {
+function renderTab(canClear = true) {
   return render(
     <QueryClientProvider
       client={
@@ -42,7 +42,7 @@ function renderTab() {
       }
     >
       <AntdApp>
-        <ActivitySettings />
+        <ActivitySettings canClear={canClear} />
       </AntdApp>
     </QueryClientProvider>,
   );
@@ -113,6 +113,18 @@ describe("the activity tab", () => {
     await vi.waitFor(() =>
       expect(asked.some((u) => u.includes("staffId=st-dina"))).toBe(true),
     );
+  });
+
+  it("offers the clear to a superadmin only — an admin reads the log", async () => {
+    serve([]);
+    renderTab(false);
+    // The filter row is drawn; the clear is not.
+    expect(
+      await screen.findByLabelText("Search a serial, code or id"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Clear all activity/ }),
+    ).toBeNull();
   });
 
   it("clears the whole log only after the confirm word is typed", async () => {

@@ -26,7 +26,7 @@ import {
   type BotCapabilities,
   type BotCapabilitiesState,
 } from "../../lib/chatApi.js";
-import { useSession } from "../../lib/session.js";
+import { isSuperadmin, useSession } from "../../lib/session.js";
 
 type Key = keyof BotCapabilities;
 
@@ -34,7 +34,7 @@ export function BotSwitches() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const session = useSession();
-  const isOwner = session.data?.role === "OWNER";
+  const isOwner = isSuperadmin(session.data);
   const [state, setState] = useState<BotCapabilitiesState | null>(null);
   const [saving, setSaving] = useState<Key | "instagram" | null>(null);
   /** Whether the bot answers Instagram at all (owner, 2026-12-01). */
