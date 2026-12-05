@@ -43,6 +43,22 @@ const OVERRIDES: Override[] = [
     reason: "M3 Ultra RAM is 96GB, 256GB, 512GB",
     ramByChip: { "M3 Ultra": ["96GB", "256GB", "512GB"] },
   },
+  // 3b. Apple sells the M3 Max as two chips with different memory: the
+  //     14-core (36GB, 96GB) and the 16-core (48GB, 64GB, 128GB). One "M3
+  //     Max" list offered combinations Apple never sold. AppleDB names each
+  //     row "14-core M3 Max" / "16-core M3 Max", which picks the tier.
+  ...[
+    "MacBook Pro (14-inch, M3 Pro or M3 Max, Nov 2023)",
+    "MacBook Pro (16-inch, Nov 2023)",
+  ].map((name): Override => ({
+    name,
+    reason: "M3 Max split: 14-core 36/96GB, 16-core 48/64/128GB",
+    removeChips: ["M3 Max"],
+    ramByChip: {
+      "14-core M3 Max": ["36GB", "96GB"],
+      "16-core M3 Max": ["48GB", "64GB", "128GB"],
+    },
+  })),
   // 4. Per-chip memory mapping partly inferred from Apple's page: verified,
   //    but the import screen says "check chip RAM".
   ...[
@@ -54,6 +70,11 @@ const OVERRIDES: Override[] = [
     "MacBook Air (13-inch, M3, 2024)",
     "MacBook Air (13-inch, M4, 2025)",
     "iMac (24-inch, 2023, Four ports)",
+    // One "M4 Max" list for the 14-core (36GB) and 16-core (48–128GB) chips.
+    "Mac Studio (2025)",
+    // One "M2 Max" list: 96GB only with the 38-core GPU.
+    "MacBook Pro (14-inch, 2023)",
+    "MacBook Pro (16-inch, 2023)",
   ].map((name): Override => ({
     name,
     reason: "per-chip mapping partly inferred — check chip RAM",

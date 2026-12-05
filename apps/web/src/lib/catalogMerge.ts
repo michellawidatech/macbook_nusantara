@@ -475,6 +475,8 @@ export function matchAppleDb(
     readonly releaseYear: number;
     readonly identifier: string;
     readonly chip?: string;
+    /** Apple's size, for a title that does not carry one. */
+    readonly sizeInch?: number;
   },
 ): AppleDbMatch {
   const linked = db.models.find(
@@ -483,13 +485,18 @@ export function matchAppleDb(
       (m.identifiers ?? []).includes(c.identifier),
   );
   if (linked) return { status: "LINKED", model: linked };
-  const id = modelIdentity(
+  const named = modelIdentity(
     c.chip && !modelIdentity(c.name, c.releaseYear)?.era.startsWith("M")
       ? `${c.name} ${c.chip}`
       : c.name,
     c.releaseYear,
   );
-  if (!id) return { status: "NEW" };
+  if (!named) return { status: "NEW" };
+  // "MacBook Air (M2, 2022)" names no size; Apple's data does (2026-12-05).
+  const id =
+    named.sizeInch === undefined && c.sizeInch
+      ? { ...named, sizeInch: c.sizeInch }
+      : named;
   // AppleDB's own words ("Retina", "Four Thunderbolt 3 Ports") are not the
   // shop's extras, so they are not compared: line, size and generation are.
   // One product that fits is the match; several (a Touch Bar Pro and a

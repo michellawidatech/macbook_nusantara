@@ -15,7 +15,7 @@
 import type { CatalogModel, Sku } from "../mock/seed.js";
 import type { ImportCandidate } from "./appledb.js";
 import { matchAppleDb } from "./catalogMerge.js";
-import { modelIdentity } from "./modelName.js";
+import { fullModelName, modelIdentity } from "./modelName.js";
 import { freeSkuCode, isLiveSku, sameVariant, skuCodeFor } from "./skuCode.js";
 
 /** One axis's identity, whatever a person called it. */
@@ -36,6 +36,40 @@ function combos(
       acc.flatMap((p) => a.values.map((v) => ({ ...p, [axisKey(a.name)]: v }))),
     [{}],
   );
+}
+
+/**
+ * A new product's SKU code in the shop's convention, never from Apple's title:
+ * `MacBook Air (M2, 2022)` printed `AIR ( M2 8/256` (review 2026-12-05).
+ * A Mac goes through `skuCodeFor` with its name in full (`AIR M2 8/256`); an
+ * iPad or iPhone is its title without brackets or "generation", then the
+ * variant (`IPAD MINI 6 64GB WIFI`, `IPHONE 13 PRO 256GB`).
+ */
+export function skuCodeOf(
+  c: Pick<ImportCandidate, "kind" | "name" | "releaseYear">,
+  m: Pick<CatalogModel, "axes">,
+  label: string,
+): string {
+  const axes = m.axes.map((a) => a.name);
+  if (c.kind === "mac") {
+    const identity = modelIdentity(c.name, c.releaseYear);
+    return skuCodeFor(
+      identity ? fullModelName(identity) : c.name,
+      c.releaseYear,
+      label,
+      axes,
+    );
+  }
+  const base = c.name
+    .replace(/\((\d+)(?:st|nd|rd|th) generation\)/i, "$1")
+    .replace(/(\d+(?:\.\d+)?)-inch/gi, '$1"')
+    .replace(/[(),]/g, " ");
+  const parts = label
+    .split(/\s*\/\s*/)
+    .map((v) =>
+      v === "Wi-Fi + Cellular" ? "WIFI+CELL" : v === "Wi-Fi" ? "WIFI" : v,
+    );
+  return [base, ...parts].join(" ").replace(/\s+/g, " ").trim().toUpperCase();
 }
 
 export interface ImportCounts {
@@ -61,15 +95,18 @@ export function applyAppleImport(
     missing: 0,
   };
   const taken = new Set(d.skus.map((x) => x.code));
-  const addSku = (m: CatalogModel, label: string) => {
+  /** `c` for a product this import created: its code is not its title. */
+  const addSku = (m: CatalogModel, label: string, c?: ImportCandidate) => {
     const code = freeSkuCode(
       taken,
-      skuCodeFor(
-        m.name,
-        m.releaseYear,
-        label,
-        m.axes.map((a) => a.name),
-      ),
+      c
+        ? skuCodeOf(c, m, label)
+        : skuCodeFor(
+            m.name,
+            m.releaseYear,
+            label,
+            m.axes.map((a) => a.name),
+          ),
     );
     taken.add(code);
     d.skus.push({
@@ -144,16 +181,20 @@ export function applyAppleImport(
       ...(identity
         ? {
             family: identity.family,
-            ...(identity.sizeInch ? { sizeInch: identity.sizeInch } : {}),
             ...(/^M\d/.test(identity.era) ? { chip: identity.era } : {}),
             ...(identity.extra ? { extra: identity.extra } : {}),
           }
+        : {}),
+      // Apple's size (13.6), else the title's: "MacBook Air (M2, 2022)" has
+      // none, and without it the 15-inch M2 Air linked onto this product.
+      ...((c.sizeInch ?? identity?.sizeInch)
+        ? { sizeInch: c.sizeInch ?? identity?.sizeInch }
         : {}),
     };
     d.models.push(m);
     counts.added += 1;
     for (const combo of wanted) {
-      addSku(m, m.axes.map((a) => combo[axisKey(a.name)]!).join(" / "));
+      addSku(m, m.axes.map((a) => combo[axisKey(a.name)]!).join(" / "), c);
     }
   }
   return counts;

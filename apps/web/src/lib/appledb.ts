@@ -59,6 +59,8 @@ export interface ImportCandidate {
   category: string;
   kind: DeviceKind;
   releaseYear: number;
+  /** Apple's screen size, e.g. 13.6 — Apple's title often omits it. */
+  sizeInch?: number;
   /** The first row's Apple model identifier. */
   identifier: string;
   /** Every AppleDB row folded into this candidate. */
@@ -152,12 +154,18 @@ const chipKey = (s: string) =>
 function tierFor(
   table: Readonly<Record<string, string[]>>,
   soc: string | undefined,
+  rowName: string,
 ): { values: string[]; matched: boolean } {
   const keys = Object.keys(table);
   if (keys.length === 1)
     return { values: [...table[keys[0]!]!], matched: true };
   const hit = soc ? keys.find((k) => chipKey(k) === chipKey(soc)) : undefined;
   if (hit) return { values: [...table[hit]!], matched: true };
+  // A tier AppleDB's chip alone does not name — "14-core M3 Max" — is picked
+  // when exactly one tier is spelled out in the row's own name.
+  const named = keys.filter((k) => chipKey(rowName).includes(chipKey(k)));
+  if (named.length === 1)
+    return { values: [...table[named[0]!]!], matched: true };
   return { values: union(Object.values(table)), matched: false };
 }
 
@@ -182,9 +190,15 @@ function specFor(
       .map((id) => data.entries[id])
       .filter((s): s is AppleSpec => s !== undefined);
     if (found.length === 0) continue;
-    let pool = found.filter((s) => s.year === year);
+    // A year in AppleDB's name ("Late 2014") that is not the page's year is
+    // a different model sharing the identifier — never its neighbour's page.
+    const named = /\b(19|20)\d{2}\b/.exec(rowName);
+    const eligible = named
+      ? found.filter((s) => s.year === Number(named[0]))
+      : found;
+    let pool = eligible.filter((s) => s.year === year);
     if (pool.length === 0)
-      pool = found.filter((s) => year === 0 || Math.abs(s.year - year) <= 1);
+      pool = eligible.filter((s) => year === 0 || Math.abs(s.year - year) <= 1);
     if (pool.length === 0) return null;
     if (new Set(pool.map(variantsKey)).size > 1) return null;
     return pool.find((s) => nameKey(s.name) === nameKey(rowName)) ?? pool[0]!;
@@ -302,10 +316,10 @@ function macCandidate(
   }
   const ram = spec.ram
     ? { values: [...spec.ram], matched: true }
-    : tierFor(spec.ramByChip ?? {}, d.soc);
+    : tierFor(spec.ramByChip ?? {}, d.soc, d.name);
   const ssd = spec.storage
     ? { values: [...spec.storage], matched: true }
-    : tierFor(spec.storageByChip ?? {}, d.soc);
+    : tierFor(spec.storageByChip ?? {}, d.soc, d.name);
   // One Apple page for several chips (a 14-inch M3 Pro AND M3 Max) is several
   // products for the shop: each keeps AppleDB's own, chip-specific name.
   const splitByChip =
@@ -316,6 +330,7 @@ function macCandidate(
   return {
     ...base,
     name,
+    ...(spec.sizeInch ? { sizeInch: spec.sizeInch } : {}),
     axes: [
       { name: "RAM", values: ram.values },
       { name: "SSD", values: ssd.values },
@@ -372,7 +387,13 @@ function groupCandidate(
     if (connectivity.length > 0)
       axes.push({ name: "Connectivity", values: connectivity });
   }
-  return { ...base, name: spec.name, axes, ...sourceOf(spec) };
+  return {
+    ...base,
+    name: spec.name,
+    ...(spec.sizeInch ? { sizeInch: spec.sizeInch } : {}),
+    axes,
+    ...sourceOf(spec),
+  };
 }
 
 /**

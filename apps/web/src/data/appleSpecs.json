@@ -798,7 +798,8 @@
           "8TB",
           "16TB"
         ]
-      }
+      },
+      "check": true
     },
     "mac-studio-m5-max-or-m5-ultra-2026": {
       "id": "mac-studio-m5-max-or-m5-ultra-2026",
@@ -4094,7 +4095,8 @@
           "4TB",
           "8TB"
         ]
-      }
+      },
+      "check": true
     },
     "macbook-pro-14-inch-2023-2023": {
       "id": "macbook-pro-14-inch-2023-2023",
@@ -4138,7 +4140,8 @@
           "4TB",
           "8TB"
         ]
-      }
+      },
+      "check": true
     },
     "macbook-pro-14-inch-2021-2021": {
       "id": "macbook-pro-14-inch-2021-2021",
@@ -4268,11 +4271,13 @@
           "18GB",
           "36GB"
         ],
-        "M3 Max": [
+        "14-core M3 Max": [
           "36GB",
+          "96GB"
+        ],
+        "16-core M3 Max": [
           "48GB",
           "64GB",
-          "96GB",
           "128GB"
         ]
       },
@@ -4314,11 +4319,13 @@
           "18GB",
           "36GB"
         ],
-        "M3 Max": [
+        "14-core M3 Max": [
           "36GB",
+          "96GB"
+        ],
+        "16-core M3 Max": [
           "48GB",
           "64GB",
-          "96GB",
           "128GB"
         ]
       },

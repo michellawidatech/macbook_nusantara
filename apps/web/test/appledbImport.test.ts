@@ -96,6 +96,27 @@ const FEED: AppleDbDevice[] = [
     "2024-05-15",
   ),
   row("AirPods Pro", "AirPods9,9", "AirPods", undefined, "2024-01-01"),
+  row(
+    "MacBook Pro (14-inch, 14-core M3 Max, Nov 2023)",
+    "Mac15,10",
+    "MacBook Pro",
+    "M3 Max",
+    "2023-11-09",
+  ),
+  row(
+    "MacBook Air (15-inch, M2, 2023)",
+    "Mac14,15",
+    "MacBook Air",
+    "M2",
+    "2023-06-13",
+  ),
+  row(
+    "iMac (Retina 5K, 27-inch, Late 2014)",
+    "iMac15,1",
+    "iMac",
+    undefined,
+    "2014-10-16",
+  ),
 ];
 
 const all = candidatesFrom(FEED);
@@ -142,7 +163,8 @@ describe("candidatesFrom — which models, with Apple's variants", () => {
     const max = all.find((c) => c.identifier === "Mac15,8")!;
     expect(axis(pro, "RAM")).toEqual(["18GB", "36GB"]);
     expect(axis(pro, "SSD")).toEqual(["512GB", "1TB", "2TB", "4TB"]);
-    expect(axis(max, "RAM")).toEqual(["36GB", "48GB", "64GB", "96GB", "128GB"]);
+    // Mac15,8 is the 16-core M3 Max; the 14-core one is Mac15,10.
+    expect(axis(max, "RAM")).toEqual(["48GB", "64GB", "128GB"]);
     expect(axis(max, "SSD")).toEqual(["1TB", "2TB", "4TB", "8TB"]);
     expect(pro.checkChip).toBe(false);
     // One Apple page covers both, so each keeps AppleDB's own name.
@@ -170,6 +192,19 @@ describe("candidatesFrom — which models, with Apple's variants", () => {
 
   it("files every iPad line under iPad", () => {
     expect(byName("iPad Air 11-inch (M2)").category).toBe("iPad");
+  });
+
+  it("offers a 14-core M3 Max only Apple's 36GB and 96GB", () => {
+    const max14 = all.find((c) => c.identifier === "Mac15,10")!;
+    expect(axis(max14, "RAM")).toEqual(["36GB", "96GB"]);
+    expect(max14.checkChip).toBe(false);
+  });
+
+  it("does not hand a Late 2014 iMac the Mid 2015 entry that shares its identifier", () => {
+    const late2014 = all.find(
+      (c) => c.identifier === "iMac15,1" && c.releaseYear === 2014,
+    )!;
+    expect(late2014.specSource).toBe("missing");
   });
 
   it("lists a model with no Apple data as missing, and not importable", () => {
@@ -238,6 +273,44 @@ describe("applyAppleImport — variants from the candidate's axes", () => {
       "256GB / Wi-Fi + Cellular",
     ]);
     expect(new Set(d.skus.map((s) => s.code)).size).toBe(4);
+  });
+
+  it("codes variants in the shop's convention, not from Apple's title", () => {
+    const d = shop();
+    applyAppleImport(
+      d,
+      [
+        byName("MacBook Air (M2, 2022)"),
+        all.find((c) => c.identifiers.includes("iPad14,1"))!,
+      ],
+      nextId,
+    );
+    const code = (label: string) =>
+      d.skus.find((s) => s.variantLabel === label)?.code;
+    // Apple's title stays the product's name.
+    expect(d.models.map((m) => m.name)).toEqual([
+      "MacBook Air (M2, 2022)",
+      "iPad mini (6th generation)",
+    ]);
+    expect(code("8GB / 256GB")).toBe("AIR M2 8/256");
+    expect(code("64GB / Wi-Fi")).toBe("IPAD MINI 6 64GB WIFI");
+    expect(code("256GB / Wi-Fi + Cellular")).toBe(
+      "IPAD MINI 6 256GB WIFI+CELL",
+    );
+  });
+
+  it("keeps the 13-inch and the 15-inch M2 Air as two products", () => {
+    const d = shop();
+    applyAppleImport(d, [byName("MacBook Air (M2, 2022)")], nextId);
+    const counts = applyAppleImport(
+      d,
+      [byName("MacBook Air (15-inch, M2, 2023)")],
+      nextId,
+    );
+    expect(counts.added).toBe(1);
+    expect(d.models).toHaveLength(2);
+    expect(d.models[0]!.sizeInch).toBe(13.6);
+    expect(d.models[1]!.sizeInch).toBe(15.3);
   });
 
   it("never imports a missing row", () => {

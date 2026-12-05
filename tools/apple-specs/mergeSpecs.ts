@@ -95,6 +95,8 @@ export interface Override {
   readonly ram?: string[];
   /** Replaces only the chips named. */
   readonly ramByChip?: Record<string, string[]>;
+  /** Chips taken out of `ramByChip` first — to split one into two tiers. */
+  readonly removeChips?: string[];
   readonly check?: true;
 }
 
@@ -262,8 +264,17 @@ function applyOverride(s: AppleSpec, o: Override): AppleSpec {
     ...s,
     ...(o.storage ? { storage: [...o.storage] } : {}),
     ...(o.ram ? { ram: [...o.ram] } : {}),
-    ...(o.ramByChip
-      ? { ramByChip: { ...(s.ramByChip ?? {}), ...o.ramByChip } }
+    ...(o.ramByChip || o.removeChips
+      ? {
+          ramByChip: {
+            ...Object.fromEntries(
+              Object.entries(s.ramByChip ?? {}).filter(
+                ([chip]) => !(o.removeChips ?? []).includes(chip),
+              ),
+            ),
+            ...(o.ramByChip ?? {}),
+          },
+        }
       : {}),
     ...(o.check ? { check: true } : {}),
   };
