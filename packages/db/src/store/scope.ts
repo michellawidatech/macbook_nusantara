@@ -61,7 +61,8 @@ export const COLLECTION_SCOPE: {
   qcDescriptions: master,
   reservationSources: master,
   referralSources: master,
-  // Task 8 adds the store's accounts ahead of these rows.
+  // The projection leads with the store's accounts (`adapters/reference.ts`);
+  // the rows this filter names are the old, inactive salespeople.
   salesmen: own("Salesperson"),
   categories: master,
   models: own("CatalogModel"),

@@ -38,6 +38,7 @@ import {
   optionalIso,
   refuseRemoval,
 } from "../context.js";
+import { isServiceAccount } from "../../staffAccounts.js";
 import { scopeWhere, stampOf } from "../scope.js";
 import { releaseReconciliationRefs } from "./reconciliation.js";
 
@@ -566,11 +567,27 @@ export const referralSources: Adapter<"referralSources"> = {
 export const salesmen: Adapter<"salesmen"> = {
   collection: "salesmen",
   async project(tx, ctx, keys) {
-    const rows = await tx.salesperson.findMany({
+    // The store's accounts first — by name — then its old salespeople, who
+    // stay so a historic sale still names who made it, inactive.
+    const accounts = await tx.staff.findMany({
+      where: {
+        ...byId(keys),
+        active: true,
+        storeAccess: { some: { store: ctx.store } },
+      },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+      select: { id: true, name: true, username: true },
+    });
+    const old = await tx.salesperson.findMany({
       where: { ...byId(keys), ...scopeWhere(ctx, "salesmen") },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     });
-    return rows.map((r) => ({ id: r.id, name: r.name, active: r.active }));
+    return [
+      ...accounts
+        .filter((a) => !isServiceAccount(a.username))
+        .map((a) => ({ id: a.id, name: a.name, active: true })),
+      ...old.map((r) => ({ id: r.id, name: r.name, active: false })),
+    ];
   },
   lock: (tx, keys) => lockRows(tx, "Salesperson", "id", keys),
   async write(ctx, rows, order) {
@@ -578,7 +595,9 @@ export const salesmen: Adapter<"salesmen"> = {
     for (const r of rows) {
       const n = r.next;
       if (n === undefined) throw refuseRemoval("salesmen", r.key);
-      const data = { name: n.name.trim(), active: n.active };
+      // Only an import writes here (commit.ts), and an old salesperson is
+      // inactive whatever the import says — the picker lists accounts.
+      const data = { name: n.name.trim(), active: false };
       if (r.base === undefined) {
         const max = await tx.salesperson.aggregate({
           where: scopeWhere(ctx, "salesmen"),

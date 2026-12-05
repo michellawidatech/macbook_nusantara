@@ -947,6 +947,9 @@ model Order {
   referralSourceId String?
   /// Who is credited with the sale — not the login that rang it up.
   salespersonId    String?
+  /// The account credited with the sale, from 2026-12-04 (salespeople became
+  /// accounts). A sale from before has `salespersonId` instead; never both.
+  salesStaffId     String?
   shippingAddress  String?
   /// The headline payment method; each part's own is on `Payment`.
   payMethodId      String?
@@ -972,6 +975,7 @@ model Order {
   location       Location        @relation(fields: [locationId], references: [id], onDelete: Restrict)
   referralSource ReferralSource? @relation(fields: [referralSourceId], references: [id], onDelete: Restrict)
   salesperson    Salesperson?    @relation(fields: [salespersonId], references: [id], onDelete: Restrict)
+  salesStaff     Staff?          @relation("OrderSalesStaff", fields: [salesStaffId], references: [id], onDelete: Restrict)
   payMethod      PaymentMethod?  @relation(fields: [payMethodId], references: [id], onDelete: Restrict)
   reservation    Reservation?    @relation(fields: [reservationId], references: [id], onDelete: Restrict)
 
@@ -989,6 +993,7 @@ model Order {
   changeRequests ChangeRequest[]
 
   @@index([storeId])
+  @@index([salesStaffId])
 }
 
 model OrderItem {
@@ -1302,6 +1307,7 @@ model Staff {
   opnameSessions           OpnameSession[]
   ordersApproved           Order[]               @relation("OrderApprovedBy")
   ordersSold               Order[]               @relation("OrderSoldBy")
+  ordersSalesCredited      Order[]               @relation("OrderSalesStaff")
   payments                 Payment[]
   orderAdjustments         OrderAdjustment[]
   shifts                   Shift[]

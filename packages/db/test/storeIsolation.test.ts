@@ -415,7 +415,10 @@ describe.each([
             store: other,
             changes: { collections: { [name]: { rows: [change] } } },
           }),
-        ).rejects.toThrow(/tidak ditemukan/);
+        ).rejects.toThrow(
+          // Salespeople are accounts now: read-only from any store.
+          name === "salesmen" ? /tidak bisa diubah/ : /tidak ditemukan/,
+        );
       }
       expect(
         comparable(

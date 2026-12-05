@@ -46,6 +46,7 @@ import {
   refuseRemoval,
 } from "../context.js";
 import { CHATBOT_STORE } from "../../stores.js";
+import { isServiceAccount } from "../../staffAccounts.js";
 import { scopeWhere, stampOf } from "../scope.js";
 import { releaseReconciliationRefs } from "./reconciliation.js";
 
@@ -1851,6 +1852,37 @@ async function restoreUnitOffSale(
   }
 }
 
+/**
+ * Who a sale credits (salespeople became accounts, 2026-12-04): an active
+ * account with a role in this store is written to `salesStaffId`; one of the
+ * store's old `Salesperson` rows (an old sale being edited) to
+ * `salespersonId`; anything else is not found. A salesperson left as the sale
+ * already had it is not looked at again, so a sale whose account was since
+ * switched off can still be edited.
+ */
+async function salesFieldsOf(
+  ctx: WriteContext,
+  id: string | undefined,
+  was: string | undefined,
+): Promise<{ salesStaffId?: string | null; salespersonId?: string | null }> {
+  if (id === undefined) return { salesStaffId: null, salespersonId: null };
+  if (id === was) return {};
+  const { tx } = ctx;
+  const account = await tx.staff.findFirst({
+    where: { id, active: true, storeAccess: { some: { store: ctx.store } } },
+    select: { username: true },
+  });
+  if (account !== null && !isServiceAccount(account.username)) {
+    return { salesStaffId: id, salespersonId: null };
+  }
+  const old = await tx.salesperson.findFirst({
+    where: { id, ...scopeWhere(ctx, "salesmen") },
+    select: { id: true },
+  });
+  if (old !== null) return { salesStaffId: null, salespersonId: id };
+  throw new StoreValidationError(`Penjual ${id} tidak ditemukan.`, "orders");
+}
+
 export const orders: Adapter<"orders"> = {
   collection: "orders",
   async project(tx, ctx, keys) {
@@ -1943,7 +1975,7 @@ export const orders: Adapter<"orders"> = {
         discount: o.discount,
         discountId: o.discountId ?? undefined,
         source: SOURCE_OF_PLATFORM[o.platform],
-        salesmanId: o.salespersonId ?? undefined,
+        salesmanId: o.salesStaffId ?? o.salespersonId ?? undefined,
         referralSourceId: o.referralSourceId ?? undefined,
         shippingAddress: o.shippingAddress ?? undefined,
         payMethod: o.payMethod?.code ?? paidIn[0]?.method.code ?? "TUNAI",
@@ -2129,7 +2161,7 @@ export const orders: Adapter<"orders"> = {
         paidTotal,
         tradeCredit,
         referralSourceId: n.referralSourceId ?? null,
-        salespersonId: n.salesmanId ?? null,
+        ...(await salesFieldsOf(ctx, n.salesmanId, r.base?.salesmanId)),
         shippingAddress: blankToNull(n.shippingAddress),
         payMethodId: await ctx.paymentMethodId(n.payMethod),
         grossTotal: n.grossTotal ?? null,

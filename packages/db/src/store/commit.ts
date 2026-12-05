@@ -172,7 +172,10 @@ interface SingletonPlan {
   readonly wireNext: unknown;
 }
 
-function plan(changes: unknown): {
+function plan(
+  changes: unknown,
+  mode: StoreMode,
+): {
   plans: Plan[];
   singletons: SingletonPlan[];
 } {
@@ -183,11 +186,17 @@ function plan(changes: unknown): {
     );
   }
   const env = parsed.data;
-  for (const name of Object.keys(env.collections)) {
+  for (const [name, c] of Object.entries(env.collections)) {
     if (!isCollectionName(name)) {
       throw new StoreValidationError(`Koleksi "${name}" tidak dikenal.`);
     }
-    if (!COLLECTIONS[name].writable) {
+    // Salespeople are accounts (2026-12-04); an import (the demo shop, the
+    // B2Soft history) may still insert old salespeople — insert, nothing more.
+    const importsOnly =
+      mode === "import" &&
+      name === "salesmen" &&
+      c.rows.every((r) => r.base === undefined && r.next !== undefined);
+    if (!COLLECTIONS[name].writable && !importsOnly) {
       throw new StoreValidationError(
         `${name} tidak bisa diubah lewat sini.`,
         name,
@@ -387,7 +396,7 @@ export async function commitStore(
 ): Promise<CommitResult> {
   assertStoreContext(input);
   const mode = input.mode ?? "live";
-  const { plans, singletons } = plan(input.changes);
+  const { plans, singletons } = plan(input.changes, mode);
   const provisional = provisionalCodesIn(
     plans.map((p) => p.rows.map((r) => r.next)),
   );
