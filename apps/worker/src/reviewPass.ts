@@ -42,8 +42,11 @@ import {
   type ReviewUnit,
 } from "@nusantara/agent";
 import { formatRupiah } from "@nusantara/domain";
-import type { PrismaClient } from "@nusantara/db";
+import { CHATBOT_STORE, type PrismaClient } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
+
+/** The units a reviewed chat named are Gading Serpong's (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 /** The window, in Jakarta hours: [start, end). */
 export const REVIEW_WINDOW = { startHour: 1, endHour: 5 } as const;
@@ -216,7 +219,7 @@ async function unitsNamed(
 ): Promise<ReviewUnit[]> {
   if (serials.length === 0) return [];
   const rows = await db.unit.findMany({
-    where: { serial: { in: [...new Set(serials)] } },
+    where: { ...GS, serial: { in: [...new Set(serials)] } },
     select: {
       serial: true,
       grade: true,

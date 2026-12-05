@@ -19,10 +19,13 @@
  * shelf. `Sku.price` is never selected here, and neither is a single `Unit`.
  */
 
-import type { PrismaClient } from "@nusantara/db";
+import { CHATBOT_STORE, type PrismaClient } from "@nusantara/db";
 import { DP_SETTING_KEYS, dpRuleOf } from "@nusantara/domain";
 import { STORE_HOURS } from "./hours.js";
 import type { DpTerms } from "./policy.js";
+
+/** The chatbot's store: its shops and its catalogue only (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 export interface StoreFacts {
   readonly name: string | null;
@@ -100,7 +103,7 @@ export async function loadStoreFacts(db: PrismaClient): Promise<StoreFacts> {
       select: { key: true, value: true },
     }),
     db.location.findMany({
-      where: { active: true, kind: "TOKO" },
+      where: { ...GS, active: true, kind: "TOKO" },
       select: { name: true, address: true },
       orderBy: { sortOrder: "asc" },
     }),
@@ -263,6 +266,7 @@ export async function lookupCatalog(
 
   const models = await db.catalogModel.findMany({
     where: {
+      ...GS,
       archived: false,
       AND: words.map((w) => ({
         OR: [

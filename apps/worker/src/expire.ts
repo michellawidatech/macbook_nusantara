@@ -38,12 +38,16 @@
 import { dpDecisionTask } from "@nusantara/agent";
 import {
   CHATBOT_STORE,
+  isStoreKey,
   releaseHold,
   TXN_TIMEOUTS,
   type PrismaClient,
 } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
 import { upsertChatAction } from "./actions.js";
+
+/** The chatbot's store — the bookings sweep reads nothing else (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 export interface ExpireDeps {
   readonly db: PrismaClient;
@@ -74,6 +78,9 @@ export async function expirePass(deps: ExpireDeps): Promise<ExpirePassResult> {
 
   const stale = await db.reservation.findMany({
     where: {
+      // Gading Serpong's alone (2026-12-04): the bot books there and nowhere
+      // else, and a Pagedangan visit is that shop's to close.
+      ...GS,
       // Never a staff booking (see the docblock) — except a VISIT a person
       // approved from the bot's own request (2026-11-06): since 2026-10-27
       // that is how the bot arranges every visit, it holds nothing, and
@@ -126,7 +133,7 @@ export async function expirePass(deps: ExpireDeps): Promise<ExpirePassResult> {
       const result = await db.$transaction(
         (tx) =>
           releaseHold(tx, {
-            store: CHATBOT_STORE, // store: Task 10
+            store: CHATBOT_STORE,
             target: { reservationId: reservation.id },
             staffId: deps.agentStaffId,
             at,
@@ -171,21 +178,6 @@ export async function expirePass(deps: ExpireDeps): Promise<ExpirePassResult> {
 }
 
 /**
- * The DP sweep alone, against any store's database (2026-12-04): Pagedangan
- * has no chatbot and no booking sweep, but its DP holds run out by the same
- * owner rule as Gading Serpong's. The loop runs this for every other store.
- */
-export async function expireDpHoldsIn(
-  deps: Pick<
-    ExpireDeps,
-    "db" | "logger" | "agentStaffId" | "maxPerTick" | "now"
-  >,
-): Promise<{ expired: number; released: number }> {
-  const at = (deps.now ?? (() => new Date()))();
-  return expireDpHolds({ ...deps, graceMs: 0, ttlMs: 0 }, at);
-}
-
-/**
  * A DP hold that ran out unpaid (owner, 2026-10-27: *"After that, back in
  * stock"*).
  *
@@ -203,6 +195,12 @@ export async function expireDpHoldsIn(
  *
  * Staff holds included, unlike the sweep above — the DP set the deadline, and
  * the owner set the DP's rule.
+ *
+ * Both stores' holds (2026-12-04): Pagedangan has no chatbot, but its DP
+ * holds run out by the same rule, and they are in the same database. Each is
+ * released through its OWN store (`reservation.storeId`) — its units' locks,
+ * its ledger, its tills' change feed — and only a Gading Serpong hold raises
+ * the chat task: the chat is the chatbot's, and the chatbot is GS's.
  */
 async function expireDpHolds(
   deps: ExpireDeps,
@@ -217,6 +215,7 @@ async function expireDpHolds(
     },
     select: {
       id: true,
+      storeId: true,
       code: true,
       phone: true,
       custName: true,
@@ -247,8 +246,11 @@ async function expireDpHolds(
   for (const hold of due) {
     try {
       const n = await db.$transaction(async (tx) => {
+        const store = hold.storeId;
+        // A CHECK on the column makes this unreachable; logged if not.
+        if (!isStoreKey(store)) throw new Error(`unknown store ${store}`);
         const result = await releaseHold(tx, {
-          store: CHATBOT_STORE, // store: Task 10
+          store,
           target: { reservationId: hold.id },
           staffId: deps.agentStaffId,
           at,
@@ -259,7 +261,7 @@ async function expireDpHolds(
         const dp = hold.payments[0];
         const from = hold.phone?.trim().replace(/^\+/, "") ?? "";
         const thread =
-          dp !== undefined && from !== ""
+          dp !== undefined && from !== "" && store === CHATBOT_STORE
             ? await tx.waMessage.findFirst({
                 where: { from },
                 select: { id: true },

@@ -15,13 +15,7 @@
 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  db as prisma,
-  disconnect,
-  PrismaClient,
-  configuredStores,
-  resolveStoreDatabaseUrl,
-} from "@nusantara/db";
+import { db as prisma, disconnect } from "@nusantara/db";
 import { createLogger } from "@nusantara/logging";
 import { hasCredential } from "@nusantara/agent";
 import { canSend } from "@nusantara/whatsapp";
@@ -111,17 +105,8 @@ export function main(): void {
       // Baileys / Chakra: the same Graph requests, to the gateway on loopback
       // or to Chakra's Meta pass-through.
       const fetchImpl = sendFetchFor(config.transport);
-      // Pagedangan's database (2026-12-04), for its DP holds only.
-      const otherStores = configuredStores(process.env).includes("store2")
-        ? [
-            new PrismaClient({
-              datasourceUrl: resolveStoreDatabaseUrl(process.env, "store2").url,
-            }),
-          ]
-        : [];
       await run({
         db,
-        otherStores,
         logger,
         config,
         stop,

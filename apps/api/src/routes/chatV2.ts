@@ -309,7 +309,8 @@ export async function funnelFor(
           AND (f.cleared_at IS NULL OR t."leadAt" > f.cleared_at))::int AS leads,
       (SELECT COUNT(DISTINCT r."id") FROM "Reservation" r
          JOIN threads f ON r."phone" IN (f."from", '+' || f."from")
-        WHERE r."source" = 'AGEN' AND r."createdAt" >= ${at}
+        WHERE r."storeId" = ${CHATBOT_STORE}
+          AND r."source" = 'AGEN' AND r."createdAt" >= ${at}
           AND (f.cleared_at IS NULL OR r."createdAt" > f.cleared_at)
           AND NOT EXISTS (SELECT 1 FROM "ReservationItem" i
                            WHERE i."reservationId" = r."id"))::int AS visits,
@@ -323,6 +324,7 @@ export async function funnelFor(
            ON o."ts" >= f.first_at
           AND o."ts" <= f.first_at + (${saleMs}::bigint * interval '1 millisecond')
           AND o."status" <> 'BATAL'
+          AND o."storeId" = ${CHATBOT_STORE}
          LEFT JOIN "Customer" c ON c."id" = o."customerId"
         WHERE c."phone" IN (f."from", '+' || f."from")
            OR o."phone" IN (f."from", '+' || f."from"))::int AS sales
@@ -390,7 +392,8 @@ export async function funnelPeople(
         return Prisma.sql`
           SELECT f."from", r."createdAt" AS at FROM "Reservation" r
             JOIN threads f ON r."phone" IN (f."from", '+' || f."from")
-           WHERE r."source" = 'AGEN' AND r."createdAt" >= ${at}
+           WHERE r."storeId" = ${CHATBOT_STORE}
+             AND r."source" = 'AGEN' AND r."createdAt" >= ${at}
              AND (f.cleared_at IS NULL OR r."createdAt" > f.cleared_at)
              AND NOT EXISTS (SELECT 1 FROM "ReservationItem" i
                               WHERE i."reservationId" = r."id")`;
@@ -407,6 +410,7 @@ export async function funnelPeople(
               ON o."ts" >= f.first_at
              AND o."ts" <= f.first_at + (${saleMs}::bigint * interval '1 millisecond')
              AND o."status" <> 'BATAL'
+             AND o."storeId" = ${CHATBOT_STORE}
             LEFT JOIN "Customer" c ON c."id" = o."customerId"
            WHERE c."phone" IN (f."from", '+' || f."from")
               OR o."phone" IN (f."from", '+' || f."from")`;

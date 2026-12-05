@@ -52,7 +52,12 @@ import {
   windowClosedMessage,
 } from "./threadWindow.js";
 import { channelOf, igsidOf } from "@nusantara/domain";
-import { Prisma, enqueueOutbox, type PrismaClient } from "@nusantara/db";
+import {
+  CHATBOT_STORE,
+  Prisma,
+  enqueueOutbox,
+  type PrismaClient,
+} from "@nusantara/db";
 import { currentRequestId } from "@nusantara/logging";
 import { isWithinWindow } from "@nusantara/whatsapp";
 import {
@@ -97,6 +102,9 @@ import {
   type InboxSentDeps,
 } from "./inboxSent.js";
 import { registerInboxMedia } from "./inboxMedia.js";
+
+/** The inbox is the chatbot's: the customer and their sales are Gading Serpong's (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 /**
  * A `wa_id` as Meta writes it: digits only, country code first, no `+`.
@@ -748,7 +756,7 @@ export function inboxRouter(
         // E.164 and a wa_id is bare digits, hence both forms — two exact
         // values, so the unique index still applies.
         db.customer.findFirst({
-          where: { phone: { in: phoneForms(phone.data) } },
+          where: { ...GS, phone: { in: phoneForms(phone.data) } },
           select: {
             id: true,
             name: true,
@@ -811,12 +819,14 @@ export function inboxRouter(
         ? await Promise.all([
             db.order.count({
               where: {
+                ...GS,
                 customerId: customer.id,
                 status: { in: ["LUNAS", "BELUM", "RETUR", "RETUR_SEBAGIAN"] },
               },
             }),
             db.order.findFirst({
               where: {
+                ...GS,
                 customerId: customer.id,
                 status: { in: ["LUNAS", "BELUM", "RETUR", "RETUR_SEBAGIAN"] },
               },
@@ -824,7 +834,7 @@ export function inboxRouter(
               orderBy: { ts: "desc" },
             }),
             db.reservation.count({
-              where: { customerId: customer.id, status: "TERJADWAL" },
+              where: { ...GS, customerId: customer.id, status: "TERJADWAL" },
             }),
           ])
         : [0, null, 0];

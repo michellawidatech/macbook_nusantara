@@ -173,6 +173,7 @@ import {
   type CallGuard,
 } from "@nusantara/agent";
 import {
+  CHATBOT_STORE,
   Prisma,
   TXN_TIMEOUTS,
   enqueueOutbox,
@@ -203,6 +204,9 @@ import {
 } from "./actions.js";
 import { resetPass } from "./reset.js";
 import { claimThread, inPool, leaseHolder, releaseThread } from "./lease.js";
+
+/** The visits the chatbot reads are Gading Serpong's (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 /**
  * Said before photos the chat already has (owner, 2026-11-12). No emoji: it
@@ -2095,8 +2099,8 @@ async function remindedVisitFor(
     select: { id: true },
   });
   if (answered) return null;
-  const visit = await db.reservation.findUnique({
-    where: { id: reservationId },
+  const visit = await db.reservation.findFirst({
+    where: { ...GS, id: reservationId },
     select: {
       code: true,
       status: true,
@@ -2133,7 +2137,7 @@ async function remindedVisitFor(
 /** Whether this customer already has a visit (or an older booking) open. */
 async function hasOpenVisit(db: PrismaClient, from: string): Promise<boolean> {
   const open = await db.reservation.findFirst({
-    where: { phone: { in: phoneForms(from) }, status: "TERJADWAL" },
+    where: { ...GS, phone: { in: phoneForms(from) }, status: "TERJADWAL" },
     select: { id: true },
   });
   return open !== null;

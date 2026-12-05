@@ -14,6 +14,7 @@ import { PrismaClient, truncateAll } from "@nusantara/db";
 import {
   LIVE_CAPABILITIES,
   dispatchTool,
+  loadStoreFacts,
   type ToolContext,
 } from "../src/index.js";
 
@@ -387,5 +388,127 @@ describe("the day's price list (2026-11-10)", () => {
       { capabilities: { ...LIVE_CAPABILITIES, price: false } },
     );
     expect(out).toMatchObject({ priceOff: true, lines: [] });
+  });
+});
+
+/**
+ * One database, two stores (2026-12-04): the chatbot is Gading Serpong's
+ * alone. Pagedangan's shelf is in the same tables, and a customer on
+ * WhatsApp must never be offered — or told about — a machine that is in the
+ * other shop.
+ */
+describe("Gading Serpong only (2026-12-04)", () => {
+  /** Pagedangan's own copy of the same model, one unit of it on sale. */
+  async function pagedangan() {
+    await db.location.create({
+      data: {
+        id: "loc_pgd",
+        storeId: "store2",
+        code: "PGD1",
+        name: "Toko Pagedangan",
+        address: "Jl. Pagedangan 1",
+        kind: "TOKO",
+        active: true,
+        sortOrder: 0,
+      },
+    });
+    await db.catalogModel.create({
+      data: {
+        id: "mdl_pgd",
+        storeId: "store2",
+        categoryId: "cat_s",
+        name: "MacBook Air M2",
+        year: "2022",
+        archived: false,
+        createdAt: NOW,
+      },
+    });
+    await db.sku.create({
+      data: {
+        id: "sku_pgd",
+        storeId: "store2",
+        modelId: "mdl_pgd",
+        code: "SKU-PGD1",
+        name: "MacBook Air M2 256GB",
+        variantLabel: "8/256",
+        grade: "A",
+        price: 15_000_000n,
+        landed: 12_000_000n,
+        archived: false,
+        createdAt: NOW,
+      },
+    });
+    await db.unit.create({
+      data: {
+        id: "u_pgd",
+        storeId: "store2",
+        serial: "PGDSERIAL1",
+        skuId: "sku_pgd",
+        status: "TERSEDIA",
+        locationId: "loc_pgd",
+        buy: 12_000_000n,
+        landed: 12_000_000n,
+        grade: "A",
+        price: 15_000_000n,
+        intakeAt: NOW,
+        version: 1,
+      },
+    });
+  }
+
+  it("never offers a Pagedangan unit", async () => {
+    await pagedangan();
+    // Gading Serpong's own unit of the model is sold: nothing here is on sale.
+    await unit({ id: "gs_sold", serial: "GSSOLD", status: "TERJUAL" });
+
+    const out = await search({ query: "air m2" });
+    expect(out).toMatchObject({ matched: 0 });
+    expect(JSON.stringify(out)).not.toContain("PGDSERIAL1");
+
+    const browse = (await dispatchTool(db, "browse_catalog", {}, ctx)) as {
+      categories: unknown[];
+    };
+    expect(browse.categories).toEqual([]);
+    const list = (await dispatchTool(db, "price_list", {}, ctx)) as {
+      lines: unknown[];
+    };
+    expect(list.lines).toEqual([]);
+
+    const serial = (await dispatchTool(
+      db,
+      "check_serial",
+      { serial: "PGDSERIAL1" },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(serial).toMatchObject({ found: false });
+    const photos = (await dispatchTool(
+      db,
+      "unit_photos",
+      { serial: "PGDSERIAL1" },
+      ctx,
+    )) as Record<string, unknown>;
+    expect(photos).toMatchObject({ found: false });
+
+    // The catalogue too: Pagedangan's 2022 model is not Gading Serpong's.
+    const catalog = await dispatchTool(
+      db,
+      "lookup_catalog",
+      { query: "air m2 2022" },
+      ctx,
+    );
+    expect(JSON.stringify(catalog)).not.toContain("2022");
+  });
+
+  it("leaves Pagedangan out of the shop facts", async () => {
+    await pagedangan();
+    const facts = await loadStoreFacts(db);
+    expect(facts.stores.map((s) => s.name)).toEqual(["Toko"]);
+    const info = (await dispatchTool(
+      db,
+      "store_info",
+      { topic: "address" },
+      ctx,
+    )) as { shops: { name: string }[] };
+    expect(info.shops.map((s) => s.name)).toEqual(["Toko"]);
   });
 });

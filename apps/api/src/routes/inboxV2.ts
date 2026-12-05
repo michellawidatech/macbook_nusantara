@@ -11,7 +11,12 @@
 import { type Router } from "express";
 import { z } from "zod";
 import { threadParam } from "./threadWindow.js";
-import { enqueueOutbox, Prisma, type PrismaClient } from "@nusantara/db";
+import {
+  CHATBOT_STORE,
+  enqueueOutbox,
+  Prisma,
+  type PrismaClient,
+} from "@nusantara/db";
 import { isWithinWindow } from "@nusantara/whatsapp";
 import {
   dispatchTool,
@@ -26,6 +31,9 @@ import { currentRequestId } from "@nusantara/logging";
 import { recordSender } from "./inboxSent.js";
 import { ApiError, notFound } from "../errors.js";
 import { storeOfRequest } from "../auth/middleware.js";
+
+/** The inbox is the chatbot's: its holds and customers are Gading Serpong's (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 /** How many units one "attach media" may carry. */
 export const MAX_MEDIA_UNITS = 5;
@@ -202,7 +210,7 @@ export async function leadJson(db: PrismaClient, phone: string) {
 /** The open holds booked under this number — by the bot or at the counter. */
 export async function reservationsFor(db: PrismaClient, phone: string) {
   const holds = await db.reservation.findMany({
-    where: { phone: { in: phoneForms(phone) }, status: "TERJADWAL" },
+    where: { ...GS, phone: { in: phoneForms(phone) }, status: "TERJADWAL" },
     orderBy: { scheduledFor: "asc" },
     select: {
       code: true,
@@ -323,11 +331,11 @@ export async function listExtras(db: PrismaClient, phones: readonly string[]) {
        GROUP BY m."from"
     `),
     db.reservation.findMany({
-      where: { status: "TERJADWAL", phone: { not: null } },
+      where: { ...GS, status: "TERJADWAL", phone: { not: null } },
       select: { phone: true },
     }),
     db.customer.findMany({
-      where: { phone: { in: phones.flatMap((p) => phoneForms(p)) } },
+      where: { ...GS, phone: { in: phones.flatMap((p) => phoneForms(p)) } },
       select: { phone: true, name: true },
     }),
     db.customerProfile.findMany({

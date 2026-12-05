@@ -34,7 +34,7 @@ import { draftPass } from "../src/draft.js";
 import { sendPass } from "../src/send.js";
 import { summaryPass } from "../src/summarise.js";
 import { memoryPass } from "../src/memoryPass.js";
-import { expireDpHoldsIn, expirePass } from "../src/expire.js";
+import { expirePass } from "../src/expire.js";
 import { resetPass } from "../src/reset.js";
 import { claimThread } from "../src/lease.js";
 import { checkDatabaseRole } from "../src/role.js";
@@ -1583,20 +1583,140 @@ describe("a DP hold, as nusantara_agent (2026-10-27)", () => {
   });
 
   // Pagedangan (2026-12-04) has no chatbot, but its DP holds run out by the
-  // same rule: the worker sweeps every other store's database with this.
-  it("releases a run-out DP hold in another store's database too", async () => {
-    await firmHold();
-    const after = new Date(HELD_UNTIL.getTime() + 60_000);
-    const r = await expireDpHoldsIn({
-      db: agent,
-      logger,
-      agentStaffId: AGENT_STAFF,
-      maxPerTick: 5,
-      now: () => after,
+  // same rule — from the one database, through Pagedangan's own store, and
+  // with no chat task: the chatbot is Gading Serpong's.
+  it("releases a run-out Pagedangan DP hold from the one database, with no chat task", async () => {
+    await owner.location.create({
+      data: {
+        id: "loc_p",
+        storeId: "store2",
+        code: "P1",
+        name: "Toko Pagedangan",
+        kind: "TOKO",
+        active: true,
+        sortOrder: 1,
+      },
     });
-    expect(r.released).toBe(1);
-    const unit = await owner.unit.findUnique({ where: { serial: "SERX" } });
+    await owner.category.create({
+      data: {
+        id: "cat_p",
+        name: "MacBook",
+        sortOrder: 1,
+        marginMode: "PCT",
+        marginMin: 5n,
+        marginMax: 30n,
+        createdAt: NOW,
+      },
+    });
+    await owner.catalogModel.create({
+      data: {
+        id: "mdl_p",
+        storeId: "store2",
+        categoryId: "cat_p",
+        name: "MacBook Air M2",
+        archived: false,
+        createdAt: NOW,
+      },
+    });
+    await owner.sku.create({
+      data: {
+        id: "sku_p",
+        storeId: "store2",
+        modelId: "mdl_p",
+        code: "SKU-P1",
+        name: "MacBook Air M2 256GB",
+        grade: "A",
+        price: 15_000_000n,
+        landed: 12_000_000n,
+        archived: false,
+        createdAt: NOW,
+      },
+    });
+    await owner.unit.create({
+      data: {
+        id: "u_p",
+        storeId: "store2",
+        serial: "PGDX",
+        skuId: "sku_p",
+        status: "QC",
+        locationId: "loc_p",
+        buy: 12_000_000n,
+        landed: 12_000_000n,
+        grade: "A",
+        intakeAt: NOW,
+        version: 1,
+      },
+    });
+    await owner.paymentMethod.create({
+      data: {
+        id: "pm_tf",
+        code: "TRANSFER",
+        label: "Transfer",
+        builtIn: true,
+        forPo: true,
+        forSale: true,
+        active: true,
+        sortOrder: 1,
+        createdAt: NOW,
+      },
+    });
+    await owner.reservation.create({
+      data: {
+        id: "rv_pgd",
+        storeId: "store2",
+        code: "RV-PGD-2026/08-000001",
+        custName: "Budi",
+        phone: `+${FROM}`,
+        status: "TERJADWAL",
+        source: "STAF",
+        createdAt: NOW,
+        heldUntil: HELD_UNTIL,
+        items: { create: { unitId: "u_p", skuId: "sku_p", qty: 1 } },
+      },
+    });
+    await owner.payment.create({
+      data: {
+        id: "dp_p",
+        storeId: "store2",
+        reservationId: "rv_pgd",
+        direction: "MASUK",
+        methodId: "pm_tf",
+        amount: 500_000n,
+        status: "LUNAS",
+        paidAt: NOW,
+        recordedAt: NOW,
+        staffId: AGENT_STAFF,
+      },
+    });
+    await owner.$transaction(async (tx) => {
+      for (const type of ["DITERIMA", "QC_SELESAI", "DIRESERVASI"] as const) {
+        await appendUnitEvent(tx, {
+          store: "store2",
+          serial: "PGDX",
+          type,
+          staffId: AGENT_STAFF,
+          at: NOW,
+          ...(type === "DITERIMA" ? { toLocationId: "loc_p" } : {}),
+          ...(type === "DIRESERVASI" ? { reservationId: "rv_pgd" } : {}),
+        });
+      }
+    });
+    // The same number has a chat with the bot: still no task, it is not
+    // Gading Serpong's hold.
+    await inbound("dp.p", "kak tolong keep ya", NOW);
+
+    const r = await expire(new Date(HELD_UNTIL.getTime() + 60_000));
+    expect(r).toMatchObject({ dpExpired: 1, released: 1 });
+    const unit = await owner.unit.findUnique({ where: { serial: "PGDX" } });
     expect(unit?.status).toBe("TERSEDIA");
+    expect(await owner.chatAction.count()).toBe(0);
+    // Announced to Pagedangan's tills alone.
+    const feed = await owner.storeChange.findMany({
+      where: { collection: "units", rowKey: "PGDX" },
+      select: { storeId: true },
+    });
+    expect(feed.length).toBeGreaterThan(0);
+    expect(new Set(feed.map((f) => f.storeId))).toEqual(new Set(["store2"]));
   });
 
   it("puts the unit back on sale when the hold runs out, leaves the DP to staff, and says so once", async () => {
