@@ -700,6 +700,29 @@ describe("a till's commit", () => {
     ).rejects.toBeInstanceOf(StoreValidationError);
   }, 180_000);
 
+  it("keeps whether a reason counts as a loss in Profit & Loss (2026-12-07)", async () => {
+    const shop = await loadDemo();
+    const internal = (shop["reasons"] as Row[]).find(
+      (r) => r["activity"] === "ADJUSTMENT" && r["label"] === "Internal Use",
+    )!;
+    // Off unless somebody switches it on.
+    const before = await stored("reasons", internal["id"] as string);
+    expect(before["countsAsLoss"]).toBe(false);
+
+    await correct("reasons", before, { ...before, countsAsLoss: true });
+    const on = await stored("reasons", internal["id"] as string);
+    expect(on["countsAsLoss"]).toBe(true);
+
+    // A till that predates the switch sends a rename without it, and the
+    // switch stays as it was.
+    const { countsAsLoss: _, ...older } = on;
+    await correct("reasons", on, { ...older, label: "Internal use" });
+    expect(await stored("reasons", internal["id"] as string)).toMatchObject({
+      label: "Internal use",
+      countsAsLoss: true,
+    });
+  }, 180_000);
+
   it("undoes a unit's stock adjustment (2026-10-29): the row and its event go, the unit is back where it was", async () => {
     const shop = await loadDemo();
     const unit = (shop["units"] as Row[]).find(

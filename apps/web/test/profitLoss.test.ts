@@ -420,6 +420,147 @@ describe("profit & loss", () => {
     expect(row!.perUnit).toBe(Math.round((9_000_000 - spent) / 2));
   });
 
+  describe("stock adjustments count only a real loss (owner 2026-12-07)", () => {
+    // Two iPads adjusted out as "Internal Use" showed as Rp 19.6 jt of
+    // "Penyesuaian barang". The shop bought them and keeps them: an asset,
+    // not a loss. Only a reason switched to "counts as a loss" is one.
+    const AT = new Date(2030, 0, 1, 9).toISOString();
+    const BACK = new Date(2030, 0, 20, 9).toISOString();
+
+    /** A unit on the shelf, moved to HILANG by `type` at AT. */
+    function goneUnit(db: MockDb, type: string) {
+      const unit = db.units.find((u) => u.status === "TERSEDIA")!;
+      const seq = Math.max(
+        0,
+        ...db.events.filter((e) => e.serial === unit.serial).map((e) => e.seq),
+      );
+      db.events.push({
+        id: `ev-pnl-${type}`,
+        serial: unit.serial,
+        seq: seq + 1,
+        type,
+        at: AT,
+        fromStatus: "TERSEDIA",
+        toStatus: "HILANG",
+        locationId: unit.locationId,
+        note: "Adjusted out — Internal Use — Hilang",
+        staff: "Test",
+      });
+      unit.status = "HILANG";
+      return { unit, seq: seq + 1, cost: costIndex(db)(unit).total };
+    }
+
+    function adjustedOut(db: MockDb, reasonId: string) {
+      const g = goneUnit(db, "KOREKSI");
+      db.adjustments.unshift({
+        id: "adj-pnl",
+        serial: g.unit.serial,
+        description: "",
+        reasonId,
+        at: AT,
+        staff: "Test",
+        kind: "OUT",
+        batchId: "adjb-pnl",
+      });
+      return g;
+    }
+
+    function adjustedBackIn(
+      db: MockDb,
+      g: { unit: MockDb["units"][number]; seq: number },
+      reasonId: string,
+    ) {
+      db.events.push({
+        id: "ev-pnl-back",
+        serial: g.unit.serial,
+        seq: g.seq + 1,
+        type: "KOREKSI",
+        at: BACK,
+        fromStatus: "HILANG",
+        toStatus: "TERSEDIA",
+        locationId: g.unit.locationId,
+        staff: "Test",
+      });
+      db.adjustments.unshift({
+        id: "adj-pnl-back",
+        serial: g.unit.serial,
+        description: "",
+        reasonId,
+        at: BACK,
+        staff: "Test",
+        kind: "IN",
+        batchId: "adjb-pnl-back",
+      });
+    }
+
+    const reason = (db: MockDb, id: string, countsAsLoss: boolean) => {
+      db.reasons.find((r) => r.id === id)!.countsAsLoss = countsAsLoss;
+      return id;
+    };
+
+    it("leaves a unit adjusted out under a reason that is not a loss out", () => {
+      const db = empty();
+      adjustedOut(db, reason(db, "rsn-adj-internal", false));
+      const r = profitLoss(db, MONTH);
+      expect(line(r, "stockAdjust")).toBe(0);
+      expect(r.netProfit).toBe(0);
+    });
+
+    it("leaves its undo out too, so the month nets to nothing", () => {
+      const db = empty();
+      const g = adjustedOut(db, reason(db, "rsn-adj-internal", false));
+      adjustedBackIn(db, g, "rsn-adj-internal");
+      expect(line(profitLoss(db, MONTH), "stockAdjust")).toBe(0);
+    });
+
+    it("counts a unit adjusted out under a loss reason at cost, and its return back", () => {
+      const db = empty();
+      const g = adjustedOut(db, reason(db, "rsn-adj-internal", true));
+      expect(g.cost).toBeGreaterThan(0);
+      const r = profitLoss(db, MONTH);
+      expect(line(r, "stockAdjust")).toBe(g.cost);
+      expect(r.netProfit).toBe(-g.cost);
+      // Found again — under whichever reason — gives back what the loss took.
+      adjustedBackIn(db, g, reason(db, "rsn-adj-service", false));
+      expect(line(profitLoss(db, MONTH), "stockAdjust")).toBe(0);
+    });
+
+    it("still counts a stock-count shortage, which no adjustment wrote", () => {
+      const db = empty();
+      const g = goneUnit(db, "OPNAME_HILANG");
+      expect(line(profitLoss(db, MONTH), "stockAdjust")).toBe(g.cost);
+    });
+
+    it("counts a counted product's correction only under a loss reason; a count always", () => {
+      const db = empty();
+      const sku = db.skus[0]!.id;
+      const move = (
+        id: string,
+        type: "KOREKSI" | "OPNAME",
+        reasonId?: string,
+      ): MockDb["stockMoves"][number] => ({
+        id,
+        skuId: sku,
+        locationId: "wh-1",
+        qty: -2,
+        cost: 100_000,
+        type,
+        at: AT,
+        ...(reasonId ? { reasonId } : {}),
+        staff: "Test",
+      });
+      db.stockMoves.push(
+        move("sm-pnl-use", "KOREKSI", reason(db, "rsn-adj-internal", false)),
+      );
+      expect(line(profitLoss(db, MONTH), "stockAdjust")).toBe(0);
+      db.stockMoves.push(
+        move("sm-pnl-lost", "KOREKSI", reason(db, "rsn-adj-service", true)),
+        move("sm-pnl-count", "OPNAME"),
+      );
+      expect(line(profitLoss(db, MONTH), "stockAdjust")).toBe(400_000);
+    });
+  });
+
   it("gives twelve months, oldest first, each its own statement", () => {
     const db = structuredClone(getDb());
     const now = new Date();

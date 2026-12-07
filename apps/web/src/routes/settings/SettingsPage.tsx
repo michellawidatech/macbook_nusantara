@@ -444,6 +444,21 @@ export function SettingsPage() {
       <Typography.Paragraph type="secondary">
         {current.help}
       </Typography.Paragraph>
+      {activity === "ADJUSTMENT" && (
+        <Typography.Paragraph type="secondary">
+          <Typography.Text strong type="secondary">
+            {t(
+              "settings.reasonCountsAsLoss",
+              "Counts as a loss in Profit & Loss",
+            )}
+            :{" "}
+          </Typography.Text>
+          {t(
+            "settings.reasonCountsAsLossHelp",
+            "Off: the unit leaves stock at cost but stays out of Profit & Loss (internal use, transfer, service). On: a real loss — lost, stolen, broken beyond repair.",
+          )}
+        </Typography.Paragraph>
+      )}
       <Segmented
         value={activity}
         onChange={(v) => setActivity(v as ReasonActivity)}
@@ -561,6 +576,36 @@ export function SettingsPage() {
                 />
               ),
             },
+            // Stock adjustments only (owner 2026-12-07): whether a unit
+            // taken out under this reason is a cost in Profit & Loss.
+            ...(activity === "ADJUSTMENT"
+              ? [
+                  {
+                    title: t(
+                      "settings.reasonCountsAsLoss",
+                      "Counts as a loss in Profit & Loss",
+                    ),
+                    key: "countsAsLoss",
+                    render: (_: unknown, r: (typeof rows)[number]) => (
+                      <Switch
+                        size="small"
+                        checked={r.countsAsLoss === true}
+                        aria-label={t(
+                          "settings.reasonCountsAsLossAria",
+                          "{{reason}} counts as a loss",
+                          { reason: r.label },
+                        )}
+                        onChange={(on) =>
+                          mutate((d) => {
+                            d.reasons.find((x) => x.id === r.id)!.countsAsLoss =
+                              on;
+                          })
+                        }
+                      />
+                    ),
+                  },
+                ]
+              : []),
           ]}
         />
       )}

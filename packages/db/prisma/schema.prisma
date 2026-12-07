@@ -2875,12 +2875,17 @@ model Rack {
 
 /// Every reason a person can pick, per activity (owner decision 2026-08-24).
 model Reason {
-  id        String         @id @default(cuid())
-  activity  ReasonActivity
-  label     String
-  active    Boolean
-  sortOrder Int
-  createdAt DateTime
+  id           String         @id @default(cuid())
+  activity     ReasonActivity
+  label        String
+  active       Boolean
+  sortOrder    Int
+  createdAt    DateTime
+  /// An ADJUSTMENT reason whose stock-out is a real loss (lost, stolen,
+  /// broken beyond repair), counted in Profit & Loss. False: the unit leaves
+  /// stock at cost and stays out of P&L — internal use, transfer, service
+  /// (owner 2026-12-07).
+  countsAsLoss Boolean        @default(false)
 
   adjustments StockAdjustment[]
   stockMoves  StockMove[]

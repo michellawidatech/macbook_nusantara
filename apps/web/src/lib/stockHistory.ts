@@ -178,6 +178,38 @@ export function applyStockHistoryEdit(
 const PAIR_MS = 5_000;
 
 /**
+ * The adjustment that wrote a unit's `KOREKSI` event, or undefined when no
+ * adjustment did. Paired the way the history and undo pair them — the same
+ * serial, stamped within `PAIR_MS` — because the schema keeps no key from a
+ * `UnitEvent` to its `StockAdjustment`; the batch stamps both with one
+ * instant. A stock count's `OPNAME_HILANG` is never an adjustment's.
+ */
+export function adjustmentOfEvent(
+  adjustments: readonly Adjustment[],
+): (e: Pick<UnitEvent, "serial" | "type" | "at">) => Adjustment | undefined {
+  const bySerial = new Map<string, Adjustment[]>();
+  for (const a of adjustments) {
+    const list = bySerial.get(a.serial) ?? [];
+    list.push(a);
+    bySerial.set(a.serial, list);
+  }
+  return (e) => {
+    if (e.type !== "KOREKSI") return undefined;
+    const t = Date.parse(e.at);
+    let best: Adjustment | undefined;
+    let gap = PAIR_MS;
+    for (const a of bySerial.get(e.serial) ?? []) {
+      const d = Math.abs(Date.parse(a.at) - t);
+      if (d <= gap) {
+        best = a;
+        gap = d;
+      }
+    }
+    return best;
+  };
+}
+
+/**
  * What a unit event was as a movement, or null when it moved nothing — a QC
  * acceptance, a hold, a note. `prev` is the unit's event before it.
  */

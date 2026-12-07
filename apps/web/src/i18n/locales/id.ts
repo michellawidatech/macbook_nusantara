@@ -2031,6 +2031,10 @@ export const id: Record<string, string> = {
   "settings.racks": "Rak",
   "settings.reason": "Alasan",
   "settings.reasonsPerActivity": "Alasan per aktivitas",
+  "settings.reasonCountsAsLoss": "Dihitung sebagai kerugian di Laba Rugi",
+  "settings.reasonCountsAsLossHelp":
+    "Mati: unit keluar dari stok sebesar harga pokoknya tetapi tidak masuk Laba Rugi (pemakaian internal, transfer, servis). Hidup: kerugian sungguhan — hilang, dicuri, rusak tak bisa diperbaiki.",
+  "settings.reasonCountsAsLossAria": "{{reason}} dihitung sebagai kerugian",
   "settings.referralSources": "Sumber referal",
   "settings.rename": "Ganti nama",
   "settings.renumber": "Ubah nomor",
