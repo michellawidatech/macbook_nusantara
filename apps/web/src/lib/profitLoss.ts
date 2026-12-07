@@ -33,6 +33,14 @@
  *   `PENARIKAN_TOKOPEDIA`, 2026-11-13): money moving from Shopee's pot to the
  *   bank — the sale it came from is the revenue. No line below reads those
  *   reasons, and `test/marketplacePot.test.ts` holds that.
+ * - Old-system debts and the owner's capital (`SISTEM_LAMA`, `MODAL`, both
+ *   an `IncomeReason` and an `ExpenseKind`, owner 2026-12-07): a receivable
+ *   or payable from before this app (B2Soft) settled, and the owner putting
+ *   money in or taking it out. Real cash and bank movements, never income or
+ *   expense — staff had typed an old customer's payment for Macs as SELISIH
+ *   and an old receivable as BUNGA, and both showed here as income. Money for
+ *   a unit is a sale or a purchase invoice, never an adjustment. No line below
+ *   reads these, and `test/profitLoss.test.ts` holds that.
  *
  * Pure: no React, no store — a test reads the arithmetic.
  */

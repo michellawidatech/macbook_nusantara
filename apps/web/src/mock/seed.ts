@@ -1186,7 +1186,9 @@ export interface Discount {
  * but which rows already written still carry, so their label resolves;
  * `needsTransaction` marks the ones that mean nothing without a sale, an
  * invoice or a return beside them. `guide` is what the "?" beside the picker
- * shows.
+ * shows. `outsidePnl` (2026-12-07) marks money that moves the cash or the
+ * bank but is neither revenue nor an expense — Profit & Loss and the charts
+ * leave it out, and the dialog says so under the picker.
  *
  * The same values name the DERIVED rows on Income & Expense — a sale's
  * payment is `SALES`, a supplier's is `SUPPLIER` — so the Category column and
@@ -1235,6 +1237,26 @@ export const EXPENSE_CATEGORIES = [
     value: "TRANSFER",
     label: "Bank transfer",
     guide: "Money moved out to another account of the business.",
+  },
+  /*
+   * Money out that is not an expense (owner 2026-12-07). `outsidePnl`: it
+   * moves the cash or the bank like any other row, and Profit & Loss and the
+   * charts leave it out. A unit is never paid for here — that is a purchase
+   * invoice.
+   */
+  {
+    value: "SISTEM_LAMA",
+    label: "Old-system receivable / payable",
+    guide:
+      "Paying off a debt from before this app (B2Soft). Not an expense — stays out of Profit & Loss.",
+    outsidePnl: true,
+  },
+  {
+    value: "MODAL",
+    label: "Owner capital / withdrawal",
+    guide:
+      "The owner taking money out of the business. Not an expense — stays out of Profit & Loss.",
+    outsidePnl: true,
   },
   {
     value: "BUNGA",
@@ -1335,6 +1357,27 @@ export const INCOME_REASONS = [
     value: "SELISIH",
     label: "Balance mismatch",
     guide: "The counted balance is above the books.",
+  },
+  /*
+   * Money in that is not revenue (owner 2026-12-07: an old customer's payment
+   * for Macs had been typed as a mismatch, an old receivable as interest, and
+   * Profit & Loss showed both as income). `outsidePnl`: it moves the cash or
+   * the bank like any other row, and Profit & Loss and the charts leave it
+   * out. A unit is never paid for here — that is a sale.
+   */
+  {
+    value: "SISTEM_LAMA",
+    label: "Old-system receivable / payable",
+    guide:
+      "A customer paying off a debt from before this app (B2Soft). Not revenue — stays out of Profit & Loss.",
+    outsidePnl: true,
+  },
+  {
+    value: "MODAL",
+    label: "Owner capital / withdrawal",
+    guide:
+      "The owner putting money into the business. Not revenue — stays out of Profit & Loss.",
+    outsidePnl: true,
   },
   /*
    * Money withdrawn from a marketplace's seller balance into the bank (owner

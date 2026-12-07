@@ -6512,6 +6512,49 @@ describe("a marketplace's seller balance (2026-11-13)", () => {
     });
   }, 180_000);
 
+  it("commits old-system debts and the owner's capital both ways (2026-12-07)", async () => {
+    // Migration 20261207120000: money outside Profit & Loss.
+    await loadDemo();
+    const incomes = ["SISTEM_LAMA", "MODAL"].map((reason) => ({
+      id: `inc-${reason.toLowerCase()}`,
+      reason,
+      amount: 50_000_000,
+      date: "2026-12-07",
+      method: "TRANSFER",
+    }));
+    const expenses = ["SISTEM_LAMA", "MODAL"].map((kind) => ({
+      id: `exp-${kind.toLowerCase()}`,
+      kind,
+      amount: 20_000_000,
+      date: "2026-12-07",
+      method: "TRANSFER",
+    }));
+    await commitStore(db, {
+      staffId: ACTOR,
+      store: "main",
+      changes: encodeChangeset(
+        diffStore(
+          { incomes: [], expenses: [] } as unknown as StoreShape,
+          { incomes, expenses } as unknown as StoreShape,
+        ),
+      ),
+    });
+    expect(
+      await db.manualIncome.findMany({
+        where: { id: { in: incomes.map((i) => i.id) } },
+        select: { reason: true },
+        orderBy: { reason: "asc" },
+      }),
+    ).toEqual([{ reason: "SISTEM_LAMA" }, { reason: "MODAL" }]);
+    expect(
+      await db.expense.findMany({
+        where: { id: { in: expenses.map((e) => e.id) } },
+        select: { kind: true },
+        orderBy: { kind: "asc" },
+      }),
+    ).toEqual([{ kind: "SISTEM_LAMA" }, { kind: "MODAL" }]);
+  }, 180_000);
+
   it("projects the Shopee balance's starting point (2026-11-15)", async () => {
     // Migration 20261115090000 writes both rows; `truncateAll` took them.
     for (const [key, value] of [

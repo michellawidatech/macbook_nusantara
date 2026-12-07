@@ -39,6 +39,25 @@ describe("the revenue-vs-expense trend", () => {
     expect(months.map((m) => m.income)).toEqual([0, 500, 1_000]);
     expect(months.map((m) => m.expense)).toEqual([0, 0, 300]);
   });
+
+  it("is not revenue or expense: old-system debts and the owner's capital (2026-12-07)", () => {
+    const last = new Date(2030, 2, 15);
+    const at = new Date(2030, 2, 5, 10);
+    const rows = [
+      row(at, "INCOME", "SALES", 1_000),
+      row(at, "EXPENSE", "PAYROLL", 300),
+      row(at, "INCOME", "SISTEM_LAMA", 50_000),
+      row(at, "INCOME", "MODAL", 40_000),
+      row(at, "EXPENSE", "SISTEM_LAMA", 20_000),
+      row(at, "EXPENSE", "MODAL", 10_000),
+    ];
+    const months = monthlyFlow(rows, last, 1);
+    expect(months.map((m) => m.income)).toEqual([1_000]);
+    expect(months.map((m) => m.expense)).toEqual([300]);
+    expect(
+      expenseBreakdown(rows, new Date(2030, 2, 1)).map((s) => s.category),
+    ).toEqual(["PAYROLL"]);
+  });
 });
 
 describe("the expense breakdown", () => {

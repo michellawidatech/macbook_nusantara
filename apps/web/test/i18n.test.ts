@@ -134,6 +134,13 @@ describe("catalogue", () => {
       "Tokopedia withdrawal",
       "Money moved from the Shopee seller balance to the bank. Not revenue — the sales were.",
       "Money moved from the Tokopedia seller balance to the bank. Not revenue — the sales were.",
+      // Both lists — old-system debts and the owner's capital (2026-12-07).
+      "Old-system receivable / payable",
+      "Owner capital / withdrawal",
+      "A customer paying off a debt from before this app (B2Soft). Not revenue — stays out of Profit & Loss.",
+      "Paying off a debt from before this app (B2Soft). Not an expense — stays out of Profit & Loss.",
+      "The owner putting money into the business. Not revenue — stays out of Profit & Loss.",
+      "The owner taking money out of the business. Not an expense — stays out of Profit & Loss.",
     ];
     const untranslated = englishKeyed.filter(
       (key) => typeof CATALOGUES.id[key] !== "string",
