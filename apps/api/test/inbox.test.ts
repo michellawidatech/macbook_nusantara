@@ -674,7 +674,14 @@ describe("a thread the bot handed to a person", () => {
   }
 
   it("is listed first, with the topic and the bot's note", async () => {
-    await inbound({ id: "wamid.QUIET", from: "628111000999", text: "halo" });
+    // A minute older: the list is newest first, and two rows written in the
+    // same millisecond would tie and fall back to the phone number's order.
+    await inbound({
+      id: "wamid.QUIET",
+      from: "628111000999",
+      text: "halo",
+      ts: new Date(Date.now() - 60_000),
+    });
     await handedOver();
 
     const res = await get("");
