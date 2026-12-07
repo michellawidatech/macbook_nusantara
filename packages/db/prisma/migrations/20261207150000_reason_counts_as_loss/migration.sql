@@ -1,0 +1,14 @@
+-- A stock adjustment's reason says whether its stock-out is a loss
+-- (owner 2026-12-07).
+--
+-- Profit & Loss counted every unit adjusted out of stock as a cost, so two
+-- iPads the shop keeps for its own use ("Internal Use") showed as a
+-- Rp 19.6 jt stock adjustment. A unit moved for internal use, a transfer or
+-- a service trip is still the shop's: an asset, not a loss. Only a reason
+-- switched on here — lost, stolen, broken beyond repair — puts its
+-- adjustments on the Profit & Loss "Penyesuaian barang" line. A stock
+-- count's shortage, which no adjustment writes, counts as before.
+--
+-- Additive: one column, false for every existing reason. Nothing is
+-- rewritten.
+ALTER TABLE "Reason" ADD COLUMN "countsAsLoss" BOOLEAN NOT NULL DEFAULT false;

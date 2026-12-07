@@ -41,6 +41,13 @@
  *   and an old receivable as BUNGA, and both showed here as income. Money for
  *   a unit is a sale or a purchase invoice, never an adjustment. No line below
  *   reads these, and `test/profitLoss.test.ts` holds that.
+ * - A unit or counted piece taken out of stock by an adjustment whose reason
+ *   is not a loss (`Reason.countsAsLoss` off, owner 2026-12-07: two iPads
+ *   adjusted out as "Internal Use" showed as Rp 19.6 jt of Penyesuaian
+ *   barang — *"it is just a purchase"*). Internal use, a transfer, a service
+ *   trip: the shop still owns the machine, so it is an asset, not a loss.
+ *   Only a reason switched to "counts as a loss" — and a stock count's
+ *   shortage, which no adjustment wrote — is on that line.
  *
  * Pure: no React, no store — a test reads the arithmetic.
  */
@@ -51,6 +58,7 @@ import { billAfterReturns } from "./salePayments.js";
 import { returnedSerials } from "./saleStatus.js";
 import { costIndex } from "./service.js";
 import { lineCost } from "./stock.js";
+import { adjustmentOfEvent } from "./stockHistory.js";
 import { writeDownAt } from "./writeDown.js";
 
 /** The half-open instant range a report covers: from ≤ t < until. */
@@ -418,10 +426,20 @@ export function profitLoss(db: MockDb, p: Period): ProfitLoss {
 }
 
 /**
- * Penyesuaian barang — stock lost or found, at cost. A unit marked lost or
- * written off is its cost; one found again gives it back. A counted product's
- * stock-count and correction moves count the same way, except a correction
- * that belongs to a sale (Edit transaction), which is the sale's own cost.
+ * Penyesuaian barang — stock LOST or found, at cost. A unit marked lost or
+ * written off is its cost; one found again gives back what its loss took. A
+ * counted product's stock-count and correction moves count the same way,
+ * except a correction that belongs to a sale (Edit transaction), which is the
+ * sale's own cost.
+ *
+ * A loss only (owner 2026-12-07). A move out done by a stock adjustment
+ * counts when the adjustment's reason `countsAsLoss`; one under internal use,
+ * transfer or service is the shop's own machine moving and stays out. A move
+ * no adjustment wrote — a stock count's `OPNAME_HILANG` — counts as before.
+ * A unit's way back follows the move out it undoes: it gives back a counted
+ * loss and nothing else, so an out and its undo always net to nothing. A
+ * counted correction carrying a reason counts only under a loss reason; a
+ * stock count's move always does.
  */
 function stockWriteOffs(
   db: MockDb,
@@ -437,16 +455,28 @@ function stockWriteOffs(
     list.push(e);
     bySerial.set(e.serial, list);
   }
+  const isLoss = lossReasons(db);
+  const adjustmentOf = adjustmentOfEvent(db.adjustments);
   const GONE = new Set(["HILANG", "KOREKSI_KELUAR"]);
   for (const [serial, list] of bySerial) {
     list.sort((a, b) => a.seq - b.seq);
+    // Whether the unit's current spell out of stock is a counted loss — read
+    // across every event, not just the period's, since a unit lost last
+    // month may be found in this one.
+    let counted = false;
     for (let i = 0; i < list.length; i += 1) {
       const e = list[i]!;
-      if (!within(e.at, p)) continue;
       const before = i > 0 ? list[i - 1]!.toStatus : "";
       const lost = GONE.has(e.toStatus) && !GONE.has(before);
       const found = !GONE.has(e.toStatus) && GONE.has(before);
-      if (lost || found)
+      if (lost) {
+        const adj = adjustmentOf(e);
+        counted = adj === undefined || isLoss(adj.reasonId);
+      }
+      if (!lost && !found) continue;
+      const counts = counted;
+      if (found) counted = false;
+      if (counts && within(e.at, p))
         b.add({
           date: e.at,
           ref: e.refCode ?? "",
@@ -459,6 +489,10 @@ function stockWriteOffs(
     if (!within(m.at, p)) continue;
     if (m.type !== "OPNAME" && m.type !== "KOREKSI") continue;
     if (m.orderId !== undefined || m.orderLineId !== undefined) continue;
+    // An adjustment's move under a reason that is not a loss: internal use,
+    // a transfer, a service trip — the pieces are still the shop's.
+    if (m.type === "KOREKSI" && m.reasonId !== undefined && !isLoss(m.reasonId))
+      continue;
     b.add({
       date: m.at,
       ref: m.refCode ?? "",
@@ -467,6 +501,14 @@ function stockWriteOffs(
     });
   }
   return b.line("stockAdjust");
+}
+
+/** Whether a reason's stock-out is a real loss (`Reason.countsAsLoss`). */
+function lossReasons(db: MockDb): (reasonId: string) => boolean {
+  const loss = new Set(
+    db.reasons.filter((r) => r.countsAsLoss === true).map((r) => r.id),
+  );
+  return (id) => loss.has(id);
 }
 
 /** Penurunan harga barang — each write-down, on its own day. */

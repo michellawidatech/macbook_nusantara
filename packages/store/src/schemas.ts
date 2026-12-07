@@ -421,6 +421,8 @@ export function storeSchemas<M extends MoneyCodec>(money: M) {
     activity: z.enum(REASON_ACTIVITIES),
     label: z.string().min(1),
     active: z.boolean(),
+    /** Its stock-out is a loss in Profit & Loss (2026-12-07). Absent: no. */
+    countsAsLoss: z.boolean().optional(),
   });
 
   const qcDescription = z.strictObject({

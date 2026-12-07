@@ -137,6 +137,14 @@ export interface Reason {
   activity: ReasonActivity;
   label: string;
   active: boolean;
+  /**
+   * An ADJUSTMENT reason whose stock-out is a real loss — lost, stolen,
+   * broken beyond repair — and so a cost in Profit & Loss (owner 2026-12-07).
+   * Absent or false: the unit leaves stock at cost and stays out of P&L
+   * (internal use, transfer, service). See `stockWriteOffs` in
+   * lib/profitLoss.ts.
+   */
+  countsAsLoss?: boolean;
 }
 /**
  * A phrase QC reaches for when describing a machine (owner revision
@@ -2157,6 +2165,8 @@ export function buildSeed(): MockDb {
       activity: "ADJUSTMENT",
       label: "Selisih Stock Opname",
       active: true,
+      // A machine that was not on the rack is gone: a real loss.
+      countsAsLoss: true,
     },
     {
       id: "rsn-cus-return",

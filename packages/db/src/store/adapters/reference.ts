@@ -504,6 +504,7 @@ export const reasons: Adapter<"reasons"> = {
       activity: r.activity,
       label: r.label,
       active: r.active,
+      countsAsLoss: r.countsAsLoss,
     }));
   },
   lock: (tx, keys) => lockRows(tx, "Reason", "id", keys),
@@ -516,6 +517,10 @@ export const reasons: Adapter<"reasons"> = {
         activity: n.activity,
         label: n.label.trim(),
         active: n.active,
+        // A till that predates the switch sends no value: leave the row's.
+        ...(n.countsAsLoss !== undefined
+          ? { countsAsLoss: n.countsAsLoss }
+          : {}),
       };
       if (r.base === undefined) {
         const max = await tx.reason.aggregate({ _max: { sortOrder: true } });
