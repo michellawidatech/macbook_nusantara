@@ -3268,6 +3268,126 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     }
   }, 180_000);
 
+  /*
+   * Owner ask 2026-12-05 on Settings → Warehouses & locations: "should be
+   * able to remove it, like CRUD". Only a warehouse nothing has ever named —
+   * a used one keeps "switch off".
+   */
+  it("deletes a warehouse nothing has used, and refuses one a unit, rack or invoice names (2026-12-05)", async () => {
+    await loadDemo();
+    const app = new PrismaClient({ datasourceUrl: asRole("nusantara_app") });
+    try {
+      const wh = (id: string, code: string): Row => ({
+        id,
+        code,
+        name: `ZZ Gudang ${code}`,
+        active: true,
+        kind: "GUDANG",
+      });
+      const created = await commitStore(app, {
+        staffId: ACTOR,
+        changes: encodeChangeset(
+          diffStore(
+            { warehouses: [] },
+            {
+              warehouses: [
+                wh("wh_app_unused", "91"),
+                wh("wh_app_unit", "92"),
+                wh("wh_app_rack", "93"),
+                wh("wh_app_po", "94"),
+              ],
+            },
+          ),
+        ),
+      });
+      const held = new Map(
+        (created.rows.warehouses as Row[]).map((r) => {
+          const row = decodeRow("warehouses", r);
+          return [row["id"] as string, row];
+        }),
+      );
+
+      // Each of the other three is used by exactly one thing.
+      await commitStore(app, {
+        staffId: ACTOR,
+        changes: encodeChangeset(
+          diffStore(
+            { racks: [] },
+            {
+              racks: [
+                {
+                  id: "rack_app_93",
+                  warehouseId: "wh_app_rack",
+                  name: "Rack 1",
+                  active: true,
+                },
+              ],
+            },
+          ),
+        ),
+      });
+      const unit = await db.unit.findFirstOrThrow({
+        where: { status: "TERSEDIA" },
+      });
+      await db.unit.update({
+        where: { id: unit.id },
+        data: { locationId: "wh_app_unit", rackId: null },
+      });
+      const po = await db.purchaseOrder.findFirstOrThrow();
+      await db.purchaseOrder.update({
+        where: { id: po.id },
+        data: { locationId: "wh_app_po" },
+      });
+
+      const remove = (id: string) =>
+        commitStore(app, {
+          staffId: ACTOR,
+          changes: encodeChangeset(
+            diffStore({ warehouses: [held.get(id)!] }, { warehouses: [] }),
+          ),
+        });
+
+      const removal = await remove("wh_app_unused");
+      expect(removal.removed.warehouses).toEqual(["wh_app_unused"]);
+      expect(
+        await db.location.findUnique({ where: { id: "wh_app_unused" } }),
+      ).toBeNull();
+      // Audited like every other removal: who, and what the row was.
+      const line = await db.auditLog.findFirst({
+        where: {
+          entity: "warehouses",
+          entityId: "wh_app_unused",
+          action: "DELETE",
+        },
+      });
+      expect(line?.staffId).toBe(ACTOR);
+      expect(JSON.parse(line!.before!)).toMatchObject({
+        code: "91",
+        name: "ZZ Gudang 91",
+      });
+
+      for (const [id, what] of [
+        ["wh_app_unit", /\bunit\b/],
+        ["wh_app_rack", /\brak\b/],
+        ["wh_app_po", /\bpembelian\b/],
+      ] as const) {
+        const err = await remove(id).catch((e: unknown) => e);
+        expect(err, id).toBeInstanceOf(StoreValidationError);
+        expect((err as Error).message).toMatch(/tidak bisa dihapus/);
+        expect((err as Error).message).toMatch(what);
+        expect(
+          await db.location.findUnique({ where: { id } }),
+          id,
+        ).not.toBeNull();
+      }
+      expect(
+        await db.rack.findUnique({ where: { id: "rack_app_93" } }),
+      ).not.toBeNull();
+    } finally {
+      await app.$disconnect();
+    }
+  }, 180_000);
+
   it("deletes an Income & Expense adjustment, and refuses one inside a closed book (2026-10-24)", async () => {
     await loadDemo(); // the payment methods an expense names
     const app = new PrismaClient({ datasourceUrl: asRole("nusantara_app") });
