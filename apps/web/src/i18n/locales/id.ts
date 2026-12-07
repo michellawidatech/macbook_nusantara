@@ -2064,6 +2064,11 @@ export const id: Record<string, string> = {
   "settings.usedBy": "Dipakai oleh",
   "settings.warehouse": "Gudang",
   "settings.warehouses": "Gudang",
+  "settings.warehousesHelp":
+    "Stok yang diterima sebuah akun masuk ke gudang akun itu. Klik nama untuk menggantinya. Gudang yang belum pernah dipakai bisa dihapus; begitu ada unit, rak atau dokumen yang menyebutnya, gudang itu hanya bisa dinonaktifkan.",
+  "settings.warehouseEntity": "gudang {{label}}",
+  "settings.warehouseDeleteBlocked":
+    "Gudang ini sudah pernah dipakai, jadi tidak bisa dihapus — nonaktifkan saja.",
 
   // ── Settings — grading configuration (owner ask 2026-08-27) ──────────
   "settings.gradingAddCriterion": "Tambah kriteria",

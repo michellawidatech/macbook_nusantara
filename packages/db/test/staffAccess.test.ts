@@ -48,7 +48,8 @@ const ACCOUNTS: Record<string, Fixture> = {
   dina: { role: "OWNER", finance: true },
   hardi: { role: "STAFF" },
   ririn: { role: "STAFF" },
-  yopi: { role: "STAFF", home: "store2" },
+  // Live (owner, 2026-12-05): Pagedangan's admins see its finance.
+  yopi: { role: "STAFF", home: "store2", finance: true },
   agent: { role: "STAFF", active: false },
 };
 
@@ -126,7 +127,7 @@ describe("the backfill", () => {
       ["widatech", "store2", "SUPERADMIN", true, true],
     ]);
     expect((await mapping()).filter((r) => r[0] === "yopi")).toEqual([
-      ["yopi", "store2", "ADMIN", false, false],
+      ["yopi", "store2", "ADMIN", false, true],
     ]);
     const hardi = await db.staffStore.findUniqueOrThrow({
       where: { staffId_store: { staffId: id("hardi"), store: "main" } },

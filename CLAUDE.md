@@ -4935,6 +4935,26 @@ Decisions that outlived those documents:
     scorecards, trend and flag lists are gone; Run now and the reviewer model
     are under *Review settings*.
   - **/chat lists threads newest message first**, whatever their tags.
+- **A warehouse nothing has ever used can be deleted — 2026-12-05** (owner on
+  Settings → Warehouses & locations: *"should be able to remove it, like
+  CRUD"*). A bin on the row (`DeleteAction`, confirm "Delete warehouse 05 ·
+  SERVICE IBENK?"); disabled with a reason once a unit, ledger row, rack (on
+  or off), invoice, stock move, stock-in, stock count, service visit or the
+  account's own default names it (`warehouseInUse`, lib/warehouses.ts). A
+  used one keeps only its switch. `removeUnusedWarehouse` in
+  `adapters/reference.ts` counts all sixteen foreign keys into "Location" in
+  the DATABASE inside the commit — sales, shifts and other accounts' defaults
+  (`Staff` and, one-database, `StaffStore`) included, which the browser never
+  holds — and names what it found in the refusal; every key is ON DELETE
+  RESTRICT, so a racing use fails the DELETE. One database: a warehouse is one
+  store's row, so its uses are counted unfiltered (whatever names it keeps
+  it); the gate refuses another store's warehouse and the lookup/DELETE carry
+  the session's store again.
+  Migration `20261207090000_warehouse_delete_unused` grants `nusantara_app`
+  DELETE on `Location` only. ⚠️ The thirteenth sanctioned hard delete; do not
+  generalise it. `DeleteAction`'s disabled button now sits in a span so its
+  reason tooltip actually shows (React drops mouse events on a disabled
+  button).
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

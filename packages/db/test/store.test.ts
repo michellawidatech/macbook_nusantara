@@ -3376,6 +3376,237 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     }
   }, 180_000);
 
+  /*
+   * Owner ask 2026-12-05 on Settings → Warehouses & locations: "should be
+   * able to remove it, like CRUD". Only a warehouse nothing has ever named —
+   * a used one keeps "switch off".
+   */
+  it("deletes a warehouse nothing has used, and refuses one a unit, rack or invoice names (2026-12-05)", async () => {
+    await loadDemo();
+    const app = new PrismaClient({ datasourceUrl: asRole("nusantara_app") });
+    try {
+      const wh = (id: string, code: string): Row => ({
+        id,
+        code,
+        name: `ZZ Gudang ${code}`,
+        active: true,
+        kind: "GUDANG",
+      });
+      const created = await commitStore(app, {
+        staffId: ACTOR,
+        store: "main",
+        changes: encodeChangeset(
+          diffStore(
+            { warehouses: [] },
+            {
+              warehouses: [
+                wh("wh_app_unused", "91"),
+                wh("wh_app_unit", "92"),
+                wh("wh_app_rack", "93"),
+                wh("wh_app_po", "94"),
+              ],
+            },
+          ),
+        ),
+      });
+      const held = new Map(
+        (created.rows.warehouses as Row[]).map((r) => {
+          const row = decodeRow("warehouses", r);
+          return [row["id"] as string, row];
+        }),
+      );
+
+      // Each of the other three is used by exactly one thing.
+      await commitStore(app, {
+        staffId: ACTOR,
+        store: "main",
+        changes: encodeChangeset(
+          diffStore(
+            { racks: [] },
+            {
+              racks: [
+                {
+                  id: "rack_app_93",
+                  warehouseId: "wh_app_rack",
+                  name: "Rack 1",
+                  active: true,
+                },
+              ],
+            },
+          ),
+        ),
+      });
+      const unit = await db.unit.findFirstOrThrow({
+        where: { status: "TERSEDIA" },
+      });
+      await db.unit.update({
+        where: { id: unit.id },
+        data: { locationId: "wh_app_unit", rackId: null },
+      });
+      const po = await db.purchaseOrder.findFirstOrThrow();
+      await db.purchaseOrder.update({
+        where: { id: po.id },
+        data: { locationId: "wh_app_po" },
+      });
+
+      const remove = (id: string) =>
+        commitStore(app, {
+          staffId: ACTOR,
+          store: "main",
+          changes: encodeChangeset(
+            diffStore({ warehouses: [held.get(id)!] }, { warehouses: [] }),
+          ),
+        });
+
+      const removal = await remove("wh_app_unused");
+      expect(removal.removed.warehouses).toEqual(["wh_app_unused"]);
+      expect(
+        await db.location.findUnique({ where: { id: "wh_app_unused" } }),
+      ).toBeNull();
+      // Audited like every other removal: who, and what the row was.
+      const line = await db.auditLog.findFirst({
+        where: {
+          entity: "warehouses",
+          entityId: "wh_app_unused",
+          action: "DELETE",
+        },
+      });
+      expect(line?.staffId).toBe(ACTOR);
+      expect(JSON.parse(line!.before!)).toMatchObject({
+        code: "91",
+        name: "ZZ Gudang 91",
+      });
+
+      for (const [id, what] of [
+        ["wh_app_unit", /\bunit\b/],
+        ["wh_app_rack", /\brak\b/],
+        ["wh_app_po", /\bpembelian\b/],
+      ] as const) {
+        const err = await remove(id).catch((e: unknown) => e);
+        expect(err, id).toBeInstanceOf(StoreValidationError);
+        expect((err as Error).message).toMatch(/tidak bisa dihapus/);
+        expect((err as Error).message).toMatch(what);
+        expect(
+          await db.location.findUnique({ where: { id } }),
+          id,
+        ).not.toBeNull();
+      }
+      expect(
+        await db.rack.findUnique({ where: { id: "rack_app_93" } }),
+      ).not.toBeNull();
+    } finally {
+      await app.$disconnect();
+    }
+  }, 180_000);
+
+  /*
+   * One database, two stores (2026-12-04): a warehouse is one store's row, so
+   * only that store may delete it. A Pagedangan session naming a Gading
+   * Serpong warehouse is refused by the commit's gate and nothing is deleted;
+   * its own unused warehouse it may delete.
+   */
+  it("a Pagedangan session cannot delete a Gading Serpong warehouse, only its own (2026-12-07)", async () => {
+    const app = new PrismaClient({ datasourceUrl: asRole("nusantara_app") });
+    try {
+      const wh = (id: string, code: string): Row => ({
+        id,
+        code,
+        name: `ZZ Gudang ${code}`,
+        active: true,
+        kind: "GUDANG",
+      });
+      const make = async (store: "main" | "store2", row: Row) => {
+        const created = await commitStore(app, {
+          staffId: ACTOR,
+          store,
+          changes: encodeChangeset(
+            diffStore({ warehouses: [] }, { warehouses: [row] }),
+          ),
+        });
+        return decodeRow(
+          "warehouses",
+          (created.rows.warehouses as Row[]).find((r) => r["id"] === row.id)!,
+        );
+      };
+      const gs = await make("main", wh("wh_gs_spare", "81"));
+      const pgd = await make("store2", wh("wh_pgd_spare", "82"));
+
+      const remove = (store: "main" | "store2", row: Row) =>
+        commitStore(app, {
+          staffId: ACTOR,
+          store,
+          changes: encodeChangeset(
+            diffStore({ warehouses: [row] }, { warehouses: [] }),
+          ),
+        });
+
+      const err = await remove("store2", gs).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(StoreValidationError);
+      expect((err as Error).message).toMatch(/tidak ditemukan/);
+      expect(
+        await db.location.findUnique({ where: { id: "wh_gs_spare" } }),
+      ).toMatchObject({ storeId: "main", active: true });
+      expect(
+        await db.auditLog.count({
+          where: { entity: "warehouses", action: "DELETE" },
+        }),
+      ).toBe(0);
+
+      const removal = await remove("store2", pgd);
+      expect(removal.removed.warehouses).toEqual(["wh_pgd_spare"]);
+      expect(
+        await db.location.findUnique({ where: { id: "wh_pgd_spare" } }),
+      ).toBeNull();
+      expect(
+        await db.location.findUnique({ where: { id: "wh_gs_spare" } }),
+      ).not.toBeNull();
+    } finally {
+      await app.$disconnect();
+    }
+  }, 180_000);
+
+  it("refuses a warehouse that is an account's default in its store (2026-12-07)", async () => {
+    const app = new PrismaClient({ datasourceUrl: asRole("nusantara_app") });
+    try {
+      const row: Row = {
+        id: "wh_pgd_default",
+        code: "83",
+        name: "ZZ Gudang 83",
+        active: true,
+        kind: "GUDANG",
+      };
+      const created = await commitStore(app, {
+        staffId: ACTOR,
+        store: "store2",
+        changes: encodeChangeset(
+          diffStore({ warehouses: [] }, { warehouses: [row] }),
+        ),
+      });
+      await db.staffStore.update({
+        where: { staffId_store: { staffId: ACTOR, store: "store2" } },
+        data: { defaultLocationId: "wh_pgd_default" },
+      });
+      const base = decodeRow(
+        "warehouses",
+        (created.rows.warehouses as Row[])[0]!,
+      );
+      const err = await commitStore(app, {
+        staffId: ACTOR,
+        store: "store2",
+        changes: encodeChangeset(
+          diffStore({ warehouses: [base] }, { warehouses: [] }),
+        ),
+      }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(StoreValidationError);
+      expect((err as Error).message).toMatch(/gudang default akun staf/);
+      expect(
+        await db.location.findUnique({ where: { id: "wh_pgd_default" } }),
+      ).not.toBeNull();
+    } finally {
+      await app.$disconnect();
+    }
+  }, 180_000);
+
   it("deletes an Income & Expense adjustment, and refuses one inside a closed book (2026-10-24)", async () => {
     await loadDemo(); // the payment methods an expense names
     const app = new PrismaClient({ datasourceUrl: asRole("nusantara_app") });

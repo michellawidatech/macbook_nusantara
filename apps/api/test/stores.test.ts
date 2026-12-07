@@ -8,7 +8,7 @@
  * One database (TEST_DATABASE_URL). The accounts as the owner mapped them:
  * Ersen and Widatech superadmins of both stores with finance and approve,
  * Dina a Gading Serpong admin with finance, Hardi a Gading Serpong admin,
- * Yopi a Pagedangan admin — and Tanpa, an account with no store at all.
+ * Yopi a Pagedangan admin with finance (owner, 2026-12-05) — and Tanpa, an account with no store at all.
  */
 import { Writable } from "node:stream";
 import type { Express } from "express";
@@ -94,7 +94,8 @@ beforeEach(async () => {
       person("s_widatech", "widatech", boss),
       person("s_dina", "dina", { canViewFinance: true }),
       person("s_hardi", "hardi"),
-      person("s_yopi", "yopi", { homeStore: "store2" }),
+      // Live (owner, 2026-12-05): Pagedangan's admins see its finance.
+      person("s_yopi", "yopi", { homeStore: "store2", canViewFinance: true }),
     ],
   });
   await backfillAccess(db);
@@ -242,7 +243,7 @@ describe("signing in", () => {
       username: "yopi",
       role: "ADMIN",
       canApprove: false,
-      canViewFinance: false,
+      canViewFinance: true,
       store: { key: "store2", name: "Pagedangan" },
       stores: [{ key: "store2", name: "Pagedangan" }],
       chatbot: false,
@@ -532,25 +533,34 @@ describe("who may change what", () => {
     expect(byErsen.status).toBe(200);
   });
 
-  it("gives Pagedangan's finance and approvals to superadmins only", async () => {
-    await db.expense.create({
-      data: {
-        id: "exp_pgd",
-        storeId: "store2",
-        kind: "OPERATIONAL",
-        amount: 50_000n,
-        date: "2026-12-04",
-        methodId: "pm_cash",
-        staffId: "s_ersen",
-        createdAt: NOW,
-      },
-    });
+  it("gives Yopi Pagedangan's finance only, and approvals to superadmins only (owner, 2026-12-05)", async () => {
+    for (const [id, storeId] of [
+      ["exp_pgd", "store2"],
+      ["exp_gs", "main"],
+    ] as const) {
+      await db.expense.create({
+        data: {
+          id,
+          storeId,
+          kind: "OPERATIONAL",
+          amount: 50_000n,
+          date: "2026-12-04",
+          methodId: "pm_cash",
+          staffId: "s_ersen",
+          createdAt: NOW,
+        },
+      });
+    }
     const yopi = await signIn("yopi");
     expect(yopi.res.body.staff).toMatchObject({
-      canViewFinance: false,
+      canViewFinance: true,
       canApprove: false,
     });
-    expect((await snapshot(yopi.cookie))["expenses"]).toEqual([]);
+    expect(
+      ((await snapshot(yopi.cookie))["expenses"] as { id: string }[]).map(
+        (e) => e.id,
+      ),
+    ).toEqual(["exp_pgd"]);
     const decide = await request(app)
       .post("/api/change-requests/cr_none/approve")
       .set("Cookie", yopi.cookie)

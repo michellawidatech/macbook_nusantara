@@ -8,8 +8,9 @@
  * removal is refused and the page offers "inactive" instead, which is what
  * every one of these screens already does. The exceptions are a discount
  * no sale has redeemed (`removeUnusedDiscount`), a supplier or customer no
- * document names (`removeUnusedSupplier`, `removeUnusedCustomer`), and money
- * typed in by hand (`removeAdjustment`), which nothing points at.
+ * document names (`removeUnusedSupplier`, `removeUnusedCustomer`), a
+ * warehouse nothing has ever used (`removeUnusedWarehouse`), and money typed
+ * in by hand (`removeAdjustment`), which nothing points at.
  *
  * Payment methods, suppliers and the managed lists are master — both stores
  * share them. Warehouses, racks, salespeople, customers, discounts and the
@@ -130,7 +131,10 @@ export const warehouses: Adapter<"warehouses"> = {
     const { tx } = ctx;
     for (const r of rows) {
       const n = r.next;
-      if (n === undefined) throw refuseRemoval("warehouses", r.key);
+      if (n === undefined) {
+        await removeUnusedWarehouse(ctx, r.key);
+        continue;
+      }
       if (r.base === undefined) {
         const max = await tx.location.aggregate({
           where: scopeWhere(ctx, "warehouses"),
@@ -172,6 +176,88 @@ export const warehouses: Adapter<"warehouses"> = {
     }
   },
 };
+
+/**
+ * A warehouse nothing has ever used can be deleted outright (owner ask
+ * 2026-12-05: "should be able to remove it, like CRUD"). Every relation below
+ * is one of the sixteen foreign keys into "Location" — a unit there now or
+ * ever (its ledger's from/to), a rack, an invoice, a sale, a stock move or
+ * stock-in, a stock count's session, scope or surplus, a service visit either
+ * way, a shift, an account's default (the old `Staff` column and its default
+ * per store, `StaffStore`) — and one row of any of them keeps the warehouse,
+ * which is then only switched off. Read from the DATABASE, not the browser's
+ * copy, inside this commit; every key is ON DELETE RESTRICT besides, so a use
+ * racing the commit fails the DELETE rather than orphaning.
+ *
+ * One database, two stores (2026-12-04): a warehouse is one store's row, so
+ * whatever names it is that store's too — the counts are by foreign key, not
+ * filtered by store, and any row anywhere that names it keeps it. The commit's
+ * gate has already refused another store's warehouse; the lookup and the
+ * DELETE carry the store again, so a row of the other store can never be
+ * removed from here even if the gate were bypassed.
+ */
+const WAREHOUSE_USES = {
+  units: "unit",
+  unitEventsFrom: "riwayat unit",
+  unitEventsTo: "riwayat unit",
+  racks: "rak",
+  purchaseOrders: "pembelian",
+  orders: "penjualan",
+  stockMoves: "pergerakan stok",
+  stockIns: "stok masuk",
+  opnameSessions: "stock opname",
+  opnameScopes: "stock opname",
+  opnameSurplus: "stock opname",
+  serviceFrom: "servis",
+  serviceTo: "servis",
+  shifts: "shift",
+  staffDefaults: "gudang default akun staf",
+  staffStoreDefaults: "gudang default akun staf",
+} as const;
+
+async function removeUnusedWarehouse(
+  ctx: WriteContext,
+  id: string,
+): Promise<void> {
+  const { tx } = ctx;
+  const row = await tx.location.findUnique({
+    where: { id },
+    select: {
+      storeId: true,
+      _count: {
+        select: Object.fromEntries(
+          Object.keys(WAREHOUSE_USES).map((k) => [k, true]),
+        ) as Record<keyof typeof WAREHOUSE_USES, true>,
+      },
+    },
+  });
+  if (row === null) return;
+  if (row.storeId !== ctx.store) {
+    throw new StoreValidationError(
+      `Location ${id} tidak ditemukan.`,
+      "warehouses",
+      id,
+    );
+  }
+  const uses = [
+    ...new Set(
+      (Object.keys(WAREHOUSE_USES) as (keyof typeof WAREHOUSE_USES)[])
+        .filter((k) => row._count[k] > 0)
+        .map((k) => WAREHOUSE_USES[k]),
+    ),
+  ];
+  if (uses.length > 0) {
+    throw new StoreValidationError(
+      `Gudang ini sudah dipakai (${uses.join(", ")}) dan tidak bisa dihapus — nonaktifkan saja (warehouses ${id}).`,
+      "warehouses",
+      id,
+    );
+  }
+  await tx.location.delete({
+    where: { id, ...scopeWhere(ctx, "warehouses") },
+  });
+  ctx.touch("warehouses", id);
+}
 
 export const racks: Adapter<"racks"> = {
   collection: "racks",

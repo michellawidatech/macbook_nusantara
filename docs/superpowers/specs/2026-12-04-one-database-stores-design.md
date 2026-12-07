@@ -32,7 +32,7 @@ the chatbot only in Gading Serpong.
 | Accounts | superadmin: **Ersen, Widatech** (both stores). admin GS: **Dina, Hardi, Ririn**. admin PGD: **Yopi, Alex** |
 | Chatbot | Gading Serpong only (unchanged) |
 | Who manages accounts | **superadmin only** — adding people, roles, sign-in, Finance/Approve. Admins see their store's Account tab, read-only. Also superadmin only: chatbot, WhatsApp, Instagram settings and clearing Activity |
-| Finance & approvals | **per store, per person**. GS keeps today's (Dina finance; Ersen, Widatech both). PGD: **superadmins only** for now — Yopi and Alex run the store without finance or approvals |
+| Finance & approvals | **per store, per person**. GS keeps today's (Dina finance; Ersen, Widatech both). PGD: ~~superadmins only for now~~ — **owner change 2026-12-05: Yopi and Alex see Pagedangan's finance**; approvals stay superadmin-only |
 | Bank, QRIS/EDC, cash | **separate per store** — each store's payments, cash and bank reconciliation stand alone |
 | Same serial in both stores | **a record per store** — serial unique per store, each with its own history |
 

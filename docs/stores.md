@@ -52,7 +52,8 @@ role in a store, with Finance and Approve per store:
 Sign-in lands in the account's store (an admin's store; Gading Serpong for a
 superadmin). Today: Ersen and Widatech superadmin in both stores with Finance
 and Approve; Dina Gading Serpong admin with Finance; Hardi and Ririn Gading
-Serpong admins without either; Yopi and Alex Pagedangan admins without either.
+Serpong admins without either; Yopi and Alex Pagedangan admins with Finance
+(Pagedangan's only) and without Approve (owner, 2026-12-05).
 The legacy `Staff.role/canApprove/canViewFinance/homeStore/stores/canManageStores`
 columns are still written in step (never read) until a later release drops
 them.
@@ -61,7 +62,7 @@ People are managed in Settings → Account (superadmins only), or on the Mac min
 
 ```bash
 sudo -u _nusantara /opt/nusantara/current/ops/run staff --list
-sudo -u _nusantara /opt/nusantara/current/ops/run staff --username yopi --name 'Yopi' --role ADMIN --store store2 --initial
+sudo -u _nusantara /opt/nusantara/current/ops/run staff --username yopi --name 'Yopi' --role ADMIN --store store2 --finance on --initial
 ```
 
 `--approve on` stays Widatech's alone.
@@ -102,6 +103,22 @@ Until this runs, production is the two-database build: Pagedangan's stock is
 in `nusantara_pos_store2`. Every step names what it should print; anything
 else stops the cutover.
 
+**Steps 3 to 7 are one command** (after step 2, at closing time):
+
+```bash
+scp deploy/macmini/ops/{cutover-one-database,retire-store2,nusantara-deploy} mac@nusantara-mini:/tmp/ && ssh -t mac@nusantara-mini "sudo zsh /tmp/cutover-one-database"
+```
+
+It refuses unless the live release is the one-database one (its RELEASE has
+`one-database=`, `/api/health` answers with it; pass the tag, e.g.
+`sudo zsh /tmp/cutover-one-database v2026.12.08`, to insist on that one),
+prints `staff --list` and refuses unless Ersen and Widatech are SUPERADMIN in
+both stores and Yopi and Alex Pagedangan ADMIN (step 3), shows the dry run
+(step 4) and asks you to type `MOVE`, moves (step 5), runs `retire-store2`
+(step 7), and prints the smoke test (step 8). It stops at the first problem
+and says which step; before `MOVE` nothing has changed. The steps below are
+what it does, for reading along or doing one by hand.
+
 1. **Green branch.** `pnpm test && pnpm typecheck && pnpm lint` pass; CI is
    green on the pull request.
 2. **Tag** — after closing time; ask Ersen and Widatech not to open
@@ -120,15 +137,16 @@ else stops the cutover.
    `ssh mac@nusantara-mini 'sudo -u _nusantara /opt/nusantara/current/ops/run staff --list'`
    → ersen and widatech `main`/`store2` SUPERADMIN, finance and approve on;
    dina `main` ADMIN, finance on, approve as today; hardi and ririn `main`
-   ADMIN, off/off; yopi and alex `store2` ADMIN, off/off (both were created
-   on 2026-12-05 with their home in Pagedangan, so the backfill made them its
-   admins). Anything else is fixed with `ops/run staff` before going on.
+   ADMIN, off/off; yopi and alex `store2` ADMIN, finance on, approve off (both
+   were created on 2026-12-05 with their home in Pagedangan and Finance on, so
+   the backfill made them its admins with Pagedangan's finance — owner,
+   2026-12-05). Anything else is fixed with `ops/run staff` before going on.
 4. **Rehearse** — the whole move, rolled back (it holds the store commit lock
    for its few seconds, so a Gading Serpong save waits rather than
    interleaves):
    `ssh mac@nusantara-mini 'sudo -u _nusantara /opt/nusantara/current/ops/run move-pagedangan'`
    → Unit 417 → 417, UnitEvent 417, PurchaseOrder 1 → 1
-   (`PI-PGD-2026/12-000001`), Location 1 → 1, Sku about 264 (the 19 stocked
+   (`PI-PGD-2026/12-000006`), Location 1 → 1, Sku about 264 (the 19 stocked
    variants plus Pagedangan's `apl_` iPad catalogue, about 245), CatalogModel
    the stocked products' models plus 37 `apl_`; added categories Desk Phone,
    Monitor, Other, PC; added supplier MIX ITEM LOT; left behind the battery
@@ -146,9 +164,9 @@ else stops the cutover.
    stock in Gading Serpong. Do steps 5 to 7 back to back, and do not roll back
    in between.
 6. **Pagedangan's admins** — only if step 3 did not already list them:
-   `… ops/run staff --username yopi --name 'Yopi' --role ADMIN --store store2 --initial`
-   and the same for `alex` / `Alex`; `staff --list` shows both `store2` ADMIN
-   off/off. If they are listed but nobody knows their password, the same
+   `… ops/run staff --username yopi --name 'Yopi' --role ADMIN --store store2 --finance on --initial`
+   and the same for `alex` / `Alex`; `staff --list` shows both `store2` ADMIN,
+   finance on, approve off. If they are listed but nobody knows their password, the same
    command with `--initial` resets it.
 7. **Switch the configuration** —
    `scp deploy/macmini/ops/{retire-store2,nusantara-deploy} mac@nusantara-mini:/tmp/ && ssh -t mac@nusantara-mini "sudo zsh /tmp/retire-store2"`
@@ -163,8 +181,9 @@ else stops the cutover.
    themselves (`.pre-retire-store2`).
 8. **Smoke test** — Ersen: Gading Serpong's stock unchanged; switch to
    Pagedangan: 417 units across its 19 stocked variants, invoice
-   `PI-PGD-2026/12-000001`, the Master group visible. Yopi: lands in
-   Pagedangan, the Store group only, no Financial & Report, no chatbot. Dina:
+   `PI-PGD-2026/12-000006`, the Master group visible. Yopi: lands in
+   Pagedangan, the Store group only, Financial & Report for Pagedangan only,
+   no chatbot. Dina:
    Gading Serpong, finance visible, no Master group. The next nightly backup
    is one file, `nusantara-<stamp>.dump`. The moved warehouse keeps Gading
    Serpong's copied code and name — rename it in Pagedangan's Settings if the

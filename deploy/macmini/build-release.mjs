@@ -313,6 +313,7 @@ for (const f of [
   "nusantara-deploy",
   "setup-deploy-access",
   "retire-store2",
+  "cutover-one-database",
   "reset-transactions",
   "fix-skus",
   "void-sale",

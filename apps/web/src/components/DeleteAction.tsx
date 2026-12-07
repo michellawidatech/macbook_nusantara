@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { cloneElement, useState } from "react";
 import { DeleteOutlined } from "@ant-design/icons";
 import { App, Button, Popconfirm, Tooltip } from "antd";
 import type { ButtonProps } from "antd";
@@ -51,7 +51,15 @@ export function DeleteAction({
   );
 
   if (blockedReason) {
-    return <Tooltip title={blockedReason}>{button}</Tooltip>;
+    // A disabled button fires no mouse events (React drops them), so the
+    // reason hangs off a wrapper the pointer can reach.
+    return (
+      <Tooltip title={blockedReason}>
+        <span style={{ display: "inline-block", cursor: "not-allowed" }}>
+          {cloneElement(button, { style: { pointerEvents: "none" } })}
+        </span>
+      </Tooltip>
+    );
   }
 
   const handleConfirm = async () => {

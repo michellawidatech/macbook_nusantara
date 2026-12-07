@@ -7,7 +7,9 @@
  * Nothing here is ever deleted. A warehouse that has held stock, a reason that
  * has been used, a supplier a PO points at — deleting any of them would orphan
  * history, so everything is deactivated instead and stops being offered in new
- * forms while the old records keep resolving.
+ * forms while the old records keep resolving. The one exception is a
+ * warehouse nothing has ever used (owner ask 2026-12-05), which has a Delete
+ * beside its switch (`warehouseInUse`).
  */
 import { useState, type ReactNode } from "react";
 import {
@@ -54,9 +56,11 @@ import type { ReasonActivity } from "../../mock/seed.js";
 import { useTranslation } from "react-i18next";
 import {
   warehouseCode,
+  warehouseInUse,
   warehouseLabel,
   warehouseLabelOf,
 } from "../../lib/warehouses.js";
+import { DeleteAction } from "../../components/DeleteAction.js";
 
 /** One entry of the Settings list. */
 interface SettingsItem {
@@ -139,9 +143,10 @@ export function SettingsPage() {
     <Flex vertical gap={16}>
       <Card title={t("settings.warehouses", "Warehouses")}>
         <Typography.Paragraph type="secondary">
-          Stock received by an account lands in that account's warehouse. Click
-          a name to rename it. A warehouse holding stock can only be switched
-          off, never deleted.
+          {t(
+            "settings.warehousesHelp",
+            "Stock received by an account lands in that account's warehouse. Click a name to rename it. A warehouse that has never been used can be deleted; once a unit, rack or document has named it, it can only be switched off.",
+          )}
         </Typography.Paragraph>
         <Form
           form={whForm}
@@ -271,6 +276,38 @@ export function SettingsPage() {
                     }
                     mutate((d) => {
                       d.warehouses.find((x) => x.id === w.id)!.active = on;
+                    });
+                  }}
+                />
+              ),
+            },
+            {
+              // Only a warehouse nothing has ever used (owner ask
+              // 2026-12-05). The store adapter asks the database again.
+              title: "",
+              key: "delete",
+              width: 56,
+              render: (_, w) => (
+                <DeleteAction
+                  size="small"
+                  entityLabel={t(
+                    "settings.warehouseEntity",
+                    "warehouse {{label}}",
+                    {
+                      label: warehouseLabel(w),
+                    },
+                  )}
+                  blockedReason={
+                    warehouseInUse(db, w.id)
+                      ? t(
+                          "settings.warehouseDeleteBlocked",
+                          "This warehouse has been used, so it can't be deleted — switch it off instead.",
+                        )
+                      : undefined
+                  }
+                  onConfirm={async () => {
+                    mutate((d) => {
+                      d.warehouses = d.warehouses.filter((x) => x.id !== w.id);
                     });
                   }}
                 />

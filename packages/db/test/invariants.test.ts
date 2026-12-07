@@ -783,6 +783,23 @@ describe("an unused supplier or customer can be deleted (2026-10-21)", () => {
   });
 });
 
+describe("an unused warehouse can be deleted (2026-12-05)", () => {
+  it("grants DELETE on Location to the app alone, and not on its racks", async () => {
+    const { rows } = await owner.query(
+      `SELECT has_table_privilege('nusantara_app','"Location"','DELETE')     AS app_location,
+              has_table_privilege('nusantara_agent','"Location"','DELETE')   AS agent_location,
+              has_table_privilege('nusantara_app','"Location"','TRUNCATE')   AS app_truncate,
+              has_table_privilege('nusantara_app','"Rack"','DELETE')         AS app_rack`,
+    );
+    expect(rows[0]).toEqual({
+      app_location: true,
+      agent_location: false,
+      app_truncate: false,
+      app_rack: false,
+    });
+  });
+});
+
 describe("an Income & Expense adjustment can be deleted (2026-10-24)", () => {
   it("grants DELETE on the two tables to the app alone", async () => {
     const { rows } = await owner.query(
