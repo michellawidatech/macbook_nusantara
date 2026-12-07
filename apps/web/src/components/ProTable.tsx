@@ -206,6 +206,8 @@ export interface ProTableProps<T> extends Omit<
   extra?: ReactNode | ((selected: T[], shown: readonly T[]) => ReactNode);
   /** Turn on row selection. Wide viewports only; see this file's docblock. */
   selectable?: boolean;
+  /** A row this returns false for cannot be ticked (an import row with no specs). */
+  rowSelectable?: (record: T) => boolean;
   /**
    * The rows carry `children` and are drawn as a tree (owner ask 2026-09-24:
    * Payable is *"a expandable column per supplier"*).
@@ -369,6 +371,7 @@ export function ProTable<T extends object>({
   toolbar,
   extra,
   selectable = false,
+  rowSelectable,
   treeData = false,
   bulkActions,
   resetKey,
@@ -1041,6 +1044,13 @@ export function ProTable<T extends object>({
             ? {
                 selectedRowKeys: selectedKeys,
                 onChange: (keys) => setSelectedKeys(keys),
+                ...(rowSelectable
+                  ? {
+                      getCheckboxProps: (r: T) => ({
+                        disabled: !rowSelectable(r),
+                      }),
+                    }
+                  : {}),
                 // A supplier's tick is its invoices' ticks (see `treeData`).
                 ...(treeData ? { checkStrictly: false } : {}),
               }

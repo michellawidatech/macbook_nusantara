@@ -4520,6 +4520,24 @@ export const id: Record<string, string> = {
   "dupReview.variant": "Varian",
   "products.importDone":
     "{{added}} produk baru, {{linked}} dihubungkan ke produk yang sudah ada, {{skus}} varian ditambahkan. Harga mulai dari Rp 0 — atur sebelum dijual.",
+  "products.importMissingSkipped":
+    "{{n}} model tidak punya spesifikasi Apple dan tidak diimpor — tambahkan manual lewat Tambah produk.",
+  "products.variantOptions": "Pilihan varian",
+  "products.applePage": "Halaman Apple",
+  "products.specsMissing": "Belum ada spesifikasi — isi manual",
+  "products.specsMissingTip":
+    "Spesifikasi Apple untuk model ini belum ada di data kami, jadi tidak bisa diimpor dari sini. Tambahkan manual lewat Tambah produk dan ketik variannya.",
+  "products.specsUnverified": "Belum terverifikasi",
+  "products.specsUnverifiedTip":
+    "Pilihan ini belum dicocokkan dengan halaman Apple — periksa setelah diimpor.",
+  "products.specsAppleCheckChip": "Spesifikasi Apple ✓ — cek RAM per chip",
+  "products.specsCheckChipTip":
+    "Pilihan RAM/SSD Apple berbeda per chip dan AppleDB tidak menyebut chip yang mana, jadi semua pilihan ditawarkan. Cek unitnya sebelum memberi harga.",
+  "products.specsCheckInferredTip":
+    "Dari halaman Apple, tetapi halaman itu mencampur chip dan pembagian memori per chip sebagian disimpulkan. Cek chip dan RAM unitnya.",
+  "products.specsApple": "Spesifikasi Apple ✓",
+  "products.specsAppleTip":
+    "Pilihan varian dibaca dari halaman Tech Specs Apple.",
   "products.importNothingNew":
     "Tidak ada yang baru — semua model yang dipilih sudah ada di katalog.",
   "products.inCatalogue": "Di katalog",
