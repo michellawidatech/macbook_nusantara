@@ -232,6 +232,21 @@ describe("Transaction History", () => {
       within(dialog).getByLabelText("Why this change is needed"),
       "Agreed 1.8jt at the counter",
     );
+    // The sale was paid 2jt in full: a lower price with the payment left
+    // at 2jt is refused (owner report 2026-12-07, CR-2026/12-000006) …
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Send request" }),
+    );
+    expect(
+      (await screen.findAllByText(/are more than the bill/)).length,
+    ).toBeGreaterThan(1);
+    expect(sent.requests).toHaveLength(0);
+    // … and the payment is corrected in the same request.
+    await userEvent.click(
+      within(dialog).getByRole("button", {
+        name: /Set payment to Rp\s?1\.800\.000/,
+      }),
+    );
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Send request" }),
     );
@@ -239,6 +254,9 @@ describe("Transaction History", () => {
     const req = sent.requests[0]!;
     expect(req).toMatchObject({ kind: "EDIT", target: { orderId: SALE } });
     expect(req.summary).toMatch(/Price of .*1\.800\.000/);
+    expect(req.summary).toMatch(
+      /Payments: Rp\s?2\.000\.000 → Rp\s?1\.800\.000/,
+    );
     expect(approvalNeeded(req.changeset)).toMatchObject({
       reason: "SALE_EDITED",
     });
