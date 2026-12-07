@@ -36,7 +36,9 @@ export function approvalGranted(
   before: readonly StoreAccess[],
   after: readonly StoreAccess[],
 ): boolean {
-  return storesOf(after).some((s) => approves(after, s) && !approves(before, s));
+  return storesOf(after).some(
+    (s) => approves(after, s) && !approves(before, s),
+  );
 }
 
 const describe = (a: StoreAccess): string =>

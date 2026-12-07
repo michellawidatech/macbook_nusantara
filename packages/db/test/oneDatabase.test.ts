@@ -142,7 +142,10 @@ describe("store columns", () => {
     expect(missing).toEqual([]);
     expect(
       await rejection(() =>
-        owner.query(`UPDATE "Location" SET "storeId" = 'store3' WHERE id = $1`, [LOC]),
+        owner.query(
+          `UPDATE "Location" SET "storeId" = 'store3' WHERE id = $1`,
+          [LOC],
+        ),
       ),
     ).toMatch(/store_id_immutable|Location_storeId_known/);
     expect(
@@ -158,7 +161,9 @@ describe("store columns", () => {
   it("refuses to move a row to the other store", async () => {
     expect(
       await rejection(() =>
-        app.query(`UPDATE "Location" SET "storeId" = 'store2' WHERE id = $1`, [LOC]),
+        app.query(`UPDATE "Location" SET "storeId" = 'store2' WHERE id = $1`, [
+          LOC,
+        ]),
       ),
     ).toMatch(/store_id_immutable/);
     // Any other change to the row still goes through, storeId named or not.
@@ -176,7 +181,8 @@ describe("store columns", () => {
 
 describe("document numbers", () => {
   const code = async (client: Client, sql: string) =>
-    (await client.query<{ code: string }>(`SELECT ${sql} AS code`)).rows[0]!.code;
+    (await client.query<{ code: string }>(`SELECT ${sql} AS code`)).rows[0]!
+      .code;
   const n = (c: string) => Number(c.slice(-6));
 
   it("numbers Gading Serpong exactly as before and Pagedangan with its mark", async () => {
@@ -199,12 +205,12 @@ describe("document numbers", () => {
     expect(gs2).toMatch(/^PI-\d{4}\/\d{2}-\d{6}$/);
     expect(n(gs2)).toBe(n(gs) + 1);
 
-    expect(await rejection(() => code(app, `next_doc_code('PI', 'store3')`))).toMatch(
-      /store3/,
-    );
-    expect(await rejection(() => code(app, `next_doc_code('pi; x', 'store2')`))).toMatch(
-      /invalid document prefix/,
-    );
+    expect(
+      await rejection(() => code(app, `next_doc_code('PI', 'store3')`)),
+    ).toMatch(/store3/);
+    expect(
+      await rejection(() => code(app, `next_doc_code('pi; x', 'store2')`)),
+    ).toMatch(/invalid document prefix/);
   });
 
   it("refuses a Pagedangan document with a Gading Serpong number, and the reverse", async () => {
@@ -265,15 +271,19 @@ describe("document numbers", () => {
     );
     expect(Number(rows[0]!.last_value)).toBeGreaterThanOrEqual(42);
 
-    expect(await rejection(() => app.query(`SELECT doc_code_advance('nonsense')`))).toMatch(
-      /document code/,
-    );
+    expect(
+      await rejection(() => app.query(`SELECT doc_code_advance('nonsense')`)),
+    ).toMatch(/document code/);
     const { rows: grants } = await owner.query(
       `SELECT has_function_privilege('nusantara_agent','doc_code_advance(text)','EXECUTE') AS agent_advance,
               has_function_privilege('nusantara_agent','next_doc_code(text, text)','EXECUTE') AS agent_next,
               has_function_privilege('nusantara_app','next_doc_code(text, text)','EXECUTE') AS app_next`,
     );
-    expect(grants[0]).toEqual({ agent_advance: false, agent_next: true, app_next: true });
+    expect(grants[0]).toEqual({
+      agent_advance: false,
+      agent_next: true,
+      app_next: true,
+    });
   });
 });
 
@@ -290,7 +300,9 @@ describe("rows that must agree on their store", () => {
          VALUES ($1,'od_model2',$1,'MacBook Air M1 8/256',12000000,9000000,false,now(),$2)`,
         [id, store],
       );
-    expect(await rejection(() => sku("od_sku_main", "main"))).toMatch(/foreign key/);
+    expect(await rejection(() => sku("od_sku_main", "main"))).toMatch(
+      /foreign key/,
+    );
     await sku("od_sku_pgd", "store2");
   });
 });
@@ -499,7 +511,9 @@ describe("Activity", () => {
       );
     const left = async () =>
       (
-        await owner.query<{ id: string }>(`SELECT id FROM "AuditLog" ORDER BY id`)
+        await owner.query<{ id: string }>(
+          `SELECT id FROM "AuditLog" ORDER BY id`,
+        )
       ).rows.map((r) => r.id);
 
     await log("a_main", "main");
@@ -511,13 +525,15 @@ describe("Activity", () => {
     expect(await left()).toEqual(["a_main"]);
 
     await log("b_pgd", "store2");
-    const { rows: zero } = await app.query<{ n: number }>(`SELECT audit_log_clear() AS n`);
+    const { rows: zero } = await app.query<{ n: number }>(
+      `SELECT audit_log_clear() AS n`,
+    );
     expect(zero[0]!.n).toBe(1);
     expect(await left()).toEqual(["b_pgd"]);
 
-    expect(await rejection(() => app.query(`SELECT audit_log_clear('store3')`))).toMatch(
-      /store3/,
-    );
+    expect(
+      await rejection(() => app.query(`SELECT audit_log_clear('store3')`)),
+    ).toMatch(/store3/);
     const { rows: grants } = await owner.query(
       `SELECT has_function_privilege('nusantara_app','audit_log_clear(text)','EXECUTE')   AS app_clear,
               has_function_privilege('nusantara_agent','audit_log_clear(text)','EXECUTE') AS agent_clear`,

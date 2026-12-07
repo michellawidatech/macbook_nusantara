@@ -221,9 +221,7 @@ describe("salespeople are accounts, in Gading Serpong", () => {
     ) as unknown as Record<string, Row[]>;
     const unit = snap["units"]!.find((u) => u["status"] === "TERSEDIA")!;
     const serial = unit["serial"] as string;
-    const seq = snap["events"]!.filter(
-      (e) => e["serial"] === serial,
-    ).length;
+    const seq = snap["events"]!.filter((e) => e["serial"] === serial).length;
     const code = "SI-2026/09-Tsa80001";
     const sale = {
       id: "o_sa8_new",

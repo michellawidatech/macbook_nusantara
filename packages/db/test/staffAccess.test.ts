@@ -99,7 +99,13 @@ async function mapping(): Promise<unknown[][]> {
        FROM "StaffStore" x JOIN "Staff" s ON s.id = x."staffId"
       ORDER BY s.username, x.store`,
   );
-  return rows.map((r) => [r.username, r.store, r.role, r.canApprove, r.canViewFinance]);
+  return rows.map((r) => [
+    r.username,
+    r.store,
+    r.role,
+    r.canApprove,
+    r.canViewFinance,
+  ]);
 }
 
 async function backfill(): Promise<number> {
@@ -110,9 +116,7 @@ async function backfill(): Promise<number> {
 describe("the backfill", () => {
   it("backfills the owner's mapping", async () => {
     await backfill();
-    expect(
-      (await mapping()).filter((r) => r[0] !== "yopi"),
-    ).toEqual([
+    expect((await mapping()).filter((r) => r[0] !== "yopi")).toEqual([
       ["dina", "main", "ADMIN", false, true],
       ["ersen", "main", "SUPERADMIN", true, true],
       ["ersen", "store2", "SUPERADMIN", true, true],
@@ -133,7 +137,9 @@ describe("the backfill", () => {
   it("runs again without touching an account that already has access", async () => {
     await backfill();
     const before = await mapping();
-    await owner.query(`UPDATE "Staff" SET "canViewFinance" = true WHERE username = 'hardi'`);
+    await owner.query(
+      `UPDATE "Staff" SET "canViewFinance" = true WHERE username = 'hardi'`,
+    );
     expect(await backfill()).toBe(0);
     expect(await mapping()).toEqual(before);
   });
@@ -149,7 +155,9 @@ describe("homeStoreOf", () => {
   });
   it("lands an admin in their store and a superadmin in Gading Serpong", () => {
     expect(homeStoreOf([row("store2", "ADMIN")])).toBe("store2");
-    expect(homeStoreOf([row("main", "SUPERADMIN"), row("store2", "SUPERADMIN")])).toBe("main");
+    expect(
+      homeStoreOf([row("main", "SUPERADMIN"), row("store2", "SUPERADMIN")]),
+    ).toBe("main");
     expect(homeStoreOf([row("store2", "SUPERADMIN")])).toBe("main");
     expect(homeStoreOf([])).toBeUndefined();
   });
@@ -188,9 +196,9 @@ describe("writing access", () => {
       }),
     );
     const access = await accessOf(db, id("ersen"));
-    expect(access.map((a) => [a.store, a.role, a.canApprove, a.canViewFinance])).toEqual([
-      ["store2", "ADMIN", false, true],
-    ]);
+    expect(
+      access.map((a) => [a.store, a.role, a.canApprove, a.canViewFinance]),
+    ).toEqual([["store2", "ADMIN", false, true]]);
   });
 
   it("refuses to remove a superadmin or an account's last store", async () => {
@@ -209,21 +217,33 @@ describe("writing access", () => {
     await backfill();
     await db.$transaction(async (tx) => {
       await setStoreAccess(tx, {
-        staffId: id("hardi"), store: "store2", role: "ADMIN", canApprove: false, canViewFinance: false,
+        staffId: id("hardi"),
+        store: "store2",
+        role: "ADMIN",
+        canApprove: false,
+        canViewFinance: false,
       });
       await removeStoreAccess(tx, id("hardi"), "main");
     });
-    expect((await accessOf(db, id("hardi"))).map((a) => a.store)).toEqual(["store2"]);
+    expect((await accessOf(db, id("hardi"))).map((a) => a.store)).toEqual([
+      "store2",
+    ]);
   });
 
   it("keeps the old columns honest for a rollback", async () => {
     await backfill();
     await db.$transaction((tx) =>
       setStoreAccess(tx, {
-        staffId: id("yopi"), store: "store2", role: "ADMIN", canApprove: false, canViewFinance: false,
+        staffId: id("yopi"),
+        store: "store2",
+        role: "ADMIN",
+        canApprove: false,
+        canViewFinance: false,
       }),
     );
-    const yopi = await db.staff.findUniqueOrThrow({ where: { id: id("yopi") } });
+    const yopi = await db.staff.findUniqueOrThrow({
+      where: { id: id("yopi") },
+    });
     expect(yopi).toMatchObject({
       role: "STAFF",
       homeStore: "store2",
@@ -232,7 +252,9 @@ describe("writing access", () => {
       canApprove: false,
       canViewFinance: false,
     });
-    const ersen = await db.staff.findUniqueOrThrow({ where: { id: id("ersen") } });
+    const ersen = await db.staff.findUniqueOrThrow({
+      where: { id: id("ersen") },
+    });
     expect(ersen).toMatchObject({
       role: "OWNER",
       homeStore: "main",
@@ -247,12 +269,20 @@ describe("writing access", () => {
 describe("a default warehouse per store", () => {
   it("keeps a default warehouse per store, and refuses one of the other store", async () => {
     await backfill();
-    await db.$transaction((tx) => setDefaultLocation(tx, id("hardi"), "main", GS_LOC));
-    expect((await accessOf(db, id("hardi")))[0]?.defaultLocationId).toBe(GS_LOC);
+    await db.$transaction((tx) =>
+      setDefaultLocation(tx, id("hardi"), "main", GS_LOC),
+    );
+    expect((await accessOf(db, id("hardi")))[0]?.defaultLocationId).toBe(
+      GS_LOC,
+    );
     await expect(
-      db.$transaction((tx) => setDefaultLocation(tx, id("hardi"), "main", PGD_LOC)),
+      db.$transaction((tx) =>
+        setDefaultLocation(tx, id("hardi"), "main", PGD_LOC),
+      ),
     ).rejects.toBeInstanceOf(StoreAccessError);
-    await db.$transaction((tx) => setDefaultLocation(tx, id("hardi"), "main", null));
+    await db.$transaction((tx) =>
+      setDefaultLocation(tx, id("hardi"), "main", null),
+    );
     expect((await accessOf(db, id("hardi")))[0]?.defaultLocationId).toBeNull();
   });
 });

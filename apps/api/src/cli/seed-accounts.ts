@@ -92,10 +92,7 @@ function parseArgs(argv: readonly string[]): Args {
 }
 
 type Action =
-  | "dibuat"
-  | "diberi kata sandi awal"
-  | "dijadikan superadmin"
-  | "tetap";
+  "dibuat" | "diberi kata sandi awal" | "dijadikan superadmin" | "tetap";
 
 interface Line {
   username: string;

@@ -208,7 +208,9 @@ export function AccountSettings({ me }: { me: Staff }) {
   /** Role, Approve and Finance here, written together as the API takes them. */
   const access = (
     who: StoreAccount,
-    change: Partial<Pick<StoreAccount, "role" | "canApprove" | "canViewFinance">>,
+    change: Partial<
+      Pick<StoreAccount, "role" | "canApprove" | "canViewFinance">
+    >,
   ) =>
     setAccess
       .mutateAsync({
@@ -367,7 +369,10 @@ export function AccountSettings({ me }: { me: Staff }) {
               title: t("staff.username", "Username"),
               key: "username",
               render: (_, a) => (
-                <Typography.Text type="secondary" copyable={{ text: a.username }}>
+                <Typography.Text
+                  type="secondary"
+                  copyable={{ text: a.username }}
+                >
                   {a.username}
                 </Typography.Text>
               ),
@@ -487,7 +492,9 @@ export function AccountSettings({ me }: { me: Staff }) {
               render: (_, a) => {
                 const { upsell } = salesStats(a);
                 return upsell > 0 ? (
-                  <Typography.Text type="success">{fmtRp(upsell)}</Typography.Text>
+                  <Typography.Text type="success">
+                    {fmtRp(upsell)}
+                  </Typography.Text>
                 ) : (
                   fmtRp(0)
                 );

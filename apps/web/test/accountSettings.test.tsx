@@ -157,7 +157,8 @@ function cellUnder(row: HTMLElement, title: string): HTMLElement {
     .getAllByRole("columnheader")
     .map((h) => h.textContent?.trim());
   const index = headers.indexOf(title);
-  if (index < 0) throw new Error(`no column "${title}" in ${headers.join("|")}`);
+  if (index < 0)
+    throw new Error(`no column "${title}" in ${headers.join("|")}`);
   return within(row).getAllByRole("cell")[index]!;
 }
 
@@ -208,8 +209,7 @@ describe("the Account tab", () => {
     );
     await waitFor(() =>
       expect(
-        calls.find((c) => c.method === "POST" && c.path === "/api/staff")
-          ?.body,
+        calls.find((c) => c.method === "POST" && c.path === "/api/staff")?.body,
       ).toMatchObject({
         name: "Mila Dua",
         username: "mila",
@@ -241,9 +241,9 @@ describe("the Account tab", () => {
       within(confirm).getByRole("button", { name: /Remove from this store/ }),
     );
     await waitFor(() =>
-      expect(
-        calls.find((c) => c.method === "DELETE")?.path,
-      ).toBe("/api/staff/s_hardi/access"),
+      expect(calls.find((c) => c.method === "DELETE")?.path).toBe(
+        "/api/staff/s_hardi/access",
+      ),
     );
   });
 

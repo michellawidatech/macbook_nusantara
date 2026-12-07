@@ -76,7 +76,14 @@ interface Args {
   readonly initial: boolean;
 }
 
-const VALUED = ["--username", "--name", "--role", "--store", "--finance", "--approve"];
+const VALUED = [
+  "--username",
+  "--name",
+  "--role",
+  "--store",
+  "--finance",
+  "--approve",
+];
 
 function onOff(flag: string, value: string | undefined): boolean | undefined {
   if (value === undefined) return undefined;

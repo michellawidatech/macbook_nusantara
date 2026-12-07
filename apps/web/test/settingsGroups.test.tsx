@@ -188,7 +188,9 @@ describe("Settings on a phone", () => {
     expect(items()).toEqual(STORE_ITEMS);
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
 
-    await userEvent.click(screen.getByRole("menuitem", { name: "Shop identity" }));
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Shop identity" }),
+    );
     expect(await screen.findByLabelText("Contact")).toBeInTheDocument();
     expect(search).toBe("?item=shop");
     expect(screen.queryByRole("menuitem")).toBeNull();

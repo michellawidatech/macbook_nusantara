@@ -349,7 +349,10 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           return present(account, access, store);
         });
         logger.info(
-          { evt: "staff.created", ctx: { staffId: created.id, by: me.id, store } },
+          {
+            evt: "staff.created",
+            ctx: { staffId: created.id, by: me.id, store },
+          },
           "akun staf dibuat",
         );
         res.status(201).json({ account: created });
@@ -387,7 +390,10 @@ export function staffRouter(deps: StaffRouterDeps): Router {
         const deactivates = patch.active === false && target.active;
         if (id === me.id && deactivates) {
           next(
-            reject("Anda tidak bisa menonaktifkan akun Anda sendiri.", "active"),
+            reject(
+              "Anda tidak bisa menonaktifkan akun Anda sendiri.",
+              "active",
+            ),
           );
           return;
         }
@@ -435,7 +441,9 @@ export function staffRouter(deps: StaffRouterDeps): Router {
                 entity: "Staff",
                 entityId: id,
                 action:
-                  field === "active" && after === "false" ? "ARCHIVE" : "UPDATE",
+                  field === "active" && after === "false"
+                    ? "ARCHIVE"
+                    : "UPDATE",
                 field,
                 before,
                 after,
@@ -546,9 +554,7 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           return;
         }
         if (id === me.id) {
-          next(
-            reject("Anda tidak bisa mengeluarkan akun Anda sendiri.", "id"),
-          );
+          next(reject("Anda tidak bisa mengeluarkan akun Anda sendiri.", "id"));
           return;
         }
 
@@ -586,7 +592,10 @@ export function staffRouter(deps: StaffRouterDeps): Router {
           return rows;
         });
         logger.info(
-          { evt: "staff.access.removed", ctx: { staffId: id, by: me.id, store } },
+          {
+            evt: "staff.access.removed",
+            ctx: { staffId: id, by: me.id, store },
+          },
           "akun dikeluarkan dari toko",
         );
         res.json({ id, stores: after.map((a) => a.store) });

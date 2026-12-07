@@ -410,9 +410,7 @@ describe("the account screen, per store", () => {
     expect(await verifyPassword(yopi.passwordHash, INITIAL_PASSWORD)).toBe(
       true,
     );
-    expect(await rowsOf(yopi.id)).toEqual([
-      ["store2", "ADMIN", false, false],
-    ]);
+    expect(await rowsOf(yopi.id)).toEqual([["store2", "ADMIN", false, false]]);
     // The old columns follow, for a rollback.
     expect(yopi).toMatchObject({
       role: "STAFF",
@@ -609,9 +607,7 @@ describe("the account screen, per store", () => {
       .delete("/api/staff/s_dina/access")
       .set("Cookie", widatech);
     expect(removed.status).toBe(200);
-    expect(await rowsOf("s_dina")).toEqual([
-      ["store2", "ADMIN", false, false],
-    ]);
+    expect(await rowsOf("s_dina")).toEqual([["store2", "ADMIN", false, false]]);
   });
 
   it("refuses to remove a superadmin, an account's last store, or oneself", async () => {
@@ -806,7 +802,16 @@ describe("the account screen, per store", () => {
     await expect(
       staffCommand(
         db,
-        ["--username", "hardi", "--role", "ADMIN", "--store", "main", "--approve", "on"],
+        [
+          "--username",
+          "hardi",
+          "--role",
+          "ADMIN",
+          "--store",
+          "main",
+          "--approve",
+          "on",
+        ],
         async () => CHOSEN,
       ),
     ).rejects.toThrow(/widatech/);
@@ -939,9 +944,7 @@ describe("the staff command", () => {
     expect(await verifyPassword(yopi.passwordHash, INITIAL_PASSWORD)).toBe(
       true,
     );
-    expect(await rowsOf(yopi.id)).toEqual([
-      ["store2", "ADMIN", false, false],
-    ]);
+    expect(await rowsOf(yopi.id)).toEqual([["store2", "ADMIN", false, false]]);
     const audit = await db.auditLog.findMany({
       where: { entity: "StaffStore", entityId: `${yopi.id}:store2` },
     });
@@ -1005,7 +1008,15 @@ describe("the staff command", () => {
       [["--username", "ersen", "--home", "main"], /--home/],
       [["--username", "agent", "--initial"], /akun sistem/],
       [
-        ["--username", "baru", "--role", "ADMIN", "--store", "toko3", "--initial"],
+        [
+          "--username",
+          "baru",
+          "--role",
+          "ADMIN",
+          "--store",
+          "toko3",
+          "--initial",
+        ],
         /--store/,
       ],
       [
@@ -1108,10 +1119,34 @@ describe("the accounts seeder", () => {
     const now = new Date();
     await db.salesperson.createMany({
       data: [
-        { id: "sp-1", name: "Ersen", active: true, sortOrder: 1, createdAt: now },
-        { id: "sp-2", name: "Mila", active: true, sortOrder: 2, createdAt: now },
-        { id: "sp-3", name: "Rini", active: true, sortOrder: 3, createdAt: now },
-        { id: "sp-4", name: "Rizal", active: false, sortOrder: 4, createdAt: now },
+        {
+          id: "sp-1",
+          name: "Ersen",
+          active: true,
+          sortOrder: 1,
+          createdAt: now,
+        },
+        {
+          id: "sp-2",
+          name: "Mila",
+          active: true,
+          sortOrder: 2,
+          createdAt: now,
+        },
+        {
+          id: "sp-3",
+          name: "Rini",
+          active: true,
+          sortOrder: 3,
+          createdAt: now,
+        },
+        {
+          id: "sp-4",
+          name: "Rizal",
+          active: false,
+          sortOrder: 4,
+          createdAt: now,
+        },
       ],
     });
     // A seeded human with the placeholder and no store, the way an old seed

@@ -60,7 +60,9 @@ describe("the ownership table", () => {
           storeId.isList ||
           storeId.default !== "main"
         ) {
-          problems.push(`${name}: store, but no required storeId defaulting to "main"`);
+          problems.push(
+            `${name}: store, but no required storeId defaulting to "main"`,
+          );
         }
         continue;
       }
@@ -188,7 +190,14 @@ describe("idsInOtherStore", () => {
     // The same chains count a store's rows.
     const main = await countRowsInStore(db, "main");
     expect(Object.keys(main).sort()).toEqual(storeOwnedModels().sort());
-    expect(main).toMatchObject({ Location: 1, Sku: 1, Unit: 1, UnitEvent: 1, UnitNotePhoto: 1, Order: 0 });
+    expect(main).toMatchObject({
+      Location: 1,
+      Sku: 1,
+      Unit: 1,
+      UnitEvent: 1,
+      UnitNotePhoto: 1,
+      Order: 0,
+    });
     const pgd = await countRowsInStore(db, "store2");
     expect(Object.values(pgd).every((n) => n === 0)).toBe(true);
   });

@@ -216,7 +216,9 @@ function storePath(name: Prisma.ModelName): { from: string; storeId: string } {
     );
     const references = relation?.relationToFields?.[0];
     if (references === undefined) {
-      throw new Error(`storeOwnership: ${at}.${fk} is not a relation to ${parent}`);
+      throw new Error(
+        `storeOwnership: ${at}.${fk} is not a relation to ${parent}`,
+      );
     }
     from += ` JOIN ${quote(parent)} t${alias + 1} ON t${alias + 1}.${quote(references)} = t${alias}.${quote(fk)}`;
     alias += 1;
@@ -273,11 +275,9 @@ export async function idsInOtherStore(
   ids: readonly string[],
 ): Promise<{ model: Prisma.ModelName; id: string }[]> {
   if (ids.length === 0) return [];
-  const rows = await db.$queryRawUnsafe<{ model: Prisma.ModelName; id: string }[]>(
-    idsInOtherStoreSql(),
-    [...ids],
-    store,
-  );
+  const rows = await db.$queryRawUnsafe<
+    { model: Prisma.ModelName; id: string }[]
+  >(idsInOtherStoreSql(), [...ids], store);
   return rows.map((r) => ({ model: r.model, id: r.id }));
 }
 

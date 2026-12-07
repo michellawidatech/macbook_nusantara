@@ -63,7 +63,9 @@ export async function accessOf(
 }
 
 /** First ADMIN row in `STORES` order; else Gading Serpong for a superadmin; else none. */
-export function homeStoreOf(access: readonly StoreAccess[]): StoreKey | undefined {
+export function homeStoreOf(
+  access: readonly StoreAccess[],
+): StoreKey | undefined {
   const admin = ORDER.map((k) =>
     access.find((a) => a.store === k && a.role === "ADMIN"),
   ).find((a) => a !== undefined);
@@ -103,7 +105,9 @@ export async function setStoreAccess(
       if (other === store) continue;
       const had = before.find((a) => a.store === other);
       if (had === undefined) {
-        await tx.staffStore.create({ data: { staffId, store: other, ...flags } });
+        await tx.staffStore.create({
+          data: { staffId, store: other, ...flags },
+        });
       } else if (had.role !== "SUPERADMIN") {
         await tx.staffStore.update({
           where: { staffId_store: { staffId, store: other } },
@@ -112,11 +116,17 @@ export async function setStoreAccess(
       }
     }
   } else if (before.some((a) => a.role === "SUPERADMIN")) {
-    await tx.staffStore.deleteMany({ where: { staffId, store: { not: store } } });
+    await tx.staffStore.deleteMany({
+      where: { staffId, store: { not: store } },
+    });
   }
   await syncLegacyColumns(tx, staffId);
   const after = await accessOf(tx, staffId);
-  await announcePeople(tx, staffId, [...before, ...after].map((a) => a.store));
+  await announcePeople(
+    tx,
+    staffId,
+    [...before, ...after].map((a) => a.store),
+  );
 }
 
 /**
@@ -145,7 +155,9 @@ export async function removeStoreAccess(
   const row = rows.find((a) => a.store === store);
   if (row === undefined) return;
   if (row.role === "SUPERADMIN") {
-    throw new StoreAccessError("A superadmin has every store; demote them first.");
+    throw new StoreAccessError(
+      "A superadmin has every store; demote them first.",
+    );
   }
   if (rows.length <= 1) {
     throw new StoreAccessError("An account keeps at least one store.");
@@ -160,7 +172,10 @@ export async function removeStoreAccess(
  * `homeStore`, `stores`, `canManageStores` = SUPERADMIN, and the approve /
  * finance flags of the home row. An account with no rows is left alone.
  */
-export async function syncLegacyColumns(tx: Tx, staffId: string): Promise<void> {
+export async function syncLegacyColumns(
+  tx: Tx,
+  staffId: string,
+): Promise<void> {
   const access = await accessOf(tx, staffId);
   const home = homeStoreOf(access);
   if (home === undefined) return;
