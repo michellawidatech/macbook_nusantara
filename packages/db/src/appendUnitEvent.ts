@@ -17,8 +17,12 @@ import {
 import { Prisma, type Tx } from "./client.js";
 import { withUnitLocks } from "./withUnitLocks.js";
 import { recordStoreChanges } from "./store/context.js";
+import type { StoreKey } from "./stores.js";
+import { nextDocCode } from "./docCodes.js";
 
 export interface AppendUnitEventInput {
+  /** The store whose unit this is — a serial of the other store is unknown. */
+  readonly store: StoreKey;
   /** The subject of this database (08 §1). Events are addressed by serial. */
   readonly serial: string;
   readonly type: UnitEventType;
@@ -63,7 +67,7 @@ export async function appendUnitEvent(
   tx: Tx,
   input: AppendUnitEventInput,
 ): Promise<AppendedUnitEvent> {
-  const [unit] = await withUnitLocks(tx, [input.serial]);
+  const [unit] = await withUnitLocks(tx, input.store, [input.serial]);
   if (unit === undefined) {
     // withUnitLocks throws UnknownSerialError first; this is for the type.
     throw new Error(`Serial tidak ditemukan: ${input.serial}`);
@@ -111,10 +115,7 @@ export async function appendUnitEvent(
   // code does (08 §2 invariant 10): the app must not be the thing counting.
   let code: string | null = null;
   if (input.type === "DIPINDAH") {
-    const [row] = await tx.$queryRaw<{ code: string }[]>(
-      Prisma.sql`SELECT next_doc_code('TX') AS code`,
-    );
-    code = row?.code ?? null;
+    code = await nextDocCode(tx, "TX", input.store);
   }
 
   const event = await tx.unitEvent.create({
@@ -155,7 +156,7 @@ export async function appendUnitEvent(
   });
   // Every till polls the store's change feed; a machine moved from here (a
   // hold the agent booked, an arrival over /api/inbound) must reach it too.
-  await recordStoreChanges(tx, [
+  await recordStoreChanges(tx, input.store, [
     ["events", event.id],
     ["units", unit.serial],
   ]);

@@ -27,6 +27,7 @@ import {
   type HandoffTopic,
 } from "@nusantara/agent";
 import {
+  CHATBOT_STORE,
   DP_PROOF_PREFIX,
   enqueueOutbox,
   recordStoreChanges,
@@ -37,6 +38,9 @@ import { igsidOf } from "@nusantara/domain";
 import type { Logger } from "@nusantara/logging";
 
 type Tx = Prisma.TransactionClient;
+
+/** A chat task is Gading Serpong's: the chatbot's store (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 export interface ActionInput {
   readonly from: string;
@@ -74,8 +78,8 @@ export async function upsertChatAction(
         : actionKindOf(input.topic));
   const [unit, customer] = await Promise.all([
     input.serial
-      ? tx.unit.findUnique({
-          where: { serial: input.serial },
+      ? tx.unit.findFirst({
+          where: { ...GS, serial: input.serial },
           select: {
             id: true,
             skuId: true,
@@ -85,7 +89,7 @@ export async function upsertChatAction(
         })
       : null,
     tx.customer.findFirst({
-      where: { phone: { in: phoneForms(input.from) } },
+      where: { ...GS, phone: { in: phoneForms(input.from) } },
       select: { id: true },
     }),
   ]);
@@ -118,6 +122,7 @@ export async function upsertChatAction(
     });
     await recordStoreChanges(
       tx,
+      CHATBOT_STORE,
       waiting.map((w) => ["reservationRequests", w.id] as const),
     );
   }

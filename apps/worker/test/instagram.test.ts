@@ -173,6 +173,7 @@ beforeEach(async () => {
   });
   await owner.$transaction(async (tx) => {
     await appendUnitEvent(tx, {
+      store: "main",
       serial: "MBP1",
       type: "DITERIMA",
       staffId: AGENT_STAFF,
@@ -180,6 +181,7 @@ beforeEach(async () => {
       toLocationId: "loc_t",
     });
     await appendUnitEvent(tx, {
+      store: "main",
       serial: "MBP1",
       type: "QC_SELESAI",
       staffId: AGENT_STAFF,

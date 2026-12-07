@@ -12,7 +12,11 @@
  * What only Financial & Report reads is scoped by `auth/financeScope.ts`: an
  * account without `canViewFinance` is sent none of it and may only add to it.
  * An edit or a delete of money needs `canApprove` (`auth/approvalScope.ts`);
- * everybody else sends it as a change request.
+ * everybody else sends it as a change request. An edit of the master lists or
+ * master settings needs a superadmin (`auth/masterScope.ts`).
+ *
+ * Every read and write is in the session's store (`req.store`, 2026-12-04):
+ * the engine projects and stamps that store's rows and refuses the other's.
  *
  * `requireAuth` and `idempotency` are mounted above every business router in
  * app.ts, so a commit needs a live session and a retried commit with the same
@@ -36,6 +40,8 @@ import {
   scopeSnapshot,
 } from "../auth/financeScope.js";
 import { assertApprovalNotNeeded } from "../auth/approvalScope.js";
+import { assertMasterWritable } from "../auth/masterScope.js";
+import { storeOfRequest } from "../auth/middleware.js";
 
 function toApiError(e: unknown): unknown {
   if (e instanceof StoreValidationError) {
@@ -59,7 +65,10 @@ export function storeRouter(db: PrismaClient): Router {
     try {
       const staff = req.staff;
       if (!staff) throw unauthenticated();
-      const snapshot = await snapshotStore(db, { staffId: staff.id });
+      const snapshot = await snapshotStore(db, {
+        staffId: staff.id,
+        store: storeOfRequest(req),
+      });
       res.set("Cache-Control", "no-store");
       res.json({ ...snapshot, db: scopeSnapshot(staff, snapshot.db) });
     } catch (e) {
@@ -73,7 +82,11 @@ export function storeRouter(db: PrismaClient): Router {
       if (!staff) throw unauthenticated();
       const after =
         typeof req.query["after"] === "string" ? req.query["after"] : "0";
-      const delta = await storeChangesSince(db, { staffId: staff.id }, after);
+      const delta = await storeChangesSince(
+        db,
+        { staffId: staff.id, store: storeOfRequest(req) },
+        after,
+      );
       if (delta === "RESET") {
         throw new ApiError(
           410,
@@ -93,11 +106,14 @@ export function storeRouter(db: PrismaClient): Router {
       const staff = req.staff;
       if (!staff) throw unauthenticated();
       assertFinanceWritable(staff, req.body);
+      // Master lists and master settings are both stores' — a superadmin's.
+      assertMasterWritable(staff, req.body);
       // An edit or a delete of money is a REQUEST for anybody who cannot
       // approve (2026-11-13) — `routes/changeRequests.ts` takes those.
       assertApprovalNotNeeded(staff, req.body);
       const result = await commitStore(db, {
         staffId: staff.id,
+        store: storeOfRequest(req),
         changes: req.body,
         // For the activity log (2026-10-22): where the save came from.
         requestId: req.get("x-request-id") ?? null,
@@ -111,7 +127,15 @@ export function storeRouter(db: PrismaClient): Router {
 
   router.get("/photos/:id", async (req, res, next) => {
     try {
-      const photo = await storePhoto(db, req.params.id);
+      // A photograph of the other store's machine is "not found" here.
+      const ours = await db.unitNotePhoto.findFirst({
+        where: {
+          id: req.params.id,
+          note: { unit: { storeId: storeOfRequest(req) } },
+        },
+        select: { id: true },
+      });
+      const photo = ours === null ? null : await storePhoto(db, ours.id);
       if (photo === null) throw notFound("Foto");
       res.set("Content-Type", photo.contentType);
       res.set("Cache-Control", "private, max-age=86400");

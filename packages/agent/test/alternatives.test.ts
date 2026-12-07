@@ -393,7 +393,7 @@ describe("one step up", () => {
     const roomy = await search({ query: "air m3", maxPrice: 9_000_000 });
     expect(roomy["stepUp"]).toBeUndefined();
     await db.unit.update({
-      where: { serial: m2 },
+      where: { storeId_serial: { storeId: "main", serial: m2 } },
       data: { price: 10_000_000n },
     });
     expect(

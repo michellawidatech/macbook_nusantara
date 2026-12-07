@@ -105,8 +105,12 @@ jobs:
       # task's passThroughEnv — turbo's strict env mode hands a task nothing
       # undeclared, and without that every suite silently used its fallback.
       TEST_DATABASE_URL: postgresql://nusantara:nusantara@localhost:5432/nusantara_pos_test
-      # The second store's (2026-12-04): apps/api/test/stores.test.ts opens both.
-      TEST_STORE2_DATABASE_URL: postgresql://nusantara:nusantara@localhost:5432/nusantara_pos_test_store2
+      # The move's source (packages/db/test/movePagedangan.test.ts): Pagedangan's
+      # own database as production's stopped, at 20261204120000_stores. Created
+      # empty below and NOT migrated by `prisma migrate deploy` — that would
+      # take it past where production's stopped. The test itself applies the
+      # migrations up to 20261204120000_stores (and only those), once.
+      TEST_MOVE_SOURCE_DATABASE_URL: postgresql://nusantara:nusantara@localhost:5432/nusantara_pos_test_move_source
       DATABASE_URL: postgresql://nusantara:nusantara@localhost:5432/nusantara_pos_test
 
     steps:
@@ -129,17 +133,17 @@ jobs:
           SQL
           psql "$SUPERUSER_URL" -v ON_ERROR_STOP=1 \
             -c 'CREATE DATABASE "nusantara_pos_test" OWNER nusantara' \
-            -c 'CREATE DATABASE "nusantara_pos_test_store2" OWNER nusantara'
+            -c 'CREATE DATABASE "nusantara_pos_test_move_source" OWNER nusantara'
 
       # roles.sql is not a migration by design: the grants migration aborts with
       # "missing database role(s)" unless these three already exist.
       - name: Create the application roles (roles.sql, as superuser)
         run: psql "$SUPERUSER_URL" -v ON_ERROR_STOP=1 -f packages/db/prisma/roles.sql
 
+      # The test database only: the move's source is migrated by its test, and
+      # only up to 20261204120000_stores (TEST_MOVE_SOURCE_DATABASE_URL above).
       - name: Apply migrations
-        run: |
-          pnpm --filter @nusantara/db exec prisma migrate deploy
-          DATABASE_URL="$TEST_STORE2_DATABASE_URL" pnpm --filter @nusantara/db exec prisma migrate deploy
+        run: pnpm --filter @nusantara/db exec prisma migrate deploy
 
       # `prisma migrate status` lies in this project: a recorded-but-unapplied
       # migration reports clean while the table is missing. The only honest
@@ -356,10 +360,10 @@ jobs:
 
       # Migrations before code, as the owner, through the same tunnel the
       # runbook uses by hand (docs/deploy-macmini.md §3). The deploy key may
-      # forward exactly this one port. BOTH stores' databases (2026-12-04,
-      # docs/stores.md): Gading Serpong's, then Pagedangan's — the owner's
-      # password is the same (roles belong to the cluster), so its URL is
-      # prod's with the database renamed, never a second secret.
+      # forward exactly this one port. ONE database, both stores in it
+      # (docs/stores.md). Pagedangan's own database, nusantara_pos_store2, is
+      # never migrated again: the move reads it as it stopped, at
+      # 20261204120000_stores, and it is then renamed and kept.
       - name: Migrate
         env:
           OWNER_URL: ${{ secrets.PROD_OWNER_DATABASE_URL }}
@@ -371,11 +375,6 @@ jobs:
           ssh -f -N -M -S "$RUNNER_TEMP/tunnel" -o ExitOnForwardFailure=yes \
             -L 55432:127.0.0.1:5432 mini
           DATABASE_URL="$OWNER_URL" pnpm --filter @nusantara/db exec prisma migrate deploy | tee migrate.txt
-          STORE2_URL="${OWNER_URL/nusantara_pos_prod/nusantara_pos_store2}"
-          echo "::add-mask::$STORE2_URL"
-          echo "STORE2_URL=$STORE2_URL" >> "$GITHUB_ENV"
-          echo "--- nusantara_pos_store2 (Pagedangan)" | tee -a migrate.txt
-          DATABASE_URL="$STORE2_URL" pnpm --filter @nusantara/db exec prisma migrate deploy | tee -a migrate.txt
 
       # `prisma migrate status` lies in this project, so the database is asked
       # directly: every migration this tag carries is applied and finished,
@@ -403,7 +402,6 @@ jobs:
             echo "$name: $(wc -l < applied.txt | tr -d ' ') migrations applied, grants t|f|t|f|t"
           }
           verify "$OWNER_URL" nusantara_pos_prod
-          verify "$STORE2_URL" nusantara_pos_store2
 
       - name: Close the tunnel
         if: always()

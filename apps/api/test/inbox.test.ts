@@ -18,6 +18,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -75,6 +76,7 @@ beforeAll(async () => {
       createdAt: new Date(),
     },
   });
+  await backfillAccess(db);
 
   app = createApp({
     db,
@@ -409,6 +411,26 @@ describe("GET /api/inbox/:phone — the context panel", () => {
     expect(res.body.customer.since).toBe("2025-03-14T00:00:00.000Z");
 
     await db.customer.deleteMany({ where: { id: "cust_ctx" } });
+  });
+
+  it("never shows a Pagedangan customer for the number (2026-12-04)", async () => {
+    // The inbox is the chatbot's, and the chatbot Gading Serpong's.
+    await inbound({ id: "ctx.pgd", from: PHONE, text: "halo" });
+    await db.customer.create({
+      data: {
+        id: "cust_pgd",
+        storeId: "store2",
+        name: "Pelanggan Pagedangan",
+        phone: `+${PHONE}`,
+        createdAt: new Date("2025-03-14T00:00:00.000Z"),
+      },
+    });
+    try {
+      const res = await get(`/${PHONE}`);
+      expect(res.body.customer).toBeNull();
+    } finally {
+      await db.customer.deleteMany({ where: { id: "cust_pgd" } });
+    }
   });
 
   it("never returns a customer's address, email or internal note", async () => {

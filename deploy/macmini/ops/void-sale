@@ -7,6 +7,12 @@
 #
 #   sudo -u _nusantara /opt/nusantara/current/ops/void-sale SI-2026/10-000004 SI-2026/10-000005
 #   sudo -u _nusantara /opt/nusantara/current/ops/void-sale --apply SI-2026/10-000004 SI-2026/10-000005
+#   sudo -u _nusantara /opt/nusantara/current/ops/void-sale --store store2 SI-PGD-2026/12-000001
+#
+# Gading Serpong's sales unless --store store2 says Pagedangan's (their codes
+# carry the store's mark, SI-PGD-…): both stores live in one database
+# (docs/stores.md), and every code looked up — the sales, the returns, the
+# refund lines naming them — is that store's only.
 #
 # Without --apply it is a DRY RUN: it does all of it inside a transaction,
 # prints what it found and what the units become, and rolls back.
@@ -38,20 +44,30 @@ home=${NUSANTARA_HOME:-/opt/nusantara}
 pgbin=${PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
 dbname=${NUSANTARA_DB:-nusantara_pos_prod}
 apply=0
-if [[ ${1:-} == --apply ]]; then apply=1; shift; fi
-(( $# > 0 )) || { print -u2 "usage: void-sale [--apply] SI-…  [SI-…]"; exit 64 }
+store=main
+usage() { print -u2 "usage: void-sale [--apply] [--store main|store2] SI-…  [SI-…]"; exit 64 }
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --apply) apply=1; shift ;;
+    --store) (( $# >= 2 )) || usage; store=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[[ $store == (main|store2) ]] || { print -u2 "void-sale: --store is main or store2, not $store"; exit 64 }
+(( $# > 0 )) || usage
 for c in "$@"; do
-  [[ $c =~ '^SI-[0-9]{4}/[0-9]{2}-[0-9A-Za-z]+$' ]] || { print -u2 "void-sale: not a sale code: $c"; exit 64 }
+  [[ $c =~ '^SI-(PGD-)?[0-9]{4}/[0-9]{2}-[0-9A-Za-z]+$' ]] || { print -u2 "void-sale: not a sale code: $c"; exit 64 }
 done
 codes="{${(j:,:)@}}"
 
 export PGPASSFILE=$home/etc/pgpass
 psql=($pgbin/psql --host=127.0.0.1 --username=nusantara --dbname=$dbname
-  -X -v ON_ERROR_STOP=1 --quiet -v codes="$codes")
+  -X -v ON_ERROR_STOP=1 --quiet -v codes="$codes" -v store="$store")
 
 body=$(cat <<'SQL'
 CREATE TEMP TABLE v_order ON COMMIT DROP AS
-  SELECT id, code, ts, total, "discountId" FROM "Order" WHERE code = ANY(:'codes'::text[]);
+  SELECT id, code, ts, total, "discountId" FROM "Order"
+   WHERE "storeId" = :'store' AND code = ANY(:'codes'::text[]);
 DO $$ BEGIN
   IF (SELECT count(*) FROM v_order) <> (SELECT cardinality(current_setting('void.codes')::text[])) THEN
     RAISE EXCEPTION 'not every code is a sale: found %', (SELECT string_agg(code, ', ') FROM v_order);
@@ -65,7 +81,7 @@ CREATE TEMP TABLE v_adjcode ON COMMIT DROP AS
    WHERE "orderId" IN (SELECT id FROM v_order) AND code IS NOT NULL;
 CREATE TEMP TABLE v_ret ON COMMIT DROP AS
   SELECT id, code FROM "UnitReturn"
-   WHERE kind = 'CUSTOMER' AND code IN (SELECT code FROM v_adjcode);
+   WHERE "storeId" = :'store' AND kind = 'CUSTOMER' AND code IN (SELECT code FROM v_adjcode);
 CREATE TEMP TABLE v_event ON COMMIT DROP AS
   SELECT id, "unitId" FROM "UnitEvent"
    WHERE "orderId" IN (SELECT id FROM v_order)
@@ -78,11 +94,13 @@ CREATE TEMP TABLE v_stl ON COMMIT DROP AS
 CREATE TEMP TABLE v_exp ON COMMIT DROP AS
   SELECT id FROM "Expense"
    WHERE "orderId" IN (SELECT id FROM v_order)
-      OR (kind = 'REFUND' AND EXISTS (SELECT 1 FROM v_ret r WHERE "Expense".note LIKE '%' || r.code || '%'));
+      OR ("storeId" = :'store' AND kind = 'REFUND'
+          AND EXISTS (SELECT 1 FROM v_ret r WHERE "Expense".note LIKE '%' || r.code || '%'));
 CREATE TEMP TABLE v_inc ON COMMIT DROP AS
   SELECT id FROM "ManualIncome"
    WHERE "orderId" IN (SELECT id FROM v_order)
-      OR (reason = 'REFUND' AND EXISTS (SELECT 1 FROM v_ret r WHERE "ManualIncome".note LIKE '%' || r.code || '%'));
+      OR ("storeId" = :'store' AND reason = 'REFUND'
+          AND EXISTS (SELECT 1 FROM v_ret r WHERE "ManualIncome".note LIKE '%' || r.code || '%'));
 
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM "WarrantyClaim" WHERE "orderItemId" IN (SELECT id FROM v_item)) THEN
@@ -155,8 +173,8 @@ UPDATE "Unit" u
 SELECT u.serial, u.status, l.name AS location FROM "Unit" u JOIN "Location" l ON l.id = u."locationId"
  WHERE u.id IN (SELECT DISTINCT "unitId" FROM v_event) ORDER BY u.serial;
 
-INSERT INTO "AuditLog" (id, at, entity, "entityId", action, before)
-VALUES (md5(random()::text || clock_timestamp()::text), now() AT TIME ZONE 'UTC', 'Order',
+INSERT INTO "AuditLog" (id, "storeId", at, entity, "entityId", action, before)
+VALUES (md5(random()::text || clock_timestamp()::text), :'store', now() AT TIME ZONE 'UTC', 'Order',
         array_to_string(:'codes'::text[], ','), 'DELETE',
         'void-sale: sales ' || array_to_string(:'codes'::text[], ', ') ||
         coalesce('; returns ' || (SELECT string_agg(code, ', ') FROM v_ret), ''));
@@ -170,7 +188,7 @@ run() {
   { print "BEGIN;"; print "SET LOCAL void.codes = '$codes';"; print -r -- "$body"; print "$1;" } | $psql
 }
 
-print "Database: $dbname — sales: $*"
+print "Database: $dbname — store: $store — sales: $*"
 if (( ! apply )); then
   run ROLLBACK
   print "\nDRY RUN: nothing changed. Run again with --apply to do it."

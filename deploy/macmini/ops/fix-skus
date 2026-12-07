@@ -4,6 +4,12 @@
 #
 #   sudo -u _nusantara /opt/nusantara/current/ops/fix-skus --dry-run
 #   sudo -u _nusantara /opt/nusantara/current/ops/fix-skus
+#   sudo -u _nusantara /opt/nusantara/current/ops/fix-skus --store store2 --dry-run
+#
+# Gading Serpong's catalogue unless --store store2 says Pagedangan's: both
+# stores live in one database, each with its own products and variants, and
+# a variant code is unique per store (docs/stores.md). Every lookup here is
+# that store's only.
 #
 # A DUPLICATE is two live variants of ONE product whose variant labels are the
 # same once the separator is ignored: `i3 · 8GB · 256GB` and `i3 / 8GB / 256GB`.
@@ -35,11 +41,20 @@ home=${NUSANTARA_HOME:-/opt/nusantara}
 pgbin=${PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
 dbname=${NUSANTARA_DB:-nusantara_pos_prod}
 dry=0
-[[ ${1:-} == --dry-run ]] && dry=1
+store=main
+usage() { print -u2 "usage: fix-skus [--dry-run] [--store main|store2]"; exit 64 }
+while (( $# )); do
+  case $1 in
+    --dry-run) dry=1; shift ;;
+    --store) (( $# >= 2 )) || usage; store=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[[ $store == (main|store2) ]] || { print -u2 "fix-skus: --store is main or store2, not $store"; exit 64 }
 
 export PGPASSFILE=$home/etc/pgpass
 psql=($pgbin/psql --host=${PGHOST:-127.0.0.1} --username=${PGUSER:-nusantara}
-  --dbname=$dbname -X -v ON_ERROR_STOP=1 --quiet)
+  --dbname=$dbname -X -v ON_ERROR_STOP=1 --quiet -v store="$store")
 
 # The plan, as SQL every step below reads. One row per live variant that is in
 # a duplicate group: what it is, how much refers to it, and what happens to it.
@@ -56,7 +71,7 @@ SELECT s.id,
      + (SELECT count(*) FROM "OpnameCount" x WHERE x."skuId" = s.id)
      + (SELECT count(*) FROM "OpnameSurplus" x WHERE x."skuId" = s.id)
      + (SELECT count(*) FROM "DiscountSku" x WHERE x."skuId" = s.id) AS n
-  FROM "Sku" s WHERE NOT s.archived;
+  FROM "Sku" s WHERE NOT s.archived AND s."storeId" = :'store';
 
 CREATE TEMP TABLE plan ON COMMIT DROP AS
 WITH live AS (
@@ -103,23 +118,24 @@ SELECT string_agg(m.name || '  [' || m.id || ', ' ||
          (SELECT count(*) FROM "Sku" s WHERE s."modelId" = m.id AND NOT s.archived)
          || ' variants]', E'\n' ORDER BY m.name) AS products
   FROM "CatalogModel" m
- WHERE NOT m.archived
+ WHERE NOT m.archived AND m."storeId" = :'store'
  GROUP BY regexp_replace(upper(m.name), '[^A-Z0-9]', '', 'g')
 HAVING count(*) > 1;
 \echo
 \echo '== Live variants whose codes are the same apart from case or spaces =='
 SELECT string_agg(code, '  |  ') AS codes
-  FROM "Sku" WHERE NOT archived
+  FROM "Sku" WHERE NOT archived AND "storeId" = :'store'
  GROUP BY regexp_replace(upper(code), '\s+', '', 'g')
 HAVING count(*) > 1;
 \echo
 \echo '== Random SKU_ codes still on live variants =='
-SELECT count(*) AS "SKU_ codes" FROM "Sku" WHERE NOT archived AND code ~ '^SKU_';
+SELECT count(*) AS "SKU_ codes" FROM "Sku"
+ WHERE NOT archived AND code ~ '^SKU_' AND "storeId" = :'store';
 ROLLBACK;
 SQL
 }
 
-print "Database: $dbname"
+print "Database: $dbname — store: $store"
 report
 (( dry )) && { print "\n--dry-run: nothing changed."; exit 0 }
 
@@ -154,12 +170,13 @@ UPDATE "Sku" s
 
 UPDATE "Sku" s SET code = h.code FROM handover h WHERE h.keep_id = s.id;
 
-INSERT INTO "StoreChange" (collection, "rowKey")
-SELECT 'skus', id FROM plan WHERE action = 'ARCHIVE'
-UNION SELECT 'skus', keep_id FROM handover;
+-- The change feed and the activity log of the store whose variants these are.
+INSERT INTO "StoreChange" ("storeId", collection, "rowKey")
+SELECT :'store', 'skus', id FROM plan WHERE action = 'ARCHIVE'
+UNION SELECT :'store', 'skus', keep_id FROM handover;
 
-INSERT INTO "AuditLog" (id, at, entity, "entityId", action, field, before, after)
-SELECT 'fixskus-' || p.id, now() AT TIME ZONE 'UTC', 'Sku', p.id, 'ARCHIVE',
+INSERT INTO "AuditLog" (id, "storeId", at, entity, "entityId", action, field, before, after)
+SELECT 'fixskus-' || p.id, :'store', now() AT TIME ZONE 'UTC', 'Sku', p.id, 'ARCHIVE',
        'archived', p.code, 'archived as a duplicate (ops/fix-skus)'
   FROM plan p WHERE p.action = 'ARCHIVE';
 

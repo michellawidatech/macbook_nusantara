@@ -49,6 +49,7 @@
 import { newestRowOwnedByDocument } from "@nusantara/domain";
 import { deepEqual } from "@nusantara/store";
 import type { Prisma, Tx } from "../../client.js";
+import type { StoreKey } from "../../stores.js";
 import { StoreValidationError } from "../errors.js";
 import { BOUGHT_BACK } from "./documents.js";
 import {
@@ -65,6 +66,7 @@ import {
   refuseRemoval,
   sameApartFrom,
 } from "../context.js";
+import { scopeWhere, stampOf } from "../scope.js";
 
 const byId = (keys?: readonly string[]) =>
   keys === undefined ? {} : { id: { in: [...keys] } };
@@ -93,7 +95,7 @@ async function batteryAttributeIds(
 ): Promise<{ categoryId: string; ids: Record<BatteryKey, string> }> {
   const { tx } = ctx;
   const sku = await tx.sku.findUnique({
-    where: { id: skuId },
+    where: { id: skuId, storeId: ctx.store },
     select: { model: { select: { categoryId: true } } },
   });
   if (sku === null) {
@@ -187,7 +189,7 @@ async function syncBattery(
 async function archiveUnit(ctx: WriteContext, serial: string): Promise<void> {
   const { tx } = ctx;
   const unit = await tx.unit.findFirst({
-    where: { serial, archivedAt: null },
+    where: { serial, storeId: ctx.store, archivedAt: null },
     select: {
       id: true,
       status: true,
@@ -261,7 +263,7 @@ async function renameUnit(
 ): Promise<string> {
   const { tx } = ctx;
   const unit = await tx.unit.findFirst({
-    where: { serial: from, archivedAt: null },
+    where: { serial: from, storeId: ctx.store, archivedAt: null },
     select: { id: true },
   });
   if (unit === null) {
@@ -272,9 +274,10 @@ async function renameUnit(
     );
   }
   // An archived serial is moved aside (`~ARSIP~`), so any row under `to` is
-  // a live unit and the correction would merge two units.
-  const taken = await tx.unit.findFirst({
-    where: { serial: to },
+  // a live unit and the correction would merge two units. A serial names one
+  // unit per store: the other store's machine of that serial is its own.
+  const taken = await tx.unit.findUnique({
+    where: { storeId_serial: { storeId: ctx.store, serial: to } },
     select: { id: true },
   });
   if (taken !== null) {
@@ -306,13 +309,15 @@ async function renameUnit(
   })) {
     ctx.touch("writeDowns", w.id);
   }
+  // This store's invoice lines: the other store's may carry the same serial.
+  const ownLine = { serial: from, item: { po: { storeId: ctx.store } } };
   const lines = await tx.purchaseOrderItemSerial.findMany({
-    where: { serial: from },
+    where: ownLine,
     select: { item: { select: { poId: true } } },
   });
   if (lines.length > 0) {
     await tx.purchaseOrderItemSerial.updateMany({
-      where: { serial: from },
+      where: ownLine,
       data: { serial: to },
     });
     for (const l of lines) ctx.touch("pos", l.item.poId);
@@ -342,9 +347,10 @@ async function renameUnit(
 
 export const units: Adapter<"units"> = {
   collection: "units",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.unit.findMany({
       where: {
+        ...scopeWhere(ctx, "units"),
         archivedAt: null,
         ...(keys === undefined ? {} : { serial: { in: [...keys] } }),
       },
@@ -385,7 +391,7 @@ export const units: Adapter<"units"> = {
       };
     });
   },
-  lock: (tx, keys) => lockRows(tx, "Unit", "serial", keys),
+  lock: (tx, keys, store) => lockRows(tx, "Unit", "serial", keys, store),
   async write(ctx, rows) {
     const { tx } = ctx;
     /*
@@ -440,6 +446,7 @@ export const units: Adapter<"units"> = {
         const created = await tx.unit.create({
           data: {
             serial: n.serial,
+            ...stampOf(ctx, "units"),
             ...data,
             intakeAt: ctx.firstEventAt.get(n.serial) ?? ctx.now,
             version: 1,
@@ -450,7 +457,7 @@ export const units: Adapter<"units"> = {
         ctx.rememberUnit(n.serial, unitId);
       } else {
         const updated = await tx.unit.update({
-          where: { serial: n.serial },
+          where: { storeId_serial: { storeId: ctx.store, serial: n.serial } },
           data: { ...data, version: { increment: 1 } },
           select: { id: true },
         });
@@ -487,7 +494,11 @@ export const units: Adapter<"units"> = {
 
 type EventRow = RowOf<"events">;
 
-/** The document an event's `refCode` names, as the foreign key `UnitEvent` has for it. */
+/**
+ * The document an event's `refCode` names, as the foreign key `UnitEvent` has
+ * for it — this store's document: a code is no id, so the gate cannot see it,
+ * and another store's number is a document that is not here.
+ */
 async function documentLink(
   ctx: WriteContext,
   code: string | undefined,
@@ -500,26 +511,26 @@ async function documentLink(
   const prefix = code.split("-")[0];
   let link: Record<string, string> | undefined;
   if (prefix === "SI") {
-    const row = await tx.order.findUnique({
-      where: { code },
+    const row = await tx.order.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { orderId: row.id };
   } else if (prefix === "PI") {
-    const row = await tx.purchaseOrder.findUnique({
-      where: { code },
+    const row = await tx.purchaseOrder.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { purchaseOrderId: row.id };
   } else if (prefix === "RV") {
-    const row = await tx.reservation.findUnique({
-      where: { code },
+    const row = await tx.reservation.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { reservationId: row.id };
   } else if (prefix === "SO") {
-    const row = await tx.opnameSession.findUnique({
-      where: { code },
+    const row = await tx.opnameSession.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { opnameSessionId: row.id };
@@ -529,22 +540,22 @@ async function documentLink(
     prefix === "SR" ||
     prefix === "PR"
   ) {
-    const row = await tx.unitReturn.findUnique({
-      where: { code },
+    const row = await tx.unitReturn.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { unitReturnId: row.id };
   } else if (prefix === "BP") {
     // A unit bought from a customer with no sale (2026-10-31).
-    const row = await tx.customerPurchase.findUnique({
-      where: { code },
+    const row = await tx.customerPurchase.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { customerPurchaseId: row.id };
   }
   if (link === undefined) {
     throw new StoreValidationError(
-      `Riwayat unit menyebut dokumen ${code}, yang tidak ada.`,
+      `Dokumen ${code} yang disebut riwayat unit tidak ditemukan.`,
       "events",
     );
   }
@@ -554,11 +565,12 @@ async function documentLink(
 
 export const events: Adapter<"events"> = {
   collection: "events",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
+    const scope = scopeWhere(ctx, "events");
     let unitIds: string[] | undefined;
     if (keys !== undefined) {
       const hits = await tx.unitEvent.findMany({
-        where: { id: { in: [...keys] } },
+        where: { ...scope, id: { in: [...keys] } },
         select: { unitId: true },
       });
       unitIds = [...new Set(hits.map((h) => h.unitId))];
@@ -566,7 +578,7 @@ export const events: Adapter<"events"> = {
     }
     const rows = await tx.unitEvent.findMany({
       where: {
-        unit: { archivedAt: null },
+        AND: [scope, { unit: { archivedAt: null } }],
         ...(unitIds === undefined ? {} : { unitId: { in: unitIds } }),
       },
       orderBy: [{ unitId: "asc" }, { seq: "asc" }],
@@ -696,12 +708,13 @@ export const events: Adapter<"events"> = {
     }
     const serials = [...bySerial.keys()];
     const unitRows = await tx.unit.findMany({
-      where: { serial: { in: serials }, archivedAt: null },
+      where: { serial: { in: serials }, storeId: ctx.store, archivedAt: null },
       select: { id: true, serial: true },
     });
     const unitIdOf = new Map(unitRows.map((u) => [u.serial, u.id]));
     const lasts = await lastEvents(
       tx,
+      ctx.store,
       unitRows.map((u) => u.id),
     );
 
@@ -882,13 +895,16 @@ async function renameEvents(
 ): Promise<void> {
   const { tx } = ctx;
   const rows = await tx.unitEvent.findMany({
-    where: { id: { in: renamed.map((r) => r.id) } },
+    where: {
+      id: { in: renamed.map((r) => r.id) },
+      unit: { storeId: ctx.store },
+    },
     select: { id: true, unitId: true },
   });
   const unitOf = new Map(rows.map((r) => [r.id, r.unitId]));
   const serials = [...new Set(renamed.map((r) => r.serial))];
   const units = await tx.unit.findMany({
-    where: { serial: { in: serials } },
+    where: { serial: { in: serials }, storeId: ctx.store },
     select: { id: true, serial: true },
   });
   const idOfSerial = new Map(units.map((u) => [u.serial, u.id]));
@@ -926,8 +942,12 @@ async function removeEvents(
   dropped: readonly { id: string; serial: string }[],
 ): Promise<void> {
   const { tx } = ctx;
+  // This store's rows only: `unit_event_drop` below is handed nothing else.
   const rows = await tx.unitEvent.findMany({
-    where: { id: { in: dropped.map((d) => d.id) } },
+    where: {
+      id: { in: dropped.map((d) => d.id) },
+      unit: { storeId: ctx.store },
+    },
     select: {
       id: true,
       unitId: true,
@@ -988,7 +1008,7 @@ async function removeEvents(
     }
   }
 
-  const lasts = await lastEvents(tx, [...perUnit.keys()]);
+  const lasts = await lastEvents(tx, ctx.store, [...perUnit.keys()]);
   const counts = await tx.unitEvent.groupBy({
     by: ["unitId"],
     where: { unitId: { in: [...perUnit.keys()] } },
@@ -1040,7 +1060,7 @@ async function removeEvents(
   // location is the newest surviving row that moved the unit — what the
   // browser reads off that row's projection — not the unit's own column,
   // which still says where the dropped row sent it.
-  const after = await lastEvents(tx, [...topDropped]);
+  const after = await lastEvents(tx, ctx.store, [...topDropped]);
   for (const [unitId, entry] of perUnit) {
     if (!topDropped.has(unitId)) continue;
     const last = after.get(unitId);
@@ -1063,8 +1083,10 @@ async function removeEvents(
   }
 }
 
+/** The newest event of each of the store's units, one query. */
 export async function lastEvents(
   tx: Tx,
+  store: StoreKey,
   unitIds: readonly string[],
 ): Promise<
   Map<string, { seq: number; toStatus: string; toLocationId: string | null }>
@@ -1077,10 +1099,12 @@ export async function lastEvents(
       toStatus: string;
       toLocationId: string | null;
     }[]
-  >`SELECT DISTINCT ON ("unitId") "unitId", seq, "toStatus"::text AS "toStatus", "toLocationId"
-      FROM "UnitEvent"
-     WHERE "unitId" = ANY(${[...unitIds]}::text[])
-     ORDER BY "unitId", seq DESC`;
+  >`SELECT DISTINCT ON (e."unitId") e."unitId", e.seq, e."toStatus"::text AS "toStatus", e."toLocationId"
+      FROM "UnitEvent" e
+      JOIN "Unit" ON "Unit".id = e."unitId"
+     WHERE e."unitId" = ANY(${[...unitIds]}::text[])
+       AND "Unit"."storeId" = ${store}
+     ORDER BY e."unitId", e.seq DESC`;
   return new Map(rows.map((r) => [r.unitId, r]));
 }
 
@@ -1113,9 +1137,12 @@ function photoBytes(
 
 export const unitNotes: Adapter<"unitNotes"> = {
   collection: "unitNotes",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.unitNote.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        AND: [scopeWhere(ctx, "unitNotes"), { unit: { archivedAt: null } }],
+      },
       orderBy: [{ at: "asc" }, { id: "asc" }],
       include: {
         staff: { select: { name: true } },
@@ -1141,8 +1168,8 @@ export const unitNotes: Adapter<"unitNotes"> = {
     for (const r of rows) {
       const n = r.next;
       if (n === undefined) {
-        const note = await tx.unitNote.findUnique({
-          where: { id: r.key },
+        const note = await tx.unitNote.findFirst({
+          where: { id: r.key, unit: { storeId: ctx.store } },
           select: { tag: true },
         });
         if (note === null) continue;
@@ -1258,12 +1285,13 @@ const WRITE_DOWN_EXIT = new Set([
  * month's HPP, even if the unit has since come back.
  */
 async function writeDownRefusal(
-  tx: Tx,
+  ctx: WriteContext,
   unitId: string,
   since: Date | null,
 ): Promise<string | undefined> {
+  const { tx } = ctx;
   const unit = await tx.unit.findUnique({
-    where: { id: unitId },
+    where: { id: unitId, storeId: ctx.store },
     select: { status: true },
   });
   if (unit === null || !WRITE_DOWN_HELD.has(unit.status))
@@ -1285,9 +1313,12 @@ async function writeDownRefusal(
 
 export const writeDowns: Adapter<"writeDowns"> = {
   collection: "writeDowns",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.unitWriteDown.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        AND: [scopeWhere(ctx, "writeDowns"), { unit: { archivedAt: null } }],
+      },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       include: {
         unit: { select: { serial: true } },
@@ -1311,12 +1342,12 @@ export const writeDowns: Adapter<"writeDowns"> = {
     for (const r of rows) {
       const n = r.next;
       if (n === undefined) {
-        const was = await tx.unitWriteDown.findUnique({
-          where: { id: r.key },
+        const was = await tx.unitWriteDown.findFirst({
+          where: { id: r.key, unit: { storeId: ctx.store } },
           select: { unitId: true, createdAt: true },
         });
         if (was === null) continue;
-        const why = await writeDownRefusal(tx, was.unitId, was.createdAt);
+        const why = await writeDownRefusal(ctx, was.unitId, was.createdAt);
         if (why !== undefined)
           throw new StoreValidationError(why, "writeDowns", r.key);
         await tx.unitWriteDown.delete({ where: { id: r.key } });
@@ -1325,7 +1356,7 @@ export const writeDowns: Adapter<"writeDowns"> = {
       }
       const unitId = await ctx.unitId(n.serial);
       if (r.base === undefined) {
-        const why = await writeDownRefusal(tx, unitId, null);
+        const why = await writeDownRefusal(ctx, unitId, null);
         if (why !== undefined)
           throw new StoreValidationError(why, "writeDowns", n.id);
         const at = instantOf(n.createdAt);
@@ -1342,8 +1373,8 @@ export const writeDowns: Adapter<"writeDowns"> = {
           },
         });
       } else {
-        const was = await tx.unitWriteDown.findUnique({
-          where: { id: n.id },
+        const was = await tx.unitWriteDown.findFirst({
+          where: { id: n.id, unit: { storeId: ctx.store } },
           select: { unitId: true, createdAt: true },
         });
         if (was === null) {
@@ -1371,7 +1402,7 @@ export const writeDowns: Adapter<"writeDowns"> = {
           ctx.touch("writeDowns", n.id);
           continue;
         }
-        const why = await writeDownRefusal(tx, unitId, was.createdAt);
+        const why = await writeDownRefusal(ctx, unitId, was.createdAt);
         if (why !== undefined)
           throw new StoreValidationError(why, "writeDowns", n.id);
         await tx.unitWriteDown.update({
@@ -1395,9 +1426,13 @@ export const writeDowns: Adapter<"writeDowns"> = {
 
 export const stockIns: Adapter<"stockIns"> = {
   collection: "stockIns",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.stockIn.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "stockIns"),
+        unit: { archivedAt: null },
+      },
       orderBy: [{ at: "asc" }, { id: "asc" }],
       include: {
         unit: { select: { serial: true } },
@@ -1433,6 +1468,7 @@ export const stockIns: Adapter<"stockIns"> = {
       await ctx.tx.stockIn.create({
         data: {
           id: n.id,
+          ...stampOf(ctx, "stockIns"),
           unitId: await ctx.unitId(n.serial),
           skuId: n.skuId,
           purchaseOrderId: n.poId,
@@ -1482,7 +1518,7 @@ async function correctAdjustment(
     );
   }
   await ctx.tx.stockAdjustment.update({
-    where: { id: next.id },
+    where: { id: next.id, storeId: ctx.store },
     data: {
       at: instantOf(next.at),
       reasonId: next.reasonId,
@@ -1497,9 +1533,13 @@ async function correctAdjustment(
 
 export const adjustments: Adapter<"adjustments"> = {
   collection: "adjustments",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.stockAdjustment.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "adjustments"),
+        unit: { archivedAt: null },
+      },
       orderBy: [{ at: "desc" }, { id: "asc" }],
       include: {
         unit: { select: { serial: true } },
@@ -1531,7 +1571,7 @@ export const adjustments: Adapter<"adjustments"> = {
         // KOREKSI event; that event goes through the events adapter, which
         // judges the ledger, and nothing points at this row.
         const gone = await ctx.tx.stockAdjustment.deleteMany({
-          where: { id: r.key },
+          where: { id: r.key, storeId: ctx.store },
         });
         if (gone.count === 0) throw refuseRemoval("adjustments", r.key);
         ctx.touch("adjustments", r.key);
@@ -1544,6 +1584,7 @@ export const adjustments: Adapter<"adjustments"> = {
       await ctx.tx.stockAdjustment.create({
         data: {
           id: n.id,
+          ...stampOf(ctx, "adjustments"),
           unitId: await ctx.unitId(n.serial),
           description: n.description,
           reasonId: n.reasonId,

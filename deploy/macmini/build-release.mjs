@@ -155,6 +155,8 @@ const ENTRIES = {
   accounts: "apps/api/src/cli/seed-accounts.ts",
   knowledge: "apps/api/src/cli/import-knowledge.ts",
   chatbot: "apps/api/src/cli/chatbot-doctor.ts",
+  // Pagedangan's opening stock into the one database (2026-12-05), once.
+  "move-pagedangan": "apps/api/src/cli/move-pagedangan.ts",
   // The chatbot audit, run by hand (2026-11-18).
   "chat-review": "apps/worker/src/cli/chat-review.ts",
   // WhatsApp as a linked device (2026-10-22, docs/whatsapp-baileys.md).
@@ -310,7 +312,8 @@ for (const f of [
   "backup",
   "nusantara-deploy",
   "setup-deploy-access",
-  "setup-stores",
+  "retire-store2",
+  "cutover-one-database",
   "reset-transactions",
   "fix-skus",
   "void-sale",
@@ -332,6 +335,10 @@ writeFileSync(
     // installer will not roll back past a release without this line once an
     // account lives in Pagedangan.
     "stores=main,store2",
+    // Both stores in ONE database (2026-12-05, docs/stores.md). Installer 6
+    // will not install or roll back to a release without this line once
+    // Pagedangan lives in it.
+    "one-database=1",
     "",
   ].join("\n"),
 );

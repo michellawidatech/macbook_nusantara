@@ -375,6 +375,25 @@ export const id: Record<string, string> = {
   "activity.when": "Kapan",
   "activity.details": "Rincian",
   "settings.tabStaffAccounts": "Akun staf",
+  // Settings in two groups, one Account item (2026-12-04, one database).
+  "settings.groupStore": "Toko — {{store}}",
+  "settings.groupMaster": "Master — semua toko",
+  "settings.roleSuperadmin": "Superadmin",
+  "settings.roleAdmin": "Admin",
+  "settings.peopleIn": "Orang di {{store}}",
+  "settings.accountsReadOnly": "Hanya superadmin yang bisa mengubah akun.",
+  "settings.addPerson": "Tambah orang",
+  "settings.removeFromStore": "Keluarkan dari toko ini",
+  "settings.signIn": "Bisa masuk",
+  "settings.approve": "Menyetujui",
+  "settings.removeTitle": "Keluarkan {{name}} dari {{store}}?",
+  "settings.removeBody":
+    "Ia tidak bisa membuka toko ini lagi. Penjualan dan pergerakan stoknya di sini tetap seperti apa adanya.",
+  "settings.roleChangeTitle": "Jadikan {{name}} {{role}}?",
+  "settings.roleSuperadminBody":
+    "Superadmin punya semua toko, pengaturan Master, dan semua akun.",
+  "settings.roleAdminBody":
+    "Admin hanya mengelola toko ini — toko lain dilepas.",
   "settings.changePassword": "Ganti kata sandi",
   "settings.passwordChanged":
     "Kata sandi diganti. Semua perangkat lain yang masuk dengan akun Anda sudah dikeluarkan.",

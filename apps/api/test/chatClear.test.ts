@@ -17,6 +17,7 @@ import { resetPointFor } from "@nusantara/agent";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { grantAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -54,6 +55,13 @@ async function login(username: string, name: string, role: "OWNER" | "STAFF") {
     },
   });
   ids[username] = row.id;
+  // The owner is a superadmin of Gading Serpong, everybody else its admin.
+  await grantAccess(
+    owner,
+    row.id,
+    "main",
+    role === "OWNER" ? "SUPERADMIN" : "ADMIN",
+  );
   const res = await request(app)
     .post("/api/auth/login")
     .send({ username, password: PASSWORD })

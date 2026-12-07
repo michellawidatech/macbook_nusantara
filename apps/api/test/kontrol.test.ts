@@ -21,6 +21,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess, grantAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -51,11 +52,13 @@ beforeAll(async () => {
   // Shape only — this suite is about AuditLog, which the seed does not fill.
   await seed(db, { referenceOnly: true });
 
+  // The owner is a superadmin (2026-12-04): clearing Activity is theirs.
   const owner = await db.staff.update({
     where: { username: "pemilik" },
-    data: { passwordHash: await hashPassword(PASSWORD) },
+    data: { passwordHash: await hashPassword(PASSWORD), canManageStores: true },
   });
   ownerId = owner.id;
+  await backfillAccess(db);
 
   app = createApp({
     db,
@@ -239,9 +242,87 @@ describe("GET /api/kontrol/audit", () => {
   });
 });
 
+// Activity is open to every account of the store (2026-12-04), but a row of a
+// finance collection carries money in its before/after: it is shown only to an
+// account with finance in this store.
+describe("GET /api/kontrol/audit — money", () => {
+  const people: Record<string, string> = {};
+
+  beforeAll(async () => {
+    for (const [username, finance] of [
+      ["admin-tanpa-uang", false],
+      ["admin-uang", true],
+    ] as const) {
+      const row = await db.staff.create({
+        data: {
+          username,
+          name: username,
+          role: "STAFF",
+          canApprove: false,
+          active: true,
+          passwordHash: await hashPassword(PASSWORD),
+          createdAt: new Date(),
+        },
+      });
+      await grantAccess(db, row.id, "main", "ADMIN", {
+        canViewFinance: finance,
+      });
+      const login = await request(app)
+        .post("/api/auth/login")
+        .send({ username, password: PASSWORD });
+      expect(login.status, JSON.stringify(login.body)).toBe(200);
+      people[username] = (
+        login.headers["set-cookie"] as unknown as string[]
+      )[0]!;
+    }
+    await db.auditLog.create({
+      data: {
+        at: T(DAY3),
+        staffId: ownerId,
+        entity: "expenses",
+        entityId: "exp-uang",
+        action: "UPDATE",
+        before: JSON.stringify({ amount: "50000" }),
+        after: JSON.stringify({ amount: "75000" }),
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await db.auditLog.deleteMany({ where: { entityId: "exp-uang" } });
+  });
+
+  const read = (who: string, query = "") =>
+    request(app).get(`/api/kontrol/audit${query}`).set("Cookie", people[who]!);
+  const ids = (res: request.Response) =>
+    (res.body.entries as { entityId: string }[]).map((e) => e.entityId);
+
+  it("never shows an admin without finance a row of a finance collection", async () => {
+    const all = await read("admin-tanpa-uang", "?perPage=200");
+    expect(all.status).toBe(200);
+    expect(ids(all)).not.toContain("exp-uang");
+    expect(ids(all)).toContain("SBJ347203KL");
+
+    const asked = await read("admin-tanpa-uang", "?entity=expenses");
+    expect(asked.status).toBe(200);
+    expect(asked.body.entries).toEqual([]);
+    expect(asked.body.total).toBe(0);
+
+    const searched = await read("admin-tanpa-uang", "?q=exp-uang");
+    expect(searched.body.entries).toEqual([]);
+  });
+
+  it("shows it to an account with finance", async () => {
+    const all = await read("admin-uang", "?perPage=200");
+    expect(ids(all)).toContain("exp-uang");
+    const asked = await read("admin-uang", "?entity=expenses");
+    expect(ids(asked)).toEqual(["exp-uang"]);
+  });
+});
+
 // Last in the file on purpose: it empties the log the reader tests above use.
 describe("DELETE /api/kontrol/audit", () => {
-  it("refuses anybody but the owner, and leaves the log as it was", async () => {
+  it("refuses anybody but a superadmin, and leaves the log as it was", async () => {
     await db.staff.upsert({
       where: { username: "kasir-audit" },
       update: { passwordHash: await hashPassword(PASSWORD), active: true },
@@ -255,6 +336,7 @@ describe("DELETE /api/kontrol/audit", () => {
         createdAt: new Date(),
       },
     });
+    await backfillAccess(db);
     const login = await request(app)
       .post("/api/auth/login")
       .send({ username: "kasir-audit", password: PASSWORD });

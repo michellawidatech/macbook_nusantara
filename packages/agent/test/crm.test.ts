@@ -52,15 +52,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await db.orderItem.deleteMany({});
-  await db.order.deleteMany({});
-  await db.reservationItem.deleteMany({});
-  await db.reservation.deleteMany({});
-  await db.chatAction.deleteMany({});
-  await db.customerProfileFact.deleteMany({});
-  await db.customerProfile.deleteMany({});
-  await db.customer.deleteMany({});
-  await db.staff.deleteMany({ where: { id: "staff_crm" } });
+  // (A hand-written deleteMany chain ran before this until 2026-12-04, and
+  // failed on any hold another suite left with a ledger row naming it.)
   // The whole schema, not a hand-written chain of deleteMany in
   // child-before-parent order: that order is a property of the schema rather
   // than of this file, and it fell over as soon as the seed grew a table it
@@ -232,6 +225,99 @@ describe("finding the customer", () => {
     // `62811100032` and `628111000321` must not collapse onto each other.
     await customer({ id: "c_n", phone: `+${NEIGHBOUR}`, name: "Orang Lain" });
     expect(await lookup(SENDER)).toMatchObject({ known: false });
+  });
+});
+
+/**
+ * One database, two stores (2026-12-04): the chatbot is Gading Serpong's.
+ * A customer, sale or booking Pagedangan recorded against the same number is
+ * that shop's, and the bot never reads it back.
+ */
+describe("Gading Serpong only (2026-12-04)", () => {
+  async function pagedangan() {
+    await db.location.create({
+      data: {
+        id: "loc_pgd",
+        storeId: "store2",
+        code: "PGD1",
+        name: "Toko Pagedangan",
+        kind: "TOKO",
+        active: true,
+        sortOrder: 1,
+      },
+    });
+    await db.customer.create({
+      data: {
+        id: "c_pgd",
+        storeId: "store2",
+        name: "Pelanggan Pagedangan",
+        phone: `+${SENDER}`,
+        createdAt: new Date(NOW.getTime() - 400 * DAY),
+      },
+    });
+    await db.order.create({
+      data: {
+        id: "o_pgd",
+        storeId: "store2",
+        code: "SI-PGD-2026/08-000001",
+        ts: new Date(NOW.getTime() - 20 * DAY),
+        customerId: "c_pgd",
+        phone: `+${SENDER}`,
+        platform: "WA",
+        fulfill: "PICKUP",
+        status: "LUNAS",
+        subtotal: 9_000_000n,
+        discount: 0n,
+        extra: 0n,
+        total: 9_000_000n,
+        paidTotal: 9_000_000n,
+        cogs: 7_000_000n,
+        tradeCredit: 0n,
+        belowFloor: false,
+        soldById: "staff_crm",
+        locationId: "loc_pgd",
+      },
+    });
+    await db.reservation.create({
+      data: {
+        storeId: "store2",
+        code: "RV-PGD-2026/08-000001",
+        customerId: "c_pgd",
+        phone: `+${SENDER}`,
+        status: "TERJADWAL",
+        source: "STAF",
+        createdAt: NOW,
+      },
+    });
+  }
+
+  it("never finds a Pagedangan customer by phone", async () => {
+    await pagedangan();
+    const out = await lookup();
+    expect(out).toMatchObject({ known: false });
+    expect(JSON.stringify(out)).not.toMatch(/Pagedangan|PGD/);
+  });
+
+  it("never reads a Pagedangan sale back by its code", async () => {
+    await pagedangan();
+    const out = (await dispatchTool(
+      db,
+      "check_order",
+      { code: "SI-PGD-2026/08-000001" },
+      ctx(),
+    )) as Record<string, unknown>;
+    expect(out).toMatchObject({ found: false });
+  });
+
+  it("lists no Pagedangan booking", async () => {
+    await pagedangan();
+    const out = (await dispatchTool(
+      db,
+      "check_reservation",
+      {},
+      ctx(),
+    )) as Record<string, unknown>;
+    expect(out).toMatchObject({ none: true });
   });
 });
 

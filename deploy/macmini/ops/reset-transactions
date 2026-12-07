@@ -7,9 +7,13 @@
 #   sudo -u _nusantara /opt/nusantara/current/ops/reset-transactions --dry-run
 #   sudo -u _nusantara /opt/nusantara/current/ops/reset-transactions
 #
-# Pagedangan's (docs/stores.md) — its database began as a copy of the shop's:
-#
-#   sudo -u _nusantara env NUSANTARA_DB=nusantara_pos_store2 /opt/nusantara/current/ops/reset-transactions
+# ⚠️ One database since 2026-12-05 (docs/stores.md): both stores' rows share
+# every table, and TRUNCATE cannot tell them apart. So this REFUSES — before
+# it counts, backs up or asks anything — while any row of the database is
+# Pagedangan's (`storeId <> 'main'`), naming the tables. The change feed and
+# the activity log are not asked: the app writes Pagedangan rows there when
+# a master setting changes or somebody signs in, with nothing sold or bought
+# (the move's own check reads them the same way).
 #
 # The install is the one this script sits in (as ops/run finds it), and the
 # database the one that install's common.env names; NUSANTARA_HOME and
@@ -60,6 +64,32 @@ export PGPASSFILE=$home/etc/pgpass
 psql=($pgbin/psql --host=127.0.0.1 --username=nusantara --dbname=$dbname
   -X -v ON_ERROR_STOP=1 --quiet)
 
+# Pagedangan's rows, table by table: any at all and this stops — asked
+# first, and again inside the transaction that empties the tables.
+ONLY_GADING_SERPONG=$(cat <<'SQL'
+DO $$
+DECLARE
+  t text;
+  n bigint;
+  found text := '';
+BEGIN
+  FOR t IN SELECT c.table_name FROM information_schema.columns c
+            WHERE c.table_schema = current_schema() AND c.column_name = 'storeId'
+              AND c.table_name NOT IN ('StoreChange', 'AuditLog')
+            ORDER BY 1 LOOP
+    EXECUTE format('SELECT count(*) FROM %I WHERE "storeId" <> %L', t, 'main') INTO n;
+    IF n > 0 THEN
+      found := found || format('%s %s, ', t, n);
+    END IF;
+  END LOOP;
+  IF found <> '' THEN
+    RAISE EXCEPTION 'Pagedangan has rows in this database (%) — this empties whole tables and would take them too', rtrim(found, ', ');
+  END IF;
+END $$;
+SQL
+)
+only_gading_serpong() { print -r -- $ONLY_GADING_SERPONG | $psql }
+
 counts() {
   $psql -At -F ' ' <<'SQL'
 SELECT 'units', count(*) FROM "Unit"
@@ -90,6 +120,7 @@ SQL
 }
 
 print "Database: $dbname"
+only_gading_serpong || { print -u2 "reset-transactions: refused — nothing changed."; exit 1 }
 counts | column -t
 (( dry )) && { print "\n--dry-run: nothing changed."; exit 0 }
 
@@ -103,9 +134,7 @@ print -n "Type the database name ($dbname) to go ahead: "
 read -r answer </dev/tty
 [[ $answer == $dbname ]] || { print "Not confirmed. Nothing changed."; exit 1 }
 
-$psql <<'SQL'
-BEGIN;
-
+{ print "BEGIN;"; print -r -- $ONLY_GADING_SERPONG; cat <<'SQL'
 -- The one kept table that points at a unit. PostgreSQL will not TRUNCATE a
 -- table another table holds a foreign key to — even with every value null —
 -- so the constraint is lifted for this transaction and put back exactly as
@@ -177,6 +206,7 @@ DELETE FROM "AppSetting"
 
 COMMIT;
 SQL
+} | $psql
 
 print "\nDone. What is left:"
 counts | column -t

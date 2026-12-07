@@ -19,6 +19,7 @@ import {
   DatabaseEnvironmentError,
   ENVIRONMENT_DATABASE,
   RETIRED_DATABASE,
+  RETIRED_STORE_DATABASES,
   databaseNameOf,
   resolveAppEnvironment,
   resolveDatabaseUrl,
@@ -119,13 +120,37 @@ describe("resolveDatabaseUrl", () => {
         DATABASE_URL: dsn(ENVIRONMENT_DATABASE.prod),
       }),
     ).toThrow(/belongs to prod/);
-    // The second store's database named as the main one (2026-12-04).
-    expect(() =>
-      resolveDatabaseUrl({
-        APP_ENV: "prod",
-        DATABASE_URL: dsn("nusantara_pos_store2"),
-      }),
-    ).toThrow(/second store/);
+  });
+
+  it("refuses Pagedangan's old database, renamed or not, as DATABASE_URL", () => {
+    // One database since 2026-12-05: Pagedangan lives in nusantara_pos_prod.
+    // Its own database is only ever read, by the move, and then kept renamed
+    // until the owner says delete — a process opening it would serve a
+    // frozen copy of the shop.
+    expect(RETIRED_STORE_DATABASES).toEqual([
+      "nusantara_pos_store2",
+      "nusantara_pos_store2_retired",
+      "nusantara_pos_rebuild_store2",
+    ]);
+    for (const environment of APP_ENVIRONMENTS) {
+      for (const database of [
+        "nusantara_pos_store2",
+        "nusantara_pos_store2_retired",
+      ]) {
+        expect(() =>
+          resolveDatabaseUrl({
+            APP_ENV: environment,
+            DATABASE_URL: dsn(database),
+          }),
+        ).toThrow(DatabaseEnvironmentError);
+        expect(() =>
+          resolveDatabaseUrl({
+            APP_ENV: environment,
+            DATABASE_URL: dsn(database),
+          }),
+        ).toThrow(/Pagedangan's old database/);
+      }
+    }
   });
 
   it("refuses a missing DATABASE_URL rather than guessing one", () => {

@@ -63,6 +63,7 @@ import {
   saysNo,
 } from "@nusantara/agent";
 import {
+  CHATBOT_STORE,
   Prisma,
   TXN_TIMEOUTS,
   enqueueOutbox,
@@ -98,6 +99,9 @@ export interface FollowUpPassResult {
   /** DP holds reminded a day before they run out (2026-10-27). */
   readonly dpReminded?: number;
 }
+
+/** Every visit, hold and unit a follow-up reads is Gading Serpong's (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 /** A DP hold is reminded this long before `heldUntil`. */
 export const DP_REMIND_BEFORE_MS = 24 * 3_600_000;
@@ -237,6 +241,7 @@ async function remindVisits(
   const { db, logger } = deps;
   const visits = await db.reservation.findMany({
     where: {
+      ...GS,
       status: "TERJADWAL",
       OR: [
         // A visit the bot booked holds nothing: no items (2026-10-27).
@@ -309,8 +314,8 @@ async function remindVisits(
     else {
       const [serial] = await lastShownUnits(db, to, null);
       if (serial) {
-        const u = await db.unit.findUnique({
-          where: { serial },
+        const u = await db.unit.findFirst({
+          where: { ...GS, serial },
           select: { sku: { select: { name: true, variantLabel: true } } },
         });
         if (u) unit = skuLabel(u.sku);
@@ -361,6 +366,9 @@ async function remindDpHolds(
   const { db, logger } = deps;
   const holds = await db.reservation.findMany({
     where: {
+      // The reminder is the chatbot's, and the chatbot Gading Serpong's: a
+      // Pagedangan hold is that shop's to phone (2026-12-04).
+      ...GS,
       status: "TERJADWAL",
       phone: { not: null },
       heldUntil: {
@@ -454,8 +462,8 @@ async function nudgeText(
   db: PrismaClient,
   serial: string,
 ): Promise<string | null> {
-  const asked = await db.unit.findUnique({
-    where: { serial },
+  const asked = await db.unit.findFirst({
+    where: { ...GS, serial },
     select: {
       status: true,
       archivedAt: true,
@@ -476,7 +484,12 @@ async function nudgeText(
   const ready =
     (asked.status === "TERSEDIA" && asked.archivedAt === null) ||
     (await db.unit.count({
-      where: { skuId: asked.skuId, status: "TERSEDIA", archivedAt: null },
+      where: {
+        ...GS,
+        skuId: asked.skuId,
+        status: "TERSEDIA",
+        archivedAt: null,
+      },
     })) > 0;
   if (ready) return followUps.leadNudge(label);
   // Gone: the closest priced unit of the same kind that is on the shelf.
@@ -484,6 +497,7 @@ async function nudgeText(
   const reference = asked.price ?? 0n;
   const shelf = await db.unit.findMany({
     where: {
+      ...GS,
       status: "TERSEDIA",
       archivedAt: null,
       sku: {
@@ -561,7 +575,11 @@ async function nudgeLeads(
         select: { id: true },
       }),
       db.reservation.findFirst({
-        where: { phone: { in: phoneForms(from) }, status: "TERJADWAL" },
+        where: {
+          ...GS,
+          phone: { in: phoneForms(from) },
+          status: "TERJADWAL",
+        },
         select: { id: true },
       }),
     ]);

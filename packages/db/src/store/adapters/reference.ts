@@ -11,9 +11,17 @@
  * document names (`removeUnusedSupplier`, `removeUnusedCustomer`), a
  * warehouse nothing has ever used (`removeUnusedWarehouse`), and money typed
  * in by hand (`removeAdjustment`), which nothing points at.
+ *
+ * Payment methods, suppliers and the managed lists are master — both stores
+ * share them. Warehouses, racks, salespeople, customers, discounts and the
+ * money typed in by hand are each store's own: projected through
+ * `scopeWhere`, created with `stampOf`, ordered within the store
+ * (`scope.ts`). The commit's gate has already refused any row of the other
+ * store by the time a `write` here runs.
  */
 import { deepEqual } from "@nusantara/store";
 import type { Tx } from "../../client.js";
+import type { StoreKey } from "../../stores.js";
 import type { DiscScope } from "../../../generated/client/index.js";
 import { StoreValidationError } from "../errors.js";
 import {
@@ -31,6 +39,8 @@ import {
   optionalIso,
   refuseRemoval,
 } from "../context.js";
+import { isServiceAccount } from "../../staffAccounts.js";
+import { scopeWhere, stampOf } from "../scope.js";
 import { releaseReconciliationRefs } from "./reconciliation.js";
 
 const byId = (keys?: readonly string[]) =>
@@ -103,9 +113,9 @@ export const paymentMethods: Adapter<"paymentMethods"> = {
 
 export const warehouses: Adapter<"warehouses"> = {
   collection: "warehouses",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.location.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "warehouses") },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
     });
     return rows.map((r) => ({
@@ -126,10 +136,14 @@ export const warehouses: Adapter<"warehouses"> = {
         continue;
       }
       if (r.base === undefined) {
-        const max = await tx.location.aggregate({ _max: { sortOrder: true } });
+        const max = await tx.location.aggregate({
+          where: scopeWhere(ctx, "warehouses"),
+          _max: { sortOrder: true },
+        });
         await tx.location.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "warehouses"),
             // The shop's number for it (2026-10-08), printed beside the name
             // on every screen. A warehouse made without one takes its id,
             // which is unique and so satisfies the column's index.
@@ -154,7 +168,10 @@ export const warehouses: Adapter<"warehouses"> = {
       ctx.touch("warehouses", n.id);
     }
     for (const [sortOrder, id] of (order ?? []).entries()) {
-      await tx.location.updateMany({ where: { id }, data: { sortOrder } });
+      await tx.location.updateMany({
+        where: { id, ...scopeWhere(ctx, "warehouses") },
+        data: { sortOrder },
+      });
       ctx.touch("warehouses", id);
     }
   },
@@ -163,13 +180,21 @@ export const warehouses: Adapter<"warehouses"> = {
 /**
  * A warehouse nothing has ever used can be deleted outright (owner ask
  * 2026-12-05: "should be able to remove it, like CRUD"). Every relation below
- * is one of the fifteen foreign keys into "Location" — a unit there now or
+ * is one of the sixteen foreign keys into "Location" — a unit there now or
  * ever (its ledger's from/to), a rack, an invoice, a sale, a stock move or
  * stock-in, a stock count's session, scope or surplus, a service visit either
- * way, a shift, a staff account's default — and one row of any of them keeps
- * the warehouse, which is then only switched off. Read from the DATABASE, not
- * the browser's copy, inside this commit; every key is ON DELETE RESTRICT
- * besides, so a use racing the commit fails the DELETE rather than orphaning.
+ * way, a shift, an account's default (the old `Staff` column and its default
+ * per store, `StaffStore`) — and one row of any of them keeps the warehouse,
+ * which is then only switched off. Read from the DATABASE, not the browser's
+ * copy, inside this commit; every key is ON DELETE RESTRICT besides, so a use
+ * racing the commit fails the DELETE rather than orphaning.
+ *
+ * One database, two stores (2026-12-04): a warehouse is one store's row, so
+ * whatever names it is that store's too — the counts are by foreign key, not
+ * filtered by store, and any row anywhere that names it keeps it. The commit's
+ * gate has already refused another store's warehouse; the lookup and the
+ * DELETE carry the store again, so a row of the other store can never be
+ * removed from here even if the gate were bypassed.
  */
 const WAREHOUSE_USES = {
   units: "unit",
@@ -187,6 +212,7 @@ const WAREHOUSE_USES = {
   serviceTo: "servis",
   shifts: "shift",
   staffDefaults: "gudang default akun staf",
+  staffStoreDefaults: "gudang default akun staf",
 } as const;
 
 async function removeUnusedWarehouse(
@@ -197,6 +223,7 @@ async function removeUnusedWarehouse(
   const row = await tx.location.findUnique({
     where: { id },
     select: {
+      storeId: true,
       _count: {
         select: Object.fromEntries(
           Object.keys(WAREHOUSE_USES).map((k) => [k, true]),
@@ -205,6 +232,13 @@ async function removeUnusedWarehouse(
     },
   });
   if (row === null) return;
+  if (row.storeId !== ctx.store) {
+    throw new StoreValidationError(
+      `Location ${id} tidak ditemukan.`,
+      "warehouses",
+      id,
+    );
+  }
   const uses = [
     ...new Set(
       (Object.keys(WAREHOUSE_USES) as (keyof typeof WAREHOUSE_USES)[])
@@ -219,15 +253,17 @@ async function removeUnusedWarehouse(
       id,
     );
   }
-  await tx.location.delete({ where: { id } });
+  await tx.location.delete({
+    where: { id, ...scopeWhere(ctx, "warehouses") },
+  });
   ctx.touch("warehouses", id);
 }
 
 export const racks: Adapter<"racks"> = {
   collection: "racks",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.rack.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "racks") },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     });
     return rows.map((r) => ({
@@ -249,7 +285,10 @@ export const racks: Adapter<"racks"> = {
         active: n.active,
       };
       if (r.base === undefined) {
-        const max = await tx.rack.aggregate({ _max: { sortOrder: true } });
+        const max = await tx.rack.aggregate({
+          where: scopeWhere(ctx, "racks"),
+          _max: { sortOrder: true },
+        });
         await tx.rack.create({
           data: {
             id: n.id,
@@ -264,7 +303,10 @@ export const racks: Adapter<"racks"> = {
       ctx.touch("racks", n.id);
     }
     for (const [sortOrder, id] of (order ?? []).entries()) {
-      await tx.rack.updateMany({ where: { id }, data: { sortOrder } });
+      await tx.rack.updateMany({
+        where: { id, ...scopeWhere(ctx, "racks") },
+        data: { sortOrder },
+      });
       ctx.touch("racks", id);
     }
   },
@@ -336,7 +378,7 @@ async function syncOpeningPayments(
   const { tx } = ctx;
   const collection = "customers" as const;
   const existing = await tx.payment.findMany({
-    where: { customerId: partyId },
+    where: { customerId: partyId, storeId: ctx.store },
     select: { id: true, voidedAt: true },
   });
   const left = new Map(existing.map((p) => [p.id, p]));
@@ -367,6 +409,8 @@ async function syncOpeningPayments(
       await tx.payment.create({
         data: {
           id: p.id,
+          // The customer's store: a payment is money of one till.
+          storeId: ctx.store,
           customerId: partyId,
           // A customer pays the shop — Payment_customer_direction_check holds
           // it to that.
@@ -608,12 +652,28 @@ export const referralSources: Adapter<"referralSources"> = {
 
 export const salesmen: Adapter<"salesmen"> = {
   collection: "salesmen",
-  async project(tx, _ctx, keys) {
-    const rows = await tx.salesperson.findMany({
-      where: byId(keys),
+  async project(tx, ctx, keys) {
+    // The store's accounts first — by name — then its old salespeople, who
+    // stay so a historic sale still names who made it, inactive.
+    const accounts = await tx.staff.findMany({
+      where: {
+        ...byId(keys),
+        active: true,
+        storeAccess: { some: { store: ctx.store } },
+      },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+      select: { id: true, name: true, username: true },
+    });
+    const old = await tx.salesperson.findMany({
+      where: { ...byId(keys), ...scopeWhere(ctx, "salesmen") },
       orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     });
-    return rows.map((r) => ({ id: r.id, name: r.name, active: r.active }));
+    return [
+      ...accounts
+        .filter((a) => !isServiceAccount(a.username))
+        .map((a) => ({ id: a.id, name: a.name, active: true })),
+      ...old.map((r) => ({ id: r.id, name: r.name, active: false })),
+    ];
   },
   lock: (tx, keys) => lockRows(tx, "Salesperson", "id", keys),
   async write(ctx, rows, order) {
@@ -621,14 +681,18 @@ export const salesmen: Adapter<"salesmen"> = {
     for (const r of rows) {
       const n = r.next;
       if (n === undefined) throw refuseRemoval("salesmen", r.key);
-      const data = { name: n.name.trim(), active: n.active };
+      // Only an import writes here (commit.ts), and an old salesperson is
+      // inactive whatever the import says — the picker lists accounts.
+      const data = { name: n.name.trim(), active: false };
       if (r.base === undefined) {
         const max = await tx.salesperson.aggregate({
+          where: scopeWhere(ctx, "salesmen"),
           _max: { sortOrder: true },
         });
         await tx.salesperson.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "salesmen"),
             ...data,
             sortOrder: indexIn(order, n.id) ?? after(max._max.sortOrder),
             createdAt: ctx.now,
@@ -640,7 +704,10 @@ export const salesmen: Adapter<"salesmen"> = {
       ctx.touch("salesmen", n.id);
     }
     for (const [sortOrder, id] of (order ?? []).entries()) {
-      await tx.salesperson.updateMany({ where: { id }, data: { sortOrder } });
+      await tx.salesperson.updateMany({
+        where: { id, ...scopeWhere(ctx, "salesmen") },
+        data: { sortOrder },
+      });
       ctx.touch("salesmen", id);
     }
   },
@@ -736,9 +803,9 @@ async function syncAddresses(
 
 export const customers: Adapter<"customers"> = {
   collection: "customers",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.customer.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "customers") },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       include: {
         addresses: {
@@ -793,7 +860,12 @@ export const customers: Adapter<"customers"> = {
       };
       if (r.base === undefined) {
         await tx.customer.create({
-          data: { id: n.id, ...data, createdAt: instantOf(n.createdAt) },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "customers"),
+            ...data,
+            createdAt: instantOf(n.createdAt),
+          },
         });
       } else {
         await tx.customer.update({ where: { id: n.id }, data });
@@ -818,6 +890,7 @@ export const ALL_PRODUCTS = "All products";
 
 async function scopeOf(
   tx: Tx,
+  store: StoreKey,
   label: string,
 ): Promise<{
   scope: DiscScope;
@@ -835,24 +908,25 @@ async function scopeOf(
   if (category !== null) {
     return { scope: "KATEGORI", categoryId: category.id, modelId: null };
   }
+  // The store's own products: another store's catalogue is not this one's.
   const model = await tx.catalogModel.findFirst({
-    where: { name: clean, archived: false },
+    where: { name: clean, archived: false, storeId: store },
     select: { id: true },
   });
   if (model !== null) {
     return { scope: "PRODUK", categoryId: null, modelId: model.id };
   }
   throw new StoreValidationError(
-    `Diskon berlaku untuk "${clean}", yang bukan kategori maupun model.`,
+    `Diskon berlaku untuk "${clean}", tetapi kategori atau model itu tidak ditemukan.`,
     "discounts",
   );
 }
 
 export const discounts: Adapter<"discounts"> = {
   collection: "discounts",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.discount.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "discounts") },
       orderBy: { id: "asc" },
       include: {
         category: { select: { name: true } },
@@ -905,10 +979,12 @@ export const discounts: Adapter<"discounts"> = {
         fromDate: n.fromDate === undefined ? null : dateOfDay(n.fromDate),
         toDate: n.toDate === undefined ? null : dateOfDay(n.toDate),
         active: n.active,
-        ...(await scopeOf(tx, n.scope)),
+        ...(await scopeOf(tx, ctx.store, n.scope)),
       };
       if (r.base === undefined) {
-        await tx.discount.create({ data: { id: n.id, ...data } });
+        await tx.discount.create({
+          data: { id: n.id, ...stampOf(ctx, "discounts"), ...data },
+        });
       } else {
         await tx.discount.update({ where: { id: n.id }, data });
       }
@@ -932,7 +1008,7 @@ async function removeUnusedDiscount(
 ): Promise<void> {
   const { tx } = ctx;
   const row = await tx.discount.findUnique({
-    where: { id },
+    where: { id, ...scopeWhere(ctx, "discounts") },
     select: { used: true, _count: { select: { orders: true } } },
   });
   if (row === null) return;
@@ -997,7 +1073,7 @@ async function removeUnusedCustomer(
 ): Promise<void> {
   const { tx } = ctx;
   const row = await tx.customer.findUnique({
-    where: { id },
+    where: { id, ...scopeWhere(ctx, "customers") },
     select: {
       openingBalance: true,
       _count: {
@@ -1050,11 +1126,11 @@ async function removeAdjustment(
   const row =
     collection === "expenses"
       ? await tx.expense.findUnique({
-          where: { id },
+          where: { id, ...scopeWhere(ctx, "expenses") },
           select: { date: true, serviceFeeId: true },
         })
       : await tx.manualIncome.findUnique({
-          where: { id },
+          where: { id, ...scopeWhere(ctx, "incomes") },
           select: { date: true, unitReturnId: true },
         });
   if (row === null) return;
@@ -1108,9 +1184,9 @@ async function touchVisitOfFee(ctx: WriteContext, feeId: string) {
 
 export const expenses: Adapter<"expenses"> = {
   collection: "expenses",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.expense.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "expenses") },
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
       include: { method: { select: { code: true } } },
     });
@@ -1157,7 +1233,11 @@ export const expenses: Adapter<"expenses"> = {
         // One expense per charge (`Expense.serviceFeeId` is unique): say so
         // in words rather than as a unique violation.
         const other = await tx.expense.findFirst({
-          where: { serviceFeeId: n.serviceFeeId, id: { not: n.id } },
+          where: {
+            serviceFeeId: n.serviceFeeId,
+            id: { not: n.id },
+            ...scopeWhere(ctx, "expenses"),
+          },
           select: { id: true },
         });
         if (other !== null) {
@@ -1172,6 +1252,7 @@ export const expenses: Adapter<"expenses"> = {
         await tx.expense.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "expenses"),
             ...data,
             staffId: ctx.staffId,
             // The till's clock when it sent one: it is what ordered the row
@@ -1196,9 +1277,9 @@ export const expenses: Adapter<"expenses"> = {
 
 export const incomes: Adapter<"incomes"> = {
   collection: "incomes",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.manualIncome.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "incomes") },
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
       include: { method: { select: { code: true } } },
     });
@@ -1237,6 +1318,7 @@ export const incomes: Adapter<"incomes"> = {
         await tx.manualIncome.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "incomes"),
             ...data,
             staffId: ctx.staffId,
             createdAt: n.createdAt ? new Date(n.createdAt) : ctx.now,

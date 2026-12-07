@@ -52,7 +52,9 @@ export const COLLECTIONS = {
   // Not ordered: `ReferralSource` has no sortOrder, and Settings lists them as
   // they were added.
   referralSources: spec("id"),
-  salesmen: spec("id", true),
+  // Read-only on the wire: the picker lists the store's accounts, then its old
+  // Salesperson rows (inactive). Only an import writes the old rows.
+  salesmen: spec("id", true, false),
   // Ordered: `Category.sortOrder` is what Settings reorders, and a model's
   // category picker lists them in that order.
   categories: spec("id", true),

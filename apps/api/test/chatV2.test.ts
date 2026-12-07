@@ -13,6 +13,7 @@ import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
 import { MAX_MEDIA_UNITS, photoCaption } from "../src/routes/inboxV2.js";
+import { grantAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -28,7 +29,7 @@ let staffCookie: string;
 let ownerCookie: string;
 
 async function login(username: string, role: "OWNER" | "STAFF") {
-  await db.staff.upsert({
+  const row = await db.staff.upsert({
     where: { username },
     update: { passwordHash: await hashPassword(PASSWORD), active: true, role },
     create: {
@@ -41,6 +42,13 @@ async function login(username: string, role: "OWNER" | "STAFF") {
       createdAt: new Date(),
     },
   });
+  // The owner is a superadmin of Gading Serpong, everybody else its admin.
+  await grantAccess(
+    db,
+    row.id,
+    "main",
+    role === "OWNER" ? "SUPERADMIN" : "ADMIN",
+  );
   const res = await request(app)
     .post("/api/auth/login")
     .send({ username, password: PASSWORD });

@@ -112,6 +112,7 @@ beforeEach(async () => {
     });
     await db.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "DITERIMA",
         staffId: AGENT_STAFF,
@@ -119,6 +120,7 @@ beforeEach(async () => {
         toLocationId: "loc_t",
       });
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "QC_SELESAI",
         staffId: AGENT_STAFF,
@@ -330,7 +332,9 @@ describe("no placeholder for a name (owner report 2026-10-27)", () => {
 
 describe("how many photos each unit has (2026-10-27)", () => {
   const photograph = async (serial: string, n: number) => {
-    const unit = await db.unit.findUniqueOrThrow({ where: { serial } });
+    const unit = await db.unit.findUniqueOrThrow({
+      where: { storeId_serial: { storeId: "main", serial: serial } },
+    });
     await db.unitNote.create({
       data: {
         unitId: unit.id,
@@ -382,6 +386,28 @@ describe("a reservation request (2026-10-27)", () => {
     });
     const out = await propose({ serials: "MBP1", when: TOMORROW_2PM });
     expect(out).toMatchObject({ requested: true, custName: "Sari" });
+  });
+
+  it("never takes the name Pagedangan has for the number (2026-12-04)", async () => {
+    // One database, two stores: the chatbot is Gading Serpong's, and a
+    // customer only Pagedangan knows is not one it may name.
+    await db.customer.create({
+      data: {
+        id: "cus_pgd",
+        storeId: "store2",
+        name: "Rina Pagedangan",
+        phone: `+${FROM}`,
+        createdAt: NOW,
+      },
+    });
+    const out = await propose(
+      { serials: "MBP1", when: TOMORROW_2PM },
+      { ...ctx(), profileName: "Budi WA" },
+    );
+    expect(out).toMatchObject({ requested: true, custName: "Budi WA" });
+    expect(JSON.stringify(out)).not.toContain("Rina");
+    const filed = await db.reservationProposal.findFirstOrThrow();
+    expect(filed.custName).toBe("Budi WA");
   });
 
   it("asks for a time rather than inventing one", async () => {

@@ -7,7 +7,7 @@
  * watch that moves the gate when some other request hears first. The server's
  * side of the same rules is apps/api/test/accounts.test.ts.
  */
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -16,7 +16,6 @@ import { App } from "../src/App.js";
 import { LocaleProvider } from "../src/i18n/LocaleProvider.js";
 import { ThemeProvider } from "../src/theme/ThemeProvider.js";
 import { api } from "../src/lib/api.js";
-import { StaffAccountsSettings } from "../src/routes/settings/StaffAccountsSettings.js";
 import type { Staff } from "../src/lib/session.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -36,7 +35,7 @@ const ERSEN: Staff = {
   id: "s_ersen",
   username: "ersen",
   name: "Ersen",
-  role: "OWNER",
+  role: "SUPERADMIN",
   canApprove: true,
   canViewFinance: true,
   mustChangePassword: true,
@@ -278,97 +277,44 @@ describe("a session that ends under an open page", () => {
     await api("/api/katalog/produk").catch(() => undefined);
     expect(await screen.findByLabelText("Username")).toBeInTheDocument();
   });
-});
 
-describe("the owner's account screen", () => {
-  it("lists the accounts and names a new one after the person", async () => {
-    routes["GET /api/staff"] = () => ({
-      status: 200,
+  it("shows the other-store screen when the session check itself answers TOKO_BERUBAH", async () => {
+    // A superadmin took this store away while the page was closed: the API
+    // moves the session and answers the very first /me with 409.
+    routes["GET /api/auth/me"] = () => ({
+      status: 409,
       json: {
-        accounts: [
-          {
-            ...ERSEN,
-            mustChangePassword: false,
-            active: true,
-            lastLoginAt: "2026-09-18T03:00:00.000Z",
-            createdAt: "2026-09-18T02:00:00.000Z",
-            hasPassword: true,
-          },
-          {
-            id: "s_mila",
-            username: "mila",
-            name: "Mila",
-            role: "STAFF",
-            canApprove: false,
-            canViewFinance: false,
-            active: true,
-            mustChangePassword: true,
-            lastLoginAt: null,
-            createdAt: "2026-09-18T02:00:00.000Z",
-            hasPassword: true,
-          },
-        ],
-      },
-    });
-    routes["POST /api/staff"] = (body) => ({
-      status: 201,
-      json: {
-        account: {
-          ...(body as object),
-          id: "s_new",
-          active: true,
-          mustChangePassword: true,
-          lastLoginAt: null,
-          createdAt: "2026-09-18T04:00:00.000Z",
-          hasPassword: true,
+        error: {
+          code: "TOKO_BERUBAH",
+          message: "Akses toko akun ini berubah. Muat ulang halaman.",
         },
       },
     });
-
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    render(
-      <QueryClientProvider client={client}>
-        <LocaleProvider>
-          <ThemeProvider>
-            <StaffAccountsSettings
-              me={{ ...ERSEN, mustChangePassword: false }}
-            />
-          </ThemeProvider>
-        </LocaleProvider>
-      </QueryClientProvider>,
-    );
-
+    renderApp();
     expect(
-      await screen.findByText("Waiting for first sign-in"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("You — change your own password under My account"),
-    ).toBeInTheDocument();
-
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /Add account/ }));
-    // The labels carry the required star, so match their start.
-    await user.type(await screen.findByLabelText(/^Name/), "Mila Dua");
-    // "mila" is taken, so the suggestion is numbered.
-    expect(screen.getByLabelText(/^Username/)).toHaveValue("mila2");
-    await user.click(
-      screen.getAllByRole("button", { name: /Add account/ }).at(-1)!,
-    );
-
-    await waitFor(() =>
-      expect(calls.find((c) => c.method === "POST")?.body).toEqual({
-        name: "Mila Dua",
-        username: "mila2",
-        role: "STAFF",
-        canApprove: false,
-        canViewFinance: false,
+      await screen.findByRole("heading", {
+        name: "This tab is on the other store",
       }),
-    );
-    // antd names the dialog with its title too, so the words appear twice.
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Username")).toBeNull();
+  });
+
+  it("shows the other-store screen when a later session check answers TOKO_BERUBAH", async () => {
+    routes["GET /api/auth/me"] = () => ({
+      status: 200,
+      json: { staff: { ...ERSEN, mustChangePassword: false } },
+    });
+    const client = renderApp();
+    await screen.findByRole("main", { name: "Shop" });
+    routes["GET /api/auth/me"] = () => ({
+      status: 409,
+      json: { error: { code: "TOKO_BERUBAH", message: "Muat ulang." } },
+    });
+    await client.refetchQueries({ queryKey: ["auth", "me"] });
     expect(
-      (await screen.findAllByText("Tell Mila Dua how to sign in")).length,
-    ).toBeGreaterThan(0);
+      await screen.findByRole("heading", {
+        name: "This tab is on the other store",
+      }),
+    ).toBeInTheDocument();
   });
 });

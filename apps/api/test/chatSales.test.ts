@@ -13,6 +13,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -80,9 +81,10 @@ beforeAll(async () => {
       createdAt: new Date(),
     },
   });
+  await backfillAccess(db);
   staffId = staff.id;
   const loc = await db.location.upsert({
-    where: { code: "FN" },
+    where: { storeId_code: { storeId: "main", code: "FN" } },
     update: {},
     create: {
       code: "FN",
@@ -281,6 +283,75 @@ describe("the funnel", () => {
       .get("/api/chat/funnel/chats?days=9")
       .set("Cookie", cookie)
       .expect(400);
+  });
+
+  it("counts only Gading Serpong's visits and sales — the chatbot's store (2026-12-04)", async () => {
+    await inbound(PHONE, 2 * DAY);
+    const pgd = await db.location.upsert({
+      where: { storeId_code: { storeId: "store2", code: "FNP" } },
+      update: {},
+      create: {
+        storeId: "store2",
+        code: "FNP",
+        name: "Funnel shop Pagedangan",
+        kind: "TOKO",
+        active: true,
+        sortOrder: 99,
+      },
+    });
+    // The same number bought and booked in Pagedangan: not the chat's doing.
+    await db.order.create({
+      data: {
+        id: "fn_p1",
+        storeId: "store2",
+        code: "SI-PGD-2026/12-000901",
+        ts: new Date(Date.now() - DAY),
+        phone: `+${PHONE}`,
+        platform: "WA",
+        fulfill: "PICKUP",
+        status: "LUNAS",
+        subtotal: 10_000_000n,
+        discount: 0n,
+        extra: 0n,
+        total: 10_000_000n,
+        paidTotal: 10_000_000n,
+        cogs: 8_000_000n,
+        tradeCredit: 0n,
+        belowFloor: false,
+        soldById: staffId,
+        locationId: pgd.id,
+      },
+    });
+    await db.reservation.create({
+      data: {
+        id: "fn_p2",
+        storeId: "store2",
+        code: "RV-PGD-2026/12-000901",
+        phone: `+${PHONE}`,
+        scheduledFor: new Date(Date.now() + DAY),
+        status: "TERJADWAL",
+        source: "AGEN",
+        createdAt: new Date(Date.now() - DAY),
+      },
+    });
+
+    const res = await request(app)
+      .get("/api/chat/funnel")
+      .set("Cookie", cookie)
+      .expect(200);
+    expect(res.body.windows[0]).toMatchObject({
+      days: 7,
+      chats: 1,
+      visits: 0,
+      sales: 0,
+    });
+    for (const stage of ["visits", "sales"]) {
+      const people = await request(app)
+        .get(`/api/chat/funnel/${stage}?days=7`)
+        .set("Cookie", cookie)
+        .expect(200);
+      expect(people.body.people).toEqual([]);
+    }
   });
 
   it("counts tester numbers (2026-10-28) and leaves out what came before a clear", async () => {

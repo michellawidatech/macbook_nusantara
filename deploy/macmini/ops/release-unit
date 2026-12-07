@@ -7,6 +7,11 @@
 #
 #   sudo -u _nusantara /opt/nusantara/current/ops/release-unit C02D503ZM6KJ
 #   sudo -u _nusantara /opt/nusantara/current/ops/release-unit --apply C02D503ZM6KJ
+#   sudo -u _nusantara /opt/nusantara/current/ops/release-unit --store store2 C02D503ZM6KJ
+#
+# Gading Serpong's unit unless --store store2 says Pagedangan's: both stores
+# live in one database, and the same serial can be a unit in each
+# (docs/stores.md).
 #
 # Without --apply it is a DRY RUN: it does it inside a transaction, prints what
 # it found and what the unit becomes, and rolls back.
@@ -26,18 +31,28 @@ home=${NUSANTARA_HOME:-/opt/nusantara}
 pgbin=${PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
 dbname=${NUSANTARA_DB:-nusantara_pos_prod}
 apply=0
-if [[ ${1:-} == --apply ]]; then apply=1; shift; fi
-(( $# == 1 )) || { print -u2 "usage: release-unit [--apply] SERIAL"; exit 64 }
+store=main
+usage() { print -u2 "usage: release-unit [--apply] [--store main|store2] SERIAL"; exit 64 }
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --apply) apply=1; shift ;;
+    --store) (( $# >= 2 )) || usage; store=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[[ $store == (main|store2) ]] || { print -u2 "release-unit: --store is main or store2, not $store"; exit 64 }
+(( $# == 1 )) || usage
 serial=${1:u}
 [[ $serial =~ '^[A-Z0-9~-]+$' ]] || { print -u2 "release-unit: not a serial: $serial"; exit 64 }
 
 export PGPASSFILE=$home/etc/pgpass
 psql=($pgbin/psql --host=127.0.0.1 --username=nusantara --dbname=$dbname
-  -X -v ON_ERROR_STOP=1 --quiet -v serial="$serial")
+  -X -v ON_ERROR_STOP=1 --quiet -v serial="$serial" -v store="$store")
 
 body=$(cat <<'SQL'
 CREATE TEMP TABLE r_unit ON COMMIT DROP AS
-  SELECT id, serial FROM "Unit" WHERE serial = :'serial' AND "archivedAt" IS NULL;
+  SELECT id, serial FROM "Unit"
+   WHERE "storeId" = :'store' AND serial = :'serial' AND "archivedAt" IS NULL;
 CREATE TEMP TABLE r_event ON COMMIT DROP AS
   SELECT e.id FROM "UnitEvent" e JOIN "Order" o ON o.id = e."orderId"
    WHERE e."unitId" IN (SELECT id FROM r_unit) AND o.status = 'BATAL';
@@ -78,8 +93,8 @@ UPDATE "Unit" u
 SELECT u.serial, u.status, l.name AS location FROM "Unit" u JOIN "Location" l ON l.id = u."locationId"
  WHERE u.id IN (SELECT id FROM r_unit);
 
-INSERT INTO "AuditLog" (id, at, entity, "entityId", action, before)
-VALUES (md5(random()::text || clock_timestamp()::text), now() AT TIME ZONE 'UTC', 'Unit',
+INSERT INTO "AuditLog" (id, "storeId", at, entity, "entityId", action, before)
+VALUES (md5(random()::text || clock_timestamp()::text), :'store', now() AT TIME ZONE 'UTC', 'Unit',
         :'serial', 'UPDATE', 'release-unit: history rows of deleted sales removed');
 
 TRUNCATE TABLE "StoreChange" RESTART IDENTITY;
@@ -88,7 +103,7 @@ SQL
 
 run() { { print "BEGIN;"; print -r -- "$body"; print "$1;" } | $psql }
 
-print "Database: $dbname — unit: $serial"
+print "Database: $dbname — store: $store — unit: $serial"
 if (( ! apply )); then
   run ROLLBACK
   print "\nDRY RUN: nothing changed. Run again with --apply to do it."

@@ -90,6 +90,19 @@ async function people(): Promise<void> {
       createdAt: NOW,
     },
   });
+  // A superadmin: the default warehouse (`myWarehouseId`) is kept per store,
+  // on the account's row there.
+  for (const store of ["main", "store2"]) {
+    await db.staffStore.create({
+      data: {
+        staffId: ACTOR,
+        store,
+        role: "SUPERADMIN",
+        canApprove: true,
+        canViewFinance: true,
+      },
+    });
+  }
   for (const [i, name] of names.entries()) {
     await db.staff.create({
       data: {
@@ -111,7 +124,13 @@ async function loadDemo(): Promise<Record<string, unknown>> {
   const changes = encodeChangeset(
     diffStore(empty(shop) as StoreShape, shop as StoreShape),
   );
-  await commitStore(db, { staffId: ACTOR, changes, mode: "import", now: NOW });
+  await commitStore(db, {
+    staffId: ACTOR,
+    store: "main",
+    changes,
+    mode: "import",
+    now: NOW,
+  });
   return shop;
 }
 
@@ -133,7 +152,7 @@ beforeEach(async () => {
 describe("the demo shop, through PostgreSQL and back", () => {
   it("comes back row for row", async () => {
     const shop = await loadDemo();
-    const snapshot = await snapshotStore(db, { staffId: ACTOR });
+    const snapshot = await snapshotStore(db, { staffId: ACTOR, store: "main" });
     const back = decodeStore(snapshot.db) as unknown as Record<string, unknown>;
 
     const mismatches: string[] = [];
@@ -195,7 +214,7 @@ describe("a till's commit", () => {
     const first = encodeChangeset(
       diffStore({ customers: [customer] }, { customers: [renamed] }),
     );
-    await commitStore(db, { staffId: ACTOR, changes: first });
+    await commitStore(db, { staffId: ACTOR, store: "main", changes: first });
     // Same base, different edit — the base is stale now.
     const second = encodeChangeset(
       diffStore(
@@ -204,7 +223,7 @@ describe("a till's commit", () => {
       ),
     );
     await expect(
-      commitStore(db, { staffId: ACTOR, changes: second }),
+      commitStore(db, { staffId: ACTOR, store: "main", changes: second }),
     ).rejects.toBeInstanceOf(StoreConflictError);
   }, 180_000);
 
@@ -225,9 +244,9 @@ describe("a till's commit", () => {
     const changes = encodeChangeset(
       diffStore({ customers: [] }, { customers: [twin] }),
     );
-    await expect(commitStore(db, { staffId: ACTOR, changes })).rejects.toThrow(
-      /Nomor telepon ini sudah tersimpan untuk pelanggan lain/,
-    );
+    await expect(
+      commitStore(db, { staffId: ACTOR, store: "main", changes }),
+    ).rejects.toThrow(/Nomor telepon ini sudah tersimpan untuk pelanggan lain/);
   }, 180_000);
 
   it("never lets an event be edited", async () => {
@@ -240,7 +259,7 @@ describe("a till's commit", () => {
       ),
     );
     await expect(
-      commitStore(db, { staffId: ACTOR, changes }),
+      commitStore(db, { staffId: ACTOR, store: "main", changes }),
     ).rejects.toBeInstanceOf(StoreValidationError);
   }, 180_000);
 
@@ -252,9 +271,9 @@ describe("a till's commit", () => {
     const changes = encodeChangeset(
       diffStore({ units: [unit] }, { units: [{ ...unit, status: "TERJUAL" }] }),
     );
-    await expect(commitStore(db, { staffId: ACTOR, changes })).rejects.toThrow(
-      /riwayatnya/,
-    );
+    await expect(
+      commitStore(db, { staffId: ACTOR, store: "main", changes }),
+    ).rejects.toThrow(/riwayatnya/);
   }, 180_000);
 
   it("keeps QC's never-serviced answer and a variant's listing links (2026-10-28)", async () => {
@@ -270,6 +289,7 @@ describe("a till's commit", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { units: [unit], skus: [sku] },
@@ -281,7 +301,7 @@ describe("a till's commit", () => {
       ),
     });
     const back = decodeStore(
-      (await snapshotStore(db, { staffId: ACTOR })).db,
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
     ) as unknown as Record<string, Row[]>;
     expect(
       back["units"]!.find((u) => u["serial"] === unit["serial"])![
@@ -355,7 +375,11 @@ describe("a till's commit", () => {
         { orders: [sale], units: [sold], events: [event] },
       ),
     );
-    const result = await commitStore(db, { staffId: ACTOR, changes });
+    const result = await commitStore(db, {
+      staffId: ACTOR,
+      store: "main",
+      changes,
+    });
     const real = result.codes[code];
     expect(real).toMatch(/^SI-\d{4}\/\d{2}-\d{6}$/);
     const order = (result.rows.orders as Row[])[0]!;
@@ -431,6 +455,7 @@ describe("a till's commit", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { orders: [], units: [unit], events: [] },
@@ -509,6 +534,7 @@ describe("a till's commit", () => {
     const { sale, move, code } = accessorySale(shop, 1);
     const result = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { orders: [], stockMoves: [] },
@@ -554,6 +580,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { orders: [], stockMoves: [] },
@@ -580,6 +607,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ stockMoves: [] }, { stockMoves: [move] }),
         ),
@@ -593,6 +621,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { stockMoves: [move] },
@@ -615,12 +644,15 @@ describe("a till's commit", () => {
     decodeRow(
       collection as (typeof COLLECTION_NAMES)[number],
       (
-        (await snapshotStore(db, { staffId: ACTOR })).db[collection] as Row[]
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db[
+          collection
+        ] as Row[]
       ).find((r) => r["id"] === id)!,
     );
   const correct = (collection: string, base: Row, next: Row) =>
     commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore({ [collection]: [base] }, { [collection]: [next] }),
       ),
@@ -711,6 +743,7 @@ describe("a till's commit", () => {
     const moved = { ...unit, locationId: to };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { units: [unit], events: [], adjustments: [] },
@@ -724,6 +757,7 @@ describe("a till's commit", () => {
 
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { units: [moved], events: [wroteEv], adjustments: [wroteAdj] },
@@ -731,7 +765,7 @@ describe("a till's commit", () => {
         ),
       ),
     });
-    const after = await snapshotStore(db, { staffId: ACTOR });
+    const after = await snapshotStore(db, { staffId: ACTOR, store: "main" });
     expect(
       (after.db["adjustments"] as Row[]).some(
         (a) => a["id"] === "adj_undo_test",
@@ -767,6 +801,7 @@ describe("a till's commit", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore({ stockMoves: [] }, { stockMoves: [move] }),
       ),
@@ -776,6 +811,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ stockMoves: [sample] }, { stockMoves: [] }),
         ),
@@ -783,11 +819,12 @@ describe("a till's commit", () => {
     ).rejects.toBeInstanceOf(StoreValidationError);
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore({ stockMoves: [written] }, { stockMoves: [] }),
       ),
     });
-    const after = await snapshotStore(db, { staffId: ACTOR });
+    const after = await snapshotStore(db, { staffId: ACTOR, store: "main" });
     expect(
       (after.db["stockMoves"] as Row[]).some((m) => m["id"] === "sm_undo_test"),
     ).toBe(false);
@@ -809,6 +846,7 @@ describe("a till's commit", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore({ stockMoves: [] }, { stockMoves: [big, out] }),
       ),
@@ -817,6 +855,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ stockMoves: [wroteBig] }, { stockMoves: [] }),
         ),
@@ -844,6 +883,7 @@ describe("a till's commit", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore({ stockMoves: [] }, { stockMoves: [move] }),
       ),
@@ -926,6 +966,7 @@ describe("a till's commit", () => {
     };
     const first = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { orders: [], units: [unit], events: [] },
@@ -964,13 +1005,14 @@ describe("a till's commit", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore({ orders: [written] }, { orders: [returned] }),
       ),
     });
 
     const back = decodeStore(
-      (await snapshotStore(db, { staffId: ACTOR })).db,
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
     ) as unknown as Record<string, Row[]>;
     const order = back["orders"]!.find((o) => o["id"] === "o_return_test")!;
     expect(order["adjustments"]).toMatchObject([
@@ -1032,6 +1074,7 @@ describe("a till's commit", () => {
     const soldBack = { ...back!, status: "TERJUAL" };
     const first = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { orders: [], units: [back!], events: [] },
@@ -1105,6 +1148,7 @@ describe("a till's commit", () => {
     const soldOut = { ...out!, status: "TERJUAL" };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { orders: [written], returns: [], units: [out!], events: [] },
@@ -1163,7 +1207,11 @@ describe("a till's commit", () => {
       ],
     };
     const changes = encodeChangeset(diffStore({ pos: [po] }, { pos: [next] }));
-    const result = await commitStore(db, { staffId: ACTOR, changes });
+    const result = await commitStore(db, {
+      staffId: ACTOR,
+      store: "main",
+      changes,
+    });
     const back = decodeRow("pos", (result.rows.pos as Row[])[0]!);
     expect(
       (back["items"] as Row[]).find((i) => i["id"] === "poi_blank"),
@@ -1224,6 +1272,7 @@ describe("a till's commit", () => {
     };
     const created = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(diffStore({ pos: [] }, { pos: [fresh] })),
     });
     const saved = decodeRow("pos", (created.rows.pos as Row[])[0]!);
@@ -1248,6 +1297,7 @@ describe("a till's commit", () => {
     };
     const after = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(diffStore({ pos: [saved] }, { pos: [without] })),
     });
     expect(
@@ -1277,6 +1327,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ pos: [latest] }, { pos: [wrong] }),
         ),
@@ -1318,11 +1369,13 @@ describe("a till's commit", () => {
     };
     const created = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(diffStore({ pos: [] }, { pos: [fresh] })),
     });
     const saved = decodeRow("pos", (created.rows.pos as Row[])[0]!);
     const removal = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(diffStore({ pos: [saved] }, { pos: [] })),
     });
     expect(removal.removed.pos).toEqual([saved["id"]]);
@@ -1333,7 +1386,7 @@ describe("a till's commit", () => {
     expect(row?.status).toBe("BATAL");
     expect(row?.payments.every((p) => p.voidedAt !== null)).toBe(true);
     expect(row?.items.every((i) => i.removedAt !== null)).toBe(true);
-    const snapshot = await snapshotStore(db, { staffId: ACTOR });
+    const snapshot = await snapshotStore(db, { staffId: ACTOR, store: "main" });
     expect(
       (snapshot.db["pos"] as Row[]).some((p) => p["id"] === saved["id"]),
     ).toBe(false);
@@ -1346,9 +1399,9 @@ describe("a till's commit", () => {
       units.some((u) => u["poId"] === p["id"] && u["status"] === "TERSEDIA"),
     )!;
     const changes = encodeChangeset(diffStore({ pos: [po] }, { pos: [] }));
-    await expect(commitStore(db, { staffId: ACTOR, changes })).rejects.toThrow(
-      /masih punya unit/,
-    );
+    await expect(
+      commitStore(db, { staffId: ACTOR, store: "main", changes }),
+    ).rejects.toThrow(/masih punya unit/);
   }, 180_000);
 
   it("deletes a discount no sale has used, and refuses one that has been", async () => {
@@ -1365,6 +1418,7 @@ describe("a till's commit", () => {
     });
     const created = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { discounts: [] },
@@ -1383,6 +1437,7 @@ describe("a till's commit", () => {
 
     const removal = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore({ discounts: [unused!] }, { discounts: [] }),
       ),
@@ -1395,6 +1450,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ discounts: [used!] }, { discounts: [] }),
         ),
@@ -1418,6 +1474,7 @@ describe("a till's commit", () => {
     });
     const created = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { skus: [] },
@@ -1446,11 +1503,13 @@ describe("a till's commit", () => {
     // "Replace all variants" archives the old row; it keeps its code.
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(diffStore({ skus: [old!] }, { skus: [] })),
     });
     // The rename takes the archived row's code, and B and C swap theirs.
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { skus: [a!, b!, c!] },
@@ -1485,11 +1544,13 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ skus: [b2!] }, { skus: [{ ...b2!, code: a2!.code }] }),
         ),
       }),
-    ).rejects.toThrow();
+      // In the till's words: the code, not the store the key is kept per.
+    ).rejects.toThrow("Data dengan nilai yang sama sudah ada (code).");
   }, 180_000);
 
   it("deletes a product by archiving it with its variants, and refuses a variant with history (2026-10-21)", async () => {
@@ -1515,6 +1576,7 @@ describe("a till's commit", () => {
     };
     const created = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { models: [], skus: [] },
@@ -1529,12 +1591,14 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(diffStore({ models: [m] }, { models: [] })),
       }),
     ).rejects.toThrow(/masih punya varian/);
 
     const removal = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore({ models: [m], skus: [v] }, { models: [], skus: [] }),
       ),
@@ -1556,6 +1620,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(diffStore({ skus: [counted] }, { skus: [] })),
       }),
     ).rejects.toThrow(/riwayat stok atau penjualan/);
@@ -1565,6 +1630,7 @@ describe("a till's commit", () => {
     const shop = await loadDemo();
     const created = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { suppliers: [], customers: [] },
@@ -1588,6 +1654,7 @@ describe("a till's commit", () => {
 
     const removal = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { suppliers: [sup], customers: [cus] },
@@ -1615,6 +1682,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ suppliers: [usedSupplier] }, { suppliers: [] }),
         ),
@@ -1627,6 +1695,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ customers: [buyer] }, { customers: [] }),
         ),
@@ -1646,7 +1715,7 @@ describe("a till's commit", () => {
     const changes = encodeChangeset(
       diffStore({ opnames: [draft] }, { opnames: [] }),
     );
-    await commitStore(db, { staffId: ACTOR, changes });
+    await commitStore(db, { staffId: ACTOR, store: "main", changes });
     const row = await db.opnameSession.findUnique({
       where: { id: draft["id"] as string },
     });
@@ -1685,12 +1754,13 @@ describe("a till's commit", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore({ unitNotes: [] }, { unitNotes: [note] }),
       ),
     });
     const before = await db.unit.findUniqueOrThrow({
-      where: { serial: from },
+      where: { storeId_serial: { storeId: "main", serial: from } },
       select: { id: true },
     });
 
@@ -1698,6 +1768,7 @@ describe("a till's commit", () => {
     // removed, the new one inserted, the ledger and the invoice line renamed.
     const result = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { units: [unit], events: mine, pos: [po] },
@@ -1719,7 +1790,7 @@ describe("a till's commit", () => {
 
     // One unit, renamed in place — not an archive and a fresh unit.
     const after = await db.unit.findUniqueOrThrow({
-      where: { serial: to },
+      where: { storeId_serial: { storeId: "main", serial: to } },
       select: { id: true, archivedAt: true },
     });
     expect(after.id).toBe(before.id);
@@ -1759,7 +1830,7 @@ describe("a till's commit", () => {
 
     // And the shop reads back as one unit with the same facts.
     const back = decodeStore(
-      (await snapshotStore(db, { staffId: ACTOR })).db,
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
     ) as unknown as Record<string, Row[]>;
     expect(back["units"]!.some((u) => u["serial"] === from)).toBe(false);
     const renamed = back["units"]!.find((u) => u["serial"] === to)!;
@@ -1788,7 +1859,7 @@ describe("a till's commit", () => {
       (p["items"] as Row[]).some((i) => i["serial"] === from),
     );
     const before = await db.unit.findUniqueOrThrow({
-      where: { serial: from },
+      where: { storeId_serial: { storeId: "main", serial: from } },
       select: { id: true },
     });
     // What the stock take's Match sends: the browser's `renameUnitSerial`,
@@ -1807,6 +1878,7 @@ describe("a till's commit", () => {
     delete (noted as Record<string, unknown>)["refCode"];
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { units: [unit], events: mine, pos },
@@ -1853,6 +1925,7 @@ describe("a till's commit", () => {
     ) =>
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(diffStore(before, after)),
       });
 
@@ -1909,6 +1982,7 @@ describe("a till's commit", () => {
     ) =>
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(diffStore(before, after)),
       });
 
@@ -1937,7 +2011,7 @@ describe("a till's commit", () => {
       await db.unitEvent.count({ where: { id: previous["id"] as string } }),
     ).toBe(0);
     const still = await db.unit.findUniqueOrThrow({
-      where: { serial },
+      where: { storeId_serial: { storeId: "main", serial: serial } },
       select: { status: true },
     });
     expect(still.status).toBe(sold["status"]);
@@ -1972,7 +2046,9 @@ describe("a till's commit", () => {
       },
     );
     const row = await db.unit.findUniqueOrThrow({
-      where: { serial: shelf["serial"] as string },
+      where: {
+        storeId_serial: { storeId: "main", serial: shelf["serial"] as string },
+      },
       select: { status: true, locationId: true },
     });
     expect(row.status).toBe(before["toStatus"]);
@@ -2032,6 +2108,7 @@ describe("a till's commit", () => {
     const sold = new Set(serials.map((s) => lastOf(s).at(-1)!["id"]));
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { orders: [order], units: mineUnits, events: mineEvents },
@@ -2060,14 +2137,15 @@ describe("a till's commit", () => {
     ).toBe(true);
     for (const s of serials) {
       const u = await db.unit.findUniqueOrThrow({
-        where: { serial: s },
+        where: { storeId_serial: { storeId: "main", serial: s } },
         select: { status: true, soldOrderItemId: true },
       });
       expect(u.status).not.toBe("TERJUAL");
       expect(u.soldOrderItemId).toBeNull();
     }
     // Gone from the projection, so every screen drops it.
-    const reread = (await snapshotStore(db, { staffId: ACTOR })).db;
+    const reread = (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+      .db;
     expect(
       (reread["orders"] as Row[]).some((o) => o["id"] === order["id"]),
     ).toBe(false);
@@ -2104,12 +2182,13 @@ describe("a till's commit", () => {
     const serials = order["serials"] as string[];
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(diffStore({ orders: [order] }, { orders: [] })),
     });
     for (const s of serials) {
       const prev = historyOf(s).at(-2)!;
       const u = await db.unit.findUniqueOrThrow({
-        where: { serial: s },
+        where: { storeId_serial: { storeId: "main", serial: s } },
         select: { status: true, soldOrderItemId: true, id: true },
       });
       expect(u.status).toBe(prev["toStatus"]);
@@ -2121,7 +2200,8 @@ describe("a till's commit", () => {
       ).toBe(0);
     }
     // The projection agrees: no sold row left, status off the last row.
-    const reread = (await snapshotStore(db, { staffId: ACTOR })).db;
+    const reread = (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+      .db;
     for (const s of serials) {
       const rows = (reread["events"] as Row[]).filter((e) => e["serial"] === s);
       expect(rows.some((e) => e["refCode"] === order["code"])).toBe(false);
@@ -2155,7 +2235,8 @@ describe("a till's commit", () => {
         })
       );
     })!;
-    const first = (await snapshotStore(db, { staffId: ACTOR })).db;
+    const first = (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+      .db;
     const sale = decodeRow(
       "orders",
       (first["orders"] as Row[]).find((o) => o["id"] === order["id"])!,
@@ -2177,13 +2258,14 @@ describe("a till's commit", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore({ orders: [sale] }, { orders: [after] }),
       ),
     });
     const prev = historyOf(off).at(-2)!;
     const u = await db.unit.findUniqueOrThrow({
-      where: { serial: off },
+      where: { storeId_serial: { storeId: "main", serial: off } },
       select: { id: true, status: true, soldOrderItemId: true },
     });
     expect(u.status).toBe(prev["toStatus"]);
@@ -2196,7 +2278,7 @@ describe("a till's commit", () => {
     // A unit still on the sale keeps its sold row.
     if (serials[1] !== undefined) {
       const kept = await db.unit.findUniqueOrThrow({
-        where: { serial: serials[1] },
+        where: { storeId_serial: { storeId: "main", serial: serials[1] } },
         select: { status: true },
       });
       expect(kept.status).toBe("TERJUAL");
@@ -2230,7 +2312,7 @@ describe("a till's commit", () => {
     })!;
     const decoded = (snap: Record<string, unknown>, c: string) =>
       (snap[c] as Row[]).map((r) => decodeRow(c as never, r) as Row);
-    let snap = (await snapshotStore(db, { staffId: ACTOR })).db;
+    let snap = (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db;
     const sale = decoded(snap, "orders").find((o) => o["id"] === order["id"])!;
     const serial = (sale["serials"] as string[])[0]!;
     const price = (sale["prices"] as Record<string, number>)[serial]!;
@@ -2245,6 +2327,7 @@ describe("a till's commit", () => {
     // The return.
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { orders: [sale], returns: [], units: [unit], events: [] },
@@ -2301,7 +2384,7 @@ describe("a till's commit", () => {
     expect(closed.returnReason).toBe("Retur pelanggan");
 
     // The undo, exactly as Returns → Delete writes it.
-    snap = (await snapshotStore(db, { staffId: ACTOR })).db;
+    snap = (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db;
     const sale2 = decoded(snap, "orders").find((o) => o["id"] === order["id"])!;
     const ret2 = decoded(snap, "returns").find(
       (r) => r["id"] === "r_undo_test",
@@ -2310,6 +2393,7 @@ describe("a till's commit", () => {
     const realCode = ret2["code"] as string;
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { orders: [sale2], returns: [ret2], units: [unit2], events: [] },
@@ -2342,7 +2426,7 @@ describe("a till's commit", () => {
     expect(line.returnedAt).toBeNull();
     expect(line.returnReason).toBeNull();
     const u = await db.unit.findUniqueOrThrow({
-      where: { serial },
+      where: { storeId_serial: { storeId: "main", serial: serial } },
       select: { status: true, soldOrderItemId: true },
     });
     expect(u.status).toBe("TERJUAL");
@@ -2352,7 +2436,7 @@ describe("a till's commit", () => {
     });
     expect(adj.amount).toBe(0n);
     // Gone from what the tills read.
-    snap = (await snapshotStore(db, { staffId: ACTOR })).db;
+    snap = (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db;
     const reread = decoded(snap, "orders").find(
       (o) => o["id"] === order["id"],
     )!;
@@ -2361,7 +2445,7 @@ describe("a till's commit", () => {
 
   it("refuses a unit off the shelf on a sale, and a hold's row in history (2026-10-23)", async () => {
     await loadDemo();
-    let snap = (await snapshotStore(db, { staffId: ACTOR })).db;
+    let snap = (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db;
     const decoded = (c: string) =>
       (snap[c] as Row[]).map((r) => decodeRow(c as never, r) as Row);
     const sale = decoded("orders").find(
@@ -2380,6 +2464,7 @@ describe("a till's commit", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { orders: [sale] },
@@ -2421,6 +2506,7 @@ describe("a till's commit", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { units: [unit], events: [] },
@@ -2428,12 +2514,13 @@ describe("a till's commit", () => {
         ),
       ),
     });
-    snap = (await snapshotStore(db, { staffId: ACTOR })).db;
+    snap = (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db;
     const held = decoded("units").find((u) => u["serial"] === unit["serial"])!;
     const row = decoded("events").find((e) => e["id"] === "ev_hold_doc")!;
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { units: [held], events: [row] },
@@ -2468,7 +2555,8 @@ describe("a till's commit", () => {
     )!;
     expect(order).toBeDefined();
     // The database's own reading of the sale is the base a till would hold.
-    const first = (await snapshotStore(db, { staffId: ACTOR })).db;
+    const first = (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+      .db;
     const sale = decodeRow(
       "orders",
       (first["orders"] as Row[]).find((o) => o["id"] === order["id"])!,
@@ -2511,6 +2599,7 @@ describe("a till's commit", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           {
@@ -2532,7 +2621,7 @@ describe("a till's commit", () => {
         ),
       ),
     });
-    let snap = (await snapshotStore(db, { staffId: ACTOR })).db;
+    let snap = (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db;
     let row = decodeRow(
       "orders",
       (snap["orders"] as Row[]).find((o) => o["id"] === order["id"])!,
@@ -2543,7 +2632,7 @@ describe("a till's commit", () => {
         prices[keep]! + 100_000,
       );
     const offRow = await db.unit.findUniqueOrThrow({
-      where: { serial: off },
+      where: { storeId_serial: { storeId: "main", serial: off } },
       select: { status: true, soldOrderItemId: true, buy: true },
     });
     expect(offRow.status).toBe(prev["toStatus"]);
@@ -2586,13 +2675,15 @@ describe("a till's commit", () => {
       orderLineId: "ol_store_edit",
       staff: "Test",
     };
-    const base = (await snapshotStore(db, { staffId: ACTOR })).db;
+    const base = (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+      .db;
     const baseOrder = decodeRow(
       "orders",
       (base["orders"] as Row[]).find((o) => o["id"] === order["id"])!,
     ) as Row;
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { orders: [baseOrder], stockMoves: [] },
@@ -2609,7 +2700,7 @@ describe("a till's commit", () => {
         ),
       ),
     });
-    snap = (await snapshotStore(db, { staffId: ACTOR })).db;
+    snap = (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db;
     row = decodeRow(
       "orders",
       (snap["orders"] as Row[]).find((o) => o["id"] === order["id"])!,
@@ -2631,6 +2722,7 @@ describe("a till's commit", () => {
     );
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { orders: [row], stockMoves: [] },
@@ -2647,7 +2739,7 @@ describe("a till's commit", () => {
         ),
       ),
     });
-    snap = (await snapshotStore(db, { staffId: ACTOR })).db;
+    snap = (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db;
     row = decodeRow(
       "orders",
       (snap["orders"] as Row[]).find((o) => o["id"] === order["id"])!,
@@ -2679,7 +2771,8 @@ describe("a till's commit", () => {
       u.password = "";
       return u.toString();
     };
-    const first = (await snapshotStore(db, { staffId: ACTOR })).db;
+    const first = (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+      .db;
     const events = (first["events"] as Row[])
       .map((e) => decodeRow("events", e) as Row)
       .sort((a, b) => (a["seq"] as number) - (b["seq"] as number));
@@ -2748,6 +2841,7 @@ describe("a till's commit", () => {
     try {
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             {
@@ -2774,18 +2868,19 @@ describe("a till's commit", () => {
       await app.$disconnect();
     }
     const offRow = await db.unit.findUniqueOrThrow({
-      where: { serial: off },
+      where: { storeId_serial: { storeId: "main", serial: off } },
       select: { status: true, soldOrderItemId: true },
     });
     expect(offRow.status).toBe(prev["toStatus"]);
     expect(offRow.soldOrderItemId).toBeNull();
     const onRow = await db.unit.findUniqueOrThrow({
-      where: { serial: onSerial },
+      where: { storeId_serial: { storeId: "main", serial: onSerial } },
       select: { status: true, soldOrderItemId: true },
     });
     expect(onRow.status).toBe("TERJUAL");
     expect(onRow.soldOrderItemId).not.toBeNull();
-    const snap = (await snapshotStore(db, { staffId: ACTOR })).db;
+    const snap = (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+      .db;
     const back = decodeRow(
       "orders",
       (snap["orders"] as Row[]).find((o) => o["id"] === sale["id"])!,
@@ -2813,6 +2908,7 @@ describe("a till's commit", () => {
     try {
       await commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ orders: [order] }, { orders: [] }),
         ),
@@ -2841,6 +2937,7 @@ describe("money that settles a debt without moving the balance (2026-09-22)", ()
   ): Promise<Row> {
     const result = await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { [name]: base === undefined ? [] : [base], ...extra.base },
@@ -3009,7 +3106,7 @@ describe("money that settles a debt without moving the balance (2026-09-22)", ()
     // A deposit the browser never switched is the default, and says nothing.
     const plain = (
       decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>
     )["deposits"]!.find((d) => d["id"] !== "dep_store_balance")!;
     expect(plain["inBalance"]).toBeUndefined();
@@ -3113,10 +3210,14 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       const refused: string[] = [];
       for (const name of COLLECTION_NAMES) {
         const adapter = ADAPTERS[name] as unknown as {
-          lock: (tx: unknown, keys: readonly string[]) => Promise<void>;
+          lock: (
+            tx: unknown,
+            keys: readonly string[],
+            store: string,
+          ) => Promise<void>;
         };
         await app
-          .$transaction((tx) => adapter.lock(tx, ["no-such-row"]))
+          .$transaction((tx) => adapter.lock(tx, ["no-such-row"], "main"))
           .catch((err: unknown) => {
             refused.push(`${name}: ${String(err).split("\n").at(-1)}`);
           });
@@ -3159,6 +3260,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     try {
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         ip: "100.64.0.7",
         changes: encodeChangeset(
           diffStore(
@@ -3172,12 +3274,15 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       });
       // Removed as the server now holds it: the photo's url is its own.
       const held = (
-        decodeStore((await snapshotStore(db, { staffId: ACTOR })).db) as {
+        decodeStore(
+          (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
+        ) as {
           unitNotes: Row[];
         }
       ).unitNotes.find((n) => n["id"] === note.id)!;
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ unitNotes: [held] }, { unitNotes: [] }),
         ),
@@ -3220,6 +3325,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     try {
       const created = await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { suppliers: [], customers: [] },
@@ -3242,6 +3348,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       const cus = decodeRow("customers", (created.rows.customers as Row[])[0]!);
       const removal = await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { suppliers: [sup], customers: [cus] },
@@ -3258,6 +3365,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       await expect(
         commitStore(app, {
           staffId: ACTOR,
+          store: "main",
           changes: encodeChangeset(
             diffStore({ customers: [buyer] }, { customers: [] }),
           ),
@@ -3286,6 +3394,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       });
       const created = await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { warehouses: [] },
@@ -3310,6 +3419,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       // Each of the other three is used by exactly one thing.
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { racks: [] },
@@ -3342,6 +3452,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       const remove = (id: string) =>
         commitStore(app, {
           staffId: ACTOR,
+          store: "main",
           changes: encodeChangeset(
             diffStore({ warehouses: [held.get(id)!] }, { warehouses: [] }),
           ),
@@ -3388,6 +3499,114 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     }
   }, 180_000);
 
+  /*
+   * One database, two stores (2026-12-04): a warehouse is one store's row, so
+   * only that store may delete it. A Pagedangan session naming a Gading
+   * Serpong warehouse is refused by the commit's gate and nothing is deleted;
+   * its own unused warehouse it may delete.
+   */
+  it("a Pagedangan session cannot delete a Gading Serpong warehouse, only its own (2026-12-07)", async () => {
+    const app = new PrismaClient({ datasourceUrl: asRole("nusantara_app") });
+    try {
+      const wh = (id: string, code: string): Row => ({
+        id,
+        code,
+        name: `ZZ Gudang ${code}`,
+        active: true,
+        kind: "GUDANG",
+      });
+      const make = async (store: "main" | "store2", row: Row) => {
+        const created = await commitStore(app, {
+          staffId: ACTOR,
+          store,
+          changes: encodeChangeset(
+            diffStore({ warehouses: [] }, { warehouses: [row] }),
+          ),
+        });
+        return decodeRow(
+          "warehouses",
+          (created.rows.warehouses as Row[]).find((r) => r["id"] === row.id)!,
+        );
+      };
+      const gs = await make("main", wh("wh_gs_spare", "81"));
+      const pgd = await make("store2", wh("wh_pgd_spare", "82"));
+
+      const remove = (store: "main" | "store2", row: Row) =>
+        commitStore(app, {
+          staffId: ACTOR,
+          store,
+          changes: encodeChangeset(
+            diffStore({ warehouses: [row] }, { warehouses: [] }),
+          ),
+        });
+
+      const err = await remove("store2", gs).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(StoreValidationError);
+      expect((err as Error).message).toMatch(/tidak ditemukan/);
+      expect(
+        await db.location.findUnique({ where: { id: "wh_gs_spare" } }),
+      ).toMatchObject({ storeId: "main", active: true });
+      expect(
+        await db.auditLog.count({
+          where: { entity: "warehouses", action: "DELETE" },
+        }),
+      ).toBe(0);
+
+      const removal = await remove("store2", pgd);
+      expect(removal.removed.warehouses).toEqual(["wh_pgd_spare"]);
+      expect(
+        await db.location.findUnique({ where: { id: "wh_pgd_spare" } }),
+      ).toBeNull();
+      expect(
+        await db.location.findUnique({ where: { id: "wh_gs_spare" } }),
+      ).not.toBeNull();
+    } finally {
+      await app.$disconnect();
+    }
+  }, 180_000);
+
+  it("refuses a warehouse that is an account's default in its store (2026-12-07)", async () => {
+    const app = new PrismaClient({ datasourceUrl: asRole("nusantara_app") });
+    try {
+      const row: Row = {
+        id: "wh_pgd_default",
+        code: "83",
+        name: "ZZ Gudang 83",
+        active: true,
+        kind: "GUDANG",
+      };
+      const created = await commitStore(app, {
+        staffId: ACTOR,
+        store: "store2",
+        changes: encodeChangeset(
+          diffStore({ warehouses: [] }, { warehouses: [row] }),
+        ),
+      });
+      await db.staffStore.update({
+        where: { staffId_store: { staffId: ACTOR, store: "store2" } },
+        data: { defaultLocationId: "wh_pgd_default" },
+      });
+      const base = decodeRow(
+        "warehouses",
+        (created.rows.warehouses as Row[])[0]!,
+      );
+      const err = await commitStore(app, {
+        staffId: ACTOR,
+        store: "store2",
+        changes: encodeChangeset(
+          diffStore({ warehouses: [base] }, { warehouses: [] }),
+        ),
+      }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(StoreValidationError);
+      expect((err as Error).message).toMatch(/gudang default akun staf/);
+      expect(
+        await db.location.findUnique({ where: { id: "wh_pgd_default" } }),
+      ).not.toBeNull();
+    } finally {
+      await app.$disconnect();
+    }
+  }, 180_000);
+
   it("deletes an Income & Expense adjustment, and refuses one inside a closed book (2026-10-24)", async () => {
     await loadDemo(); // the payment methods an expense names
     const app = new PrismaClient({ datasourceUrl: asRole("nusantara_app") });
@@ -3395,6 +3614,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     const add = async (id: string): Promise<Row> => {
       const created = await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { expenses: [] },
@@ -3418,6 +3638,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     const remove = (row: Row) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ expenses: [row] }, { expenses: [] }),
         ),
@@ -3460,6 +3681,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     try {
       const created = await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { expenses: [] },
@@ -3484,7 +3706,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       const row = await db.expense.findUnique({ where: { id: "exp_app_fee" } });
       expect(row?.kind).toBe("BIAYA_ADMIN");
       const back = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       expect(
         back["expenses"]!.find((e) => e["id"] === "exp_app_fee"),
@@ -3523,6 +3745,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       // which lets one through keyless rather than failing a replay.
       const created = await commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         mode: "import",
         changes: encodeChangeset(
           diffStore(
@@ -3556,11 +3779,12 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
 
       // Put a unit on the shelf under the duplicate.
       const snap = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       const unit = snap["units"]!.find((u) => u["status"] === "TERSEDIA")!;
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { units: [unit] },
@@ -3572,6 +3796,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       // The merge, as the browser sends it.
       const merged = await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             {
@@ -3605,12 +3830,19 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       expect(dup).toMatchObject({ archived: true, mergedIntoId: "s_full" });
       expect(
         (await db.unit.findUnique({
-          where: { serial: unit["serial"] as string },
+          where: {
+            storeId_serial: {
+              storeId: "main",
+              serial: unit["serial"] as string,
+            },
+          },
         }))!.skuId,
       ).toBe("s_full");
       expect(
         (await db.modelIdentifier.findUnique({
-          where: { identifier: "ZZ99,1" },
+          where: {
+            storeId_identifier: { storeId: "main", identifier: "ZZ99,1" },
+          },
         }))!.modelId,
       ).toBe("m_full");
       const full = await db.catalogModel.findUnique({
@@ -3619,7 +3851,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       expect(full!.productKey).toBe("MACBOOK AIR|13|2031|");
       // Still projected, for the receipts that name it.
       const after = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       expect(after["skus"]!.find((s) => s["id"] === "s_dup")).toMatchObject({
         mergedIntoId: "s_full",
@@ -3629,6 +3861,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       await expect(
         commitStore(app, {
           staffId: ACTOR,
+          store: "main",
           changes: encodeChangeset(
             diffStore(
               { models: [] },
@@ -3641,6 +3874,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       await expect(
         commitStore(app, {
           staffId: ACTOR,
+          store: "main",
           changes: encodeChangeset(
             diffStore(
               { skus: [] },
@@ -3663,7 +3897,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
   it("removes a service charge with its expense, and a whole visit — never in a closed book (2026-10-26)", async () => {
     await loadDemo();
     const snap = decodeStore(
-      (await snapshotStore(db, { staffId: ACTOR })).db,
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
     ) as unknown as Record<string, Row[]>;
     const unit = snap["units"]!.find((u) => u["status"] === "TERSEDIA")!;
     const at = "2026-10-26T03:00:00.000Z";
@@ -3698,6 +3932,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(before as StoreShape, after as StoreShape),
         ),
@@ -3720,7 +3955,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
         undefined,
       ]);
       const back = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       expect(
         back["expenses"]!.find((e) => e["id"] === "exp-app-sf-1"),
@@ -3935,7 +4170,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
   it("links a supplier-return credit and its refund to the return, in the commit that records it (2026-10-26)", async () => {
     await loadDemo();
     const snap = decodeStore(
-      (await snapshotStore(db, { staffId: ACTOR })).db,
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
     ) as unknown as Record<string, Row[]>;
     const po = snap["pos"]!.find((p) => p["status"] !== "DRAFT")!;
     const unit = snap["units"]!.find((u) => u["status"] === "TERSEDIA")!;
@@ -3972,6 +4207,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     try {
       const done = await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { pos: [po], returns: [], incomes: [] } as unknown as StoreShape,
@@ -4013,7 +4249,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
 
       // And it survives a reload.
       const again = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       expect(
         (
@@ -4031,6 +4267,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       const more = { ...refund, id: "inc-app-retur-2", amount: 500_000 };
       const second = await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { incomes: [] } as unknown as StoreShape,
@@ -4050,6 +4287,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
       await expect(
         commitStore(app, {
           staffId: ACTOR,
+          store: "main",
           changes: encodeChangeset(
             diffStore(
               { pos: [now] } as unknown as StoreShape,
@@ -4071,12 +4309,13 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
 
       // Withdrawing the return voids its credit and keeps the refunds.
       const fresh = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       const nowPo = fresh["pos"]!.find((p) => p["id"] === po["id"])!;
       const nowRet = fresh["returns"]!.find((x) => x["id"] === ret.id)!;
       const withdrawn = await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { pos: [nowPo], returns: [nowRet] } as unknown as StoreShape,
@@ -4112,7 +4351,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
   it("records a marketplace payout: the payment, the settlement and its log", async () => {
     await loadDemo();
     const snap = decodeStore(
-      (await snapshotStore(db, { staffId: ACTOR })).db,
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
     ) as unknown as Record<string, Row[]>;
     const order = snap["orders"]!.find((o) =>
       ((o["payments"] as Row[] | undefined) ?? []).some(
@@ -4155,6 +4394,7 @@ describe("as nusantara_app, the role the API commits as (2026-10-21)", () => {
     try {
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             {
@@ -4202,7 +4442,7 @@ describe("reconciliation, as nusantara_app (2026-10-27)", () => {
   it("writes a day, a month and its lines, and keeps what the bank printed fixed", async () => {
     await loadDemo();
     const snap = decodeStore(
-      (await snapshotStore(db, { staffId: ACTOR })).db,
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
     ) as unknown as Record<string, Row[]>;
     const sale = snap["orders"]!.find((o) =>
       ((o["payments"] as Row[] | undefined) ?? []).some(
@@ -4216,13 +4456,14 @@ describe("reconciliation, as nusantara_app (2026-10-27)", () => {
     const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(before as StoreShape, after as StoreShape),
         ),
       });
     const read = async (): Promise<Record<string, Row[]>> =>
       decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
     try {
       // A day: one correction of a sale payment, one transaction added — the
@@ -4443,13 +4684,14 @@ describe("reconciliation, as nusantara_app (2026-10-27)", () => {
     const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(before as StoreShape, after as StoreShape),
         ),
       });
     const read = async (): Promise<Record<string, Row[]>> =>
       decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
     try {
       const day: Row = {
@@ -4542,13 +4784,14 @@ describe("reconciliation, as nusantara_app (2026-10-27)", () => {
     const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(before as StoreShape, after as StoreShape),
         ),
       });
     const read = async (): Promise<Record<string, Row[]>> =>
       decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
     const month = async () =>
       (await read())["reconciliations"]!.find((r) => r["id"] === "rc-as")!;
@@ -4776,13 +5019,14 @@ describe("reconciliation, as nusantara_app (2026-10-27)", () => {
     const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(before as StoreShape, after as StoreShape),
         ),
       });
     const read = async (): Promise<Record<string, Row[]>> =>
       decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
     try {
       const exp = expense("exp-recdel-1", 60_200);
@@ -4997,6 +5241,7 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
   ) {
     return commitStore(app, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(before as StoreShape, after as StoreShape),
       ),
@@ -5062,7 +5307,12 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
     expect(
       (
         await db.unit.findUniqueOrThrow({
-          where: { serial: unit["serial"] as string },
+          where: {
+            storeId_serial: {
+              storeId: "main",
+              serial: unit["serial"] as string,
+            },
+          },
         })
       ).status,
     ).toBe("TERSEDIA");
@@ -5148,7 +5398,7 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
         direction: "MASUK",
       });
       const projected = (
-        (await snapshotStore(db, { staffId: ACTOR })).db[
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db[
           "reservations"
         ] as Row[]
       ).find((r) => r["id"] === "rv_prod_a")!;
@@ -5190,7 +5440,12 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
       });
       expect(rv.heldUntil?.toISOString()).toBe("2026-09-20T04:00:00.000Z");
       const held = await db.unit.findUniqueOrThrow({
-        where: { serial: s.unit["serial"] as string },
+        where: {
+          storeId_serial: {
+            storeId: "main",
+            serial: s.unit["serial"] as string,
+          },
+        },
       });
       expect(held.status).toBe("DIRESERVASI");
 
@@ -5272,7 +5527,9 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
         ],
       ).toBe(s.hold["id"]);
       const back = (
-        decodeStore((await snapshotStore(db, { staffId: ACTOR })).db) as {
+        decodeStore(
+          (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
+        ) as {
           reservations: Row[];
         }
       ).reservations.find((r) => r["id"] === s.hold["id"])!;
@@ -5378,7 +5635,8 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
   }, 180_000);
 
   it("keeps the DP rule in AppSetting, defaulting when unset", async () => {
-    const before = (await snapshotStore(db, { staffId: ACTOR })).db as {
+    const before = (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+      .db as {
       settings: Record<string, unknown>;
     };
     const settings = decodeStore(
@@ -5391,6 +5649,7 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
     try {
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { settings: settings.settings } as unknown as StoreShape,
@@ -5417,7 +5676,7 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
     const read = async () =>
       (
         decodeStore(
-          (await snapshotStore(db, { staffId: ACTOR }))
+          (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
             .db as unknown as StoreShape,
         ) as unknown as { settings: Record<string, unknown> }
       ).settings;
@@ -5426,6 +5685,7 @@ describe("a DP on a reservation, as nusantara_app (2026-10-27)", () => {
     try {
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { settings } as unknown as StoreShape,
@@ -5615,6 +5875,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
     const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(before as StoreShape, after as StoreShape),
         ),
@@ -5726,7 +5987,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       // Read back, the store's total is the whole bill — not the bill less
       // the trade-in, which a sale before the gross rule would read as.
       const back = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       const o = back["orders"]!.find((x) => x["id"] === "o_trade_gross")!;
       expect(o["total"]).toBe(12_500_000);
@@ -5750,6 +6011,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
     const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(before as StoreShape, after as StoreShape),
         ),
@@ -5809,7 +6071,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       ]);
 
       const back = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       const p = back["customerPurchases"]!.find((x) => x["id"] === "bp_1")!;
       expect(p["code"]).toBe(real);
@@ -5827,6 +6089,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
     const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(before as StoreShape, after as StoreShape),
         ),
@@ -5837,7 +6100,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       )!;
       const serial = sold["serial"] as string;
       const was = await db.unit.findUniqueOrThrow({
-        where: { serial },
+        where: { storeId_serial: { storeId: "main", serial: serial } },
         select: { id: true, soldOrderItemId: true },
       });
       expect(was.soldOrderItemId).not.toBeNull();
@@ -5912,7 +6175,9 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       );
 
       // The same row, not a second unit.
-      const unit = await db.unit.findUniqueOrThrow({ where: { serial } });
+      const unit = await db.unit.findUniqueOrThrow({
+        where: { storeId_serial: { storeId: "main", serial: serial } },
+      });
       expect(unit).toMatchObject({
         id: was.id,
         status: "TERSEDIA",
@@ -5935,7 +6200,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
 
       // The old sale still lists the unit, and cannot be deleted now.
       const snap = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       const old = snap["orders"]!.find((o) => o["id"] === line.orderId)!;
       expect(old["serials"]).toContain(serial);
@@ -5952,6 +6217,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
     const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(before as StoreShape, after as StoreShape),
         ),
@@ -5962,7 +6228,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       )!;
       const serial = sold["serial"] as string;
       const was = await db.unit.findUniqueOrThrow({
-        where: { serial },
+        where: { storeId_serial: { storeId: "main", serial: serial } },
         select: { id: true, soldOrderItemId: true },
       });
       // Another invoice than the one it first came in on.
@@ -6013,7 +6279,9 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
           ],
         },
       );
-      const unit = await db.unit.findUniqueOrThrow({ where: { serial } });
+      const unit = await db.unit.findUniqueOrThrow({
+        where: { storeId_serial: { storeId: "main", serial: serial } },
+      });
       expect(unit).toMatchObject({
         id: was.id,
         status: "QC",
@@ -6040,7 +6308,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       });
       // Read back, the unit is on the new invoice.
       const snap = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       expect(snap["units"]!.find((u) => u["serial"] === serial)).toMatchObject({
         poId: invoice["id"],
@@ -6056,6 +6324,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
     const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
       commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(before as StoreShape, after as StoreShape),
         ),
@@ -6125,7 +6394,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       );
       // What the till holds after that save: the server's own projection.
       const now = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       const po1 = now["pos"]!.find((p) => p["id"] === invoice["id"])!;
       const typoNow = now["units"]!.find((u) => u["serial"] === "C02TYPO1")!;
@@ -6166,7 +6435,7 @@ describe("a trade-in recorded gross, as nusantara_app (2026-10-31)", () => {
       const gone = units.find((u) => u.serial === "C02TYPO1");
       expect(gone === undefined || gone.archivedAt !== null).toBe(true);
       const snap = decodeStore(
-        (await snapshotStore(db, { staffId: ACTOR })).db,
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
       ) as unknown as Record<string, Row[]>;
       expect(snap["units"]!.filter((u) => u["serial"] === serial)).toHaveLength(
         1,
@@ -6200,7 +6469,8 @@ describe("a marketplace's seller balance (2026-11-13)", () => {
       },
     });
     const before = decodeStore(
-      (await snapshotStore(db, { staffId: ACTOR })).db as unknown as StoreShape,
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+        .db as unknown as StoreShape,
     ) as unknown as { settings: Record<string, unknown> };
     expect(before.settings["marketplacePotFrom"]).toBe(
       "2026-11-13T02:00:00.000Z",
@@ -6216,6 +6486,7 @@ describe("a marketplace's seller balance (2026-11-13)", () => {
     };
     await commitStore(db, {
       staffId: ACTOR,
+      store: "main",
       changes: encodeChangeset(
         diffStore(
           { incomes: [] } as unknown as StoreShape,
@@ -6229,7 +6500,8 @@ describe("a marketplace's seller balance (2026-11-13)", () => {
     });
     expect(row).toEqual({ reason: "PENARIKAN_SHOPEE", amount: 5_000_000n });
     const after = decodeStore(
-      (await snapshotStore(db, { staffId: ACTOR })).db as unknown as StoreShape,
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+        .db as unknown as StoreShape,
     ) as unknown as {
       settings: Record<string, unknown>;
       incomes: Record<string, unknown>[];
@@ -6253,7 +6525,8 @@ describe("a marketplace's seller balance (2026-11-13)", () => {
       });
     }
     const snap = decodeStore(
-      (await snapshotStore(db, { staffId: ACTOR })).db as unknown as StoreShape,
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" }))
+        .db as unknown as StoreShape,
     ) as unknown as { settings: Record<string, unknown> };
     expect(snap.settings["shopeeBalanceBase"]).toBe(99_287_458);
     expect(snap.settings["shopeeBalanceBaseAt"]).toBe(
@@ -6271,7 +6544,9 @@ describe("a unit's value written down, as nusantara_app (2026-11-24)", () => {
   };
   const held = async (): Promise<Row[]> =>
     (
-      decodeStore((await snapshotStore(db, { staffId: ACTOR })).db) as {
+      decodeStore(
+        (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
+      ) as {
         writeDowns: Row[];
       }
     ).writeDowns;
@@ -6295,6 +6570,7 @@ describe("a unit's value written down, as nusantara_app (2026-11-24)", () => {
     try {
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ writeDowns: [] }, { writeDowns: [row] }),
         ),
@@ -6309,6 +6585,7 @@ describe("a unit's value written down, as nusantara_app (2026-11-24)", () => {
 
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { writeDowns: [stored!] },
@@ -6324,6 +6601,7 @@ describe("a unit's value written down, as nusantara_app (2026-11-24)", () => {
 
       await commitStore(app, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore(
             { writeDowns: (await held()) as Row[] },
@@ -6336,6 +6614,7 @@ describe("a unit's value written down, as nusantara_app (2026-11-24)", () => {
       await expect(
         commitStore(app, {
           staffId: ACTOR,
+          store: "main",
           changes: encodeChangeset(
             diffStore(
               { writeDowns: [] },
@@ -6357,7 +6636,9 @@ describe("a unit's value written down, as nusantara_app (2026-11-24)", () => {
       (u) => u["status"] === "TERJUAL",
     )!;
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: sold["serial"] as string },
+      where: {
+        storeId_serial: { storeId: "main", serial: sold["serial"] as string },
+      },
     });
     // Written long before the sale, then the unit came back on the shelf.
     await db.unitWriteDown.create({
@@ -6380,6 +6661,7 @@ describe("a unit's value written down, as nusantara_app (2026-11-24)", () => {
     await expect(
       commitStore(db, {
         staffId: ACTOR,
+        store: "main",
         changes: encodeChangeset(
           diffStore({ writeDowns: [stored] }, { writeDowns: [] }),
         ),

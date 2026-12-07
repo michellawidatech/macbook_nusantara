@@ -3,6 +3,9 @@
  * locations: "should be able to remove it, like CRUD"). One nothing has ever
  * used goes, behind a confirm; one a unit, rack or document has named keeps
  * only its On switch, and the Delete button says why it is not offered.
+ *
+ * Drawn as the one-database Settings draws it (2026-12-04): a store's admin,
+ * the Store group's "Warehouses & locations" item in the two-layer list.
  */
 import { App as AntdApp } from "antd";
 import { render, screen, within } from "@testing-library/react";
@@ -12,15 +15,35 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsPage } from "../src/routes/settings/SettingsPage.js";
 import { getDb, mutate } from "../src/mock/store.js";
+import { sessionKey, type Staff } from "../src/lib/session.js";
 import { warehouseInUse } from "../src/lib/warehouses.js";
 
 vi.setConfig({ testTimeout: 90_000 });
 
+const PGD = { key: "store2", name: "Pagedangan" } as const;
+
+/** A store's admin: the Store group only. */
+const ADMIN: Staff = {
+  id: "s_yopi",
+  username: "yopi",
+  name: "Yopi",
+  role: "ADMIN",
+  canApprove: false,
+  canViewFinance: true,
+  mustChangePassword: false,
+  store: PGD,
+  stores: [PGD],
+};
+
 function renderSettings() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  client.setQueryData(sessionKey, ADMIN);
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <AntdApp>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={["/settings?item=wh"]}>
           <SettingsPage />
         </MemoryRouter>
       </AntdApp>
@@ -31,6 +54,22 @@ function renderSettings() {
 const has = (id: string) => getDb().warehouses.some((w) => w.id === id);
 
 beforeEach(() => {
+  // A desktop window: the group list beside the open item.
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: (query: string): MediaQueryList =>
+      ({
+        matches: /min-width/.test(query),
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }) as unknown as MediaQueryList,
+  });
   localStorage.clear();
   mutate((d) => {
     d.warehouses = d.warehouses.filter((w) => !w.id.startsWith("wh-zz-del"));
@@ -47,6 +86,7 @@ beforeEach(() => {
 describe("deleting a warehouse", () => {
   it("removes one nothing has used, after the confirm", async () => {
     renderSettings();
+    expect(await screen.findByText("Store — Pagedangan")).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("button", {
         name: "Delete warehouse 05 · SERVICE IBENK",

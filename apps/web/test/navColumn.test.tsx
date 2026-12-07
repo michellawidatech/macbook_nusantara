@@ -70,7 +70,7 @@ function renderShell() {
                       id: "s1",
                       username: "stub_admin",
                       name: "Stub Admin",
-                      role: "OWNER",
+                      role: "SUPERADMIN",
                       canApprove: true,
                       canViewFinance: true,
                       mustChangePassword: false,

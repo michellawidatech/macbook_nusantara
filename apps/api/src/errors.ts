@@ -20,6 +20,7 @@ import {
   RequestNotFoundError,
   RequestSettledError,
   HoldNotFoundError,
+  NotFoundError,
   OutsideStoreHoursError,
   Prisma,
   UnitNotAvailableError,
@@ -117,6 +118,9 @@ export function mapServiceError(err: unknown): unknown {
   if (err instanceof HoldNotFoundError)
     return new ApiError(404, "TIDAK_DITEMUKAN", err.message);
   if (err instanceof RequestNotFoundError)
+    return new ApiError(404, "TIDAK_DITEMUKAN", err.message);
+  // A row (a warehouse, a variant, an invoice) that is not this store's.
+  if (err instanceof NotFoundError)
     return new ApiError(404, "TIDAK_DITEMUKAN", err.message);
   if (err instanceof RequestSettledError)
     return new ApiError(409, "KONFLIK", err.message);

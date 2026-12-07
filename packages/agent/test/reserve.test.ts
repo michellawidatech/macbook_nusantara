@@ -156,6 +156,7 @@ async function seedShop(count = 2): Promise<string[]> {
     // A unit reaches TERSEDIA through the ledger, never by an UPDATE.
     await db.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "DITERIMA",
         staffId: AGENT_STAFF,
@@ -163,6 +164,7 @@ async function seedShop(count = 2): Promise<string[]> {
         toLocationId: "loc_t",
       });
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "QC_SELESAI",
         staffId: AGENT_STAFF,
@@ -215,7 +217,7 @@ describe("booking a visit", () => {
     const [serial] = await seedShop(1);
     await book({ when: TOMORROW_3PM, serials: serial });
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: serial! },
+      where: { storeId_serial: { storeId: "main", serial: serial! } },
     });
     expect(unit.status).toBe("TERSEDIA");
     expect(await db.unitEvent.count({ where: { type: "DIRESERVASI" } })).toBe(
@@ -392,7 +394,11 @@ describe("what it refuses", () => {
     )) as Record<string, unknown>;
     expect(out).toMatchObject({ error: "Unknown tool create_reservation." });
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: serial! } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: serial! } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
   });
 });
@@ -438,6 +444,7 @@ describe("cancelling and moving", () => {
     const [serial] = await seedShop(1);
     await db.$transaction((tx) =>
       createHold(tx, {
+        store: "main",
         serials: [serial!],
         staffId: AGENT_STAFF,
         customer: { phone: `+${SENDER}`, name: "Budi" },
@@ -449,7 +456,11 @@ describe("cancelling and moving", () => {
     const out = await cancel({});
     expect(out).toMatchObject({ ok: true, released: 1 });
     expect(
-      (await db.unit.findUniqueOrThrow({ where: { serial: serial! } })).status,
+      (
+        await db.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: serial! } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
   });
 

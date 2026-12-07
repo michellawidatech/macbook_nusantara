@@ -20,6 +20,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess, grantAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -71,6 +72,10 @@ afterAll(async () => {
  */
 const MY_SERIALS = { startsWith: "SC02AA" };
 
+/** A Gading Serpong admin and a Pagedangan admin, as Dina and Yopi are. */
+const DINA = "staff_inb_dina";
+const YOPI = "staff_inb_yopi";
+
 async function clear() {
   // Scoped to this suite's own cashier. Unscoped, this deleted the keys
   // auth.test.ts asserts on and turned a passing file into "expected 1 to be 2"
@@ -94,6 +99,12 @@ async function clear() {
   await db.purchaseOrderItem.deleteMany({ where: { poId: PO } });
   await db.purchaseOrder.deleteMany({ where: { id: PO } });
   await db.staffSession.deleteMany({ where: { staffId: STAFF } });
+  await db.idempotencyKey.deleteMany({
+    where: { staffId: { in: [DINA, YOPI] } },
+  });
+  await db.staffSession.deleteMany({
+    where: { staffId: { in: [DINA, YOPI] } },
+  });
 }
 
 async function seedShop() {
@@ -111,6 +122,7 @@ async function seedShop() {
       createdAt: NOW,
     },
   });
+  await backfillAccess(db);
   // upsert, not create, and names nobody else uses. `Category.name`,
   // `Location.code` and `Sku.code` are all UNIQUE, so a fixture called
   // "MacBook" collides with whichever neighbouring file created one first —
@@ -162,6 +174,78 @@ async function seedShop() {
       variantLabel: "8/256",
       grade: "A",
       price: 15_500_000n,
+      landed: 12_000_000n,
+      archived: false,
+      createdAt: NOW,
+    },
+  });
+}
+
+/**
+ * Pagedangan's own warehouse, product and variant, and one admin in each
+ * store. The variant's name is Gading Serpong's on purpose: the two stores
+ * each keep their own catalogue.
+ */
+async function seedPagedangan() {
+  for (const [id, username, name, store] of [
+    [DINA, "dina_inb", "Dina Inbound", "main"],
+    [YOPI, "yopi_inb", "Yopi Inbound", "store2"],
+  ] as const) {
+    await db.staff.upsert({
+      where: { id },
+      update: { passwordHash: await hashPassword(PASSWORD), active: true },
+      create: {
+        id,
+        username,
+        name,
+        role: "STAFF",
+        canApprove: false,
+        active: true,
+        passwordHash: await hashPassword(PASSWORD),
+        createdAt: NOW,
+      },
+    });
+    await grantAccess(db, id, store, "ADMIN", {
+      canViewFinance: store === "main",
+    });
+  }
+  await db.location.upsert({
+    where: { id: "loc_i_pgd" },
+    update: {},
+    create: {
+      id: "loc_i_pgd",
+      storeId: "store2",
+      code: "INB-P1",
+      name: "Gudang Pagedangan Inbound Test",
+      kind: "GUDANG",
+      active: true,
+      sortOrder: 1,
+    },
+  });
+  await db.catalogModel.upsert({
+    where: { id: "mdl_i_pgd" },
+    update: {},
+    create: {
+      id: "mdl_i_pgd",
+      storeId: "store2",
+      categoryId: "cat_i",
+      name: "MacBook Air M2 Inbound Test PGD",
+      archived: false,
+      createdAt: NOW,
+    },
+  });
+  await db.sku.upsert({
+    where: { id: "sku_i_pgd" },
+    update: {},
+    create: {
+      id: "sku_i_pgd",
+      storeId: "store2",
+      modelId: "mdl_i_pgd",
+      code: "SKU-INB-P1",
+      name: "MacBook Air M2 256GB Inbound Test",
+      variantLabel: "8/256",
+      grade: "A",
+      price: 14_900_000n,
       landed: 12_000_000n,
       archived: false,
       createdAt: NOW,
@@ -246,10 +330,10 @@ async function seedPurchaseOrder() {
   });
 }
 
-async function signIn(): Promise<string> {
+async function signIn(username = "kasir_inb"): Promise<string> {
   const res = await request(app)
     .post("/api/auth/login")
-    .send({ username: "kasir_inb", password: PASSWORD });
+    .send({ username, password: PASSWORD });
   return (res.headers["set-cookie"] as unknown as string[])[0]!;
 }
 
@@ -289,7 +373,7 @@ describe("POST /api/inbound/unit", () => {
     expect(res.body.serial).toBe("SC02AA100AAA");
 
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA100AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA100AAA" } },
       select: { status: true, buy: true, landed: true },
     });
     expect(unit.status).toBe("QC");
@@ -340,7 +424,7 @@ describe("POST /api/inbound/accept", () => {
     expect(res.body).toEqual({ accepted: 1 });
 
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA100AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA100AAA" } },
       select: { status: true, grade: true, description: true },
     });
     expect(unit.status).toBe("TERSEDIA");
@@ -385,7 +469,7 @@ describe("POST /api/inbound/accept", () => {
     expect(res.status).toBeGreaterThanOrEqual(400);
 
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA100AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA100AAA" } },
       select: { status: true },
     });
     expect(unit.status).toBe("QC");
@@ -516,5 +600,87 @@ describe("POST /api/inbound/:poId/close", () => {
   it("404s on an invoice that is not there", async () => {
     const res = await post("/po_does_not_exist/close", { closed: true });
     expect(res.status).toBe(404);
+  });
+});
+
+describe("the same serial in both stores", () => {
+  beforeEach(seedPagedangan);
+
+  it("lets Pagedangan receive a serial Gading Serpong holds live, as its own unit", async () => {
+    const dina = await signIn("dina_inb");
+    const yopi = await signIn("yopi_inb");
+    const as = (cookie: string, path: string, body: object) =>
+      request(app).post(`/api/inbound${path}`).set("Cookie", cookie).send(body);
+    const tracker = (cookie: string) =>
+      request(app)
+        .get(`/api/katalog/unit/${RECEIVE.serial}`)
+        .set("Cookie", cookie);
+
+    // Gading Serpong's machine, on its shelf.
+    expect((await as(dina, "/unit", RECEIVE)).status).toBe(201);
+    expect(
+      (
+        await as(dina, "/accept", {
+          units: [{ serial: RECEIVE.serial, grade: "A", description: "mulus" }],
+        })
+      ).status,
+    ).toBe(200);
+    const gs = await db.unit.findFirstOrThrow({
+      where: { serial: RECEIVE.serial, storeId: "main" },
+      select: { id: true },
+    });
+    const gsEvents = () =>
+      db.unitEvent.findMany({
+        where: { unitId: gs.id },
+        orderBy: { seq: "asc" },
+      });
+    const gsBefore = await gsEvents();
+    const gsTracker = (await tracker(dina)).body;
+
+    // Pagedangan reads the same serial off a case of its own.
+    const res = await as(yopi, "/unit", {
+      ...RECEIVE,
+      skuId: "sku_i_pgd",
+      locationId: "loc_i_pgd",
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.serial).toBe(RECEIVE.serial);
+
+    const units = await db.unit.findMany({
+      where: { serial: RECEIVE.serial },
+      orderBy: { storeId: "asc" },
+      select: { storeId: true, skuId: true, status: true, locationId: true },
+    });
+    expect(units).toEqual([
+      {
+        storeId: "main",
+        skuId: "sku_i",
+        status: "TERSEDIA",
+        locationId: "loc_i",
+      },
+      {
+        storeId: "store2",
+        skuId: "sku_i_pgd",
+        status: "QC",
+        locationId: "loc_i_pgd",
+      },
+    ]);
+    // Gading Serpong's unit, its timeline and its stock are untouched.
+    expect(await gsEvents()).toEqual(gsBefore);
+    expect((await tracker(dina)).body).toEqual(gsTracker);
+
+    // A scan in either store finds only its own machine.
+    const atGs = await tracker(dina);
+    expect(atGs.status).toBe(200);
+    expect(atGs.body.unit.skuId).toBe("sku_i");
+    expect(atGs.body.unit.status).toBe("TERSEDIA");
+    const atPgd = await tracker(yopi);
+    expect(atPgd.status).toBe(200);
+    expect(atPgd.body.unit.skuId).toBe("sku_i_pgd");
+    expect(atPgd.body.unit.status).toBe("QC");
+    expect(atPgd.body.unit.locationName).toBe("Gudang Pagedangan Inbound Test");
+    expect(atPgd.body.events.map((e: { type: string }) => e.type)).toEqual([
+      "DITERIMA",
+    ]);
   });
 });

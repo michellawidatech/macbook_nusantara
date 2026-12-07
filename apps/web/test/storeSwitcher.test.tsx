@@ -15,8 +15,6 @@ import { ThemeProvider } from "../src/theme/ThemeProvider.js";
 import type { Staff } from "../src/lib/session.js";
 import { api, setActiveStore } from "../src/lib/api.js";
 import { draftKey } from "../src/hooks/usePersistentState.js";
-import { App as AntdApp } from "antd";
-import { StaffAccountsSettings } from "../src/routes/settings/StaffAccountsSettings.js";
 
 const GS = { key: "main", name: "Gading Serpong" } as const;
 const PG = { key: "store2", name: "Pagedangan" } as const;
@@ -25,7 +23,7 @@ const base: Staff = {
   id: "s1",
   username: "ersen",
   name: "Ersen Tan",
-  role: "OWNER",
+  role: "SUPERADMIN",
   canApprove: false,
   canViewFinance: true,
   mustChangePassword: false,
@@ -126,88 +124,6 @@ describe("the store a tab belongs to", () => {
     expect(draftKey("till")).toBe("nusantara.draft.till");
     setActiveStore("store2");
     expect(draftKey("till")).toBe("nusantara.draft.store2:till");
-  });
-});
-
-describe("Settings → Staff accounts, per store", () => {
-  const kasir = {
-    id: "s_kasir",
-    username: "kasir",
-    name: "Kasir",
-    role: "STAFF",
-    canApprove: false,
-    canViewFinance: false,
-    active: true,
-    mustChangePassword: false,
-    lastLoginAt: null,
-    createdAt: "2026-12-01T00:00:00.000Z",
-    hasPassword: true,
-    homeStore: "main",
-    stores: ["main"],
-  };
-
-  function renderStaff(me: Staff, calls: { method: string; body: unknown }[]) {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const method = init?.method ?? "GET";
-      calls.push({
-        method,
-        body: init?.body ? JSON.parse(String(init.body)) : undefined,
-      });
-      const payload =
-        method === "GET"
-          ? { accounts: [kasir] }
-          : { account: { ...kasir, homeStore: "store2", stores: ["store2"] } };
-      void input;
-      return new Response(JSON.stringify(payload), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    });
-    return render(
-      <QueryClientProvider
-        client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
-        }
-      >
-        <LocaleProvider>
-          <ThemeProvider>
-            <AntdApp>
-              <StaffAccountsSettings me={me} />
-            </AntdApp>
-          </ThemeProvider>
-        </LocaleProvider>
-      </QueryClientProvider>,
-    );
-  }
-
-  it("lets Ersen move an account to Pagedangan", async () => {
-    const calls: { method: string; body: unknown }[] = [];
-    renderStaff(
-      { ...base, canManageStores: true, store: GS, stores: [GS, PG] },
-      calls,
-    );
-    const picker = await screen.findByRole("combobox", {
-      name: /Store of Kasir|Toko Kasir/,
-    });
-    await userEvent.click(picker);
-    await userEvent.click(await screen.findByTitle("Pagedangan"));
-    await vi.waitFor(() =>
-      expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
-        homeStore: "store2",
-        stores: ["store2"],
-      }),
-    );
-  });
-
-  it("shows no store control to an owner who may not grant stores", async () => {
-    renderStaff(
-      { ...base, canManageStores: false, store: GS, stores: [GS] },
-      [],
-    );
-    await screen.findByText("Kasir");
-    expect(
-      screen.queryByRole("combobox", { name: /Store of Kasir|Toko Kasir/ }),
-    ).toBeNull();
   });
 });
 

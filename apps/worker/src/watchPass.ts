@@ -23,7 +23,7 @@
  */
 
 import { askingPrice, notifyTask, phoneForms } from "@nusantara/agent";
-import { TXN_TIMEOUTS, type PrismaClient } from "@nusantara/db";
+import { CHATBOT_STORE, TXN_TIMEOUTS, type PrismaClient } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
 import { upsertChatAction } from "./actions.js";
 
@@ -33,6 +33,9 @@ export interface WatchPassDeps {
   readonly now?: () => Date;
   readonly maxPerTick?: number;
 }
+
+/** The chatbot's store: a watch is GS's, and so is the shelf it reads. */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 /** A wish this old with nothing to show for it is closed. */
 export const WATCH_STALE_MS = 60 * 86_400_000;
@@ -85,6 +88,8 @@ export async function watchPass(
       const terms = words(w.query);
       const candidates = await db.unit.findMany({
         where: {
+          // A wish is told about Gading Serpong's shelf only (2026-12-04).
+          ...GS,
           status: "TERSEDIA",
           archivedAt: null,
           sku: { archived: false, model: { archived: false } },
@@ -172,7 +177,7 @@ export async function watchPass(
           select: { name: true },
         }),
         db.customer.findFirst({
-          where: { phone: { in: phoneForms(w.from) } },
+          where: { ...GS, phone: { in: phoneForms(w.from) } },
           select: { name: true },
         }),
         db.waMessage.findFirst({

@@ -30,6 +30,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import {
+  CHATBOT_STORE,
   claimOutbox,
   INSTAGRAM_OUTBOX_KINDS,
   markOutboxFailed,
@@ -212,8 +213,9 @@ async function imageOf(
   p: ImagePayload,
 ): Promise<{ data: Uint8Array | null; contentType: string | null } | null> {
   if (p.photoId)
-    return db.unitNotePhoto.findUnique({
-      where: { id: p.photoId },
+    return db.unitNotePhoto.findFirst({
+      // A Gading Serpong unit's photo only: the chatbot's store (2026-12-04).
+      where: { id: p.photoId, note: { unit: { storeId: CHATBOT_STORE } } },
       select: { data: true, contentType: true },
     });
   if (!p.chatMediaId) return null;

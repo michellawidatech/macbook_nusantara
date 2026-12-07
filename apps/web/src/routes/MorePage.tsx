@@ -49,7 +49,7 @@ import { NavBadge } from "../layouts/NavBadge.js";
 import { ChatHealthNotice } from "../layouts/ChatHealthNotice.js";
 import { TAB_PATHS, tabsFor } from "../layouts/BottomTabBar.js";
 import { useStaff } from "../hooks/useStaff.js";
-import { useLogout } from "../lib/session.js";
+import { isSuperadmin, useLogout } from "../lib/session.js";
 import { LANGUAGES } from "../i18n/catalogue.js";
 import { useLanguage } from "../i18n/useLanguage.js";
 import { useColorScheme } from "../theme/useColorScheme";
@@ -206,9 +206,9 @@ export function MorePage() {
                   {staff.name}
                 </Typography.Text>
                 <Typography.Text style={{ color: "rgba(255,255,255,0.8)" }}>
-                  {staff.role === "OWNER"
-                    ? t("staff.owner", "Owner")
-                    : t("staff.staff", "Staff")}
+                  {isSuperadmin(staff)
+                    ? t("settings.roleSuperadmin", "Superadmin")
+                    : t("settings.roleAdmin", "Admin")}
                 </Typography.Text>
               </Flex>
             </Flex>

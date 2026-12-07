@@ -24,6 +24,7 @@ import {
   utf8Length,
 } from "@nusantara/domain";
 import { ApiError, notFound } from "../errors.js";
+import { storeOfRequest } from "../auth/middleware.js";
 
 export const IG_SETTINGS_ID = "singleton";
 export const IG_CONNECTION_ID = "singleton";
@@ -65,7 +66,8 @@ const settingsBody = z.object({
 
 export interface InstagramRouterDeps {
   readonly db: PrismaClient;
-  readonly requireOwner: RequestHandler;
+  /** Guards the settings and the connection — a superadmin's (2026-12-04). */
+  readonly requireSuperadmin: RequestHandler;
   /** Whether Meta approved the Human Agent feature (`IG_HUMAN_AGENT=1`). */
   readonly igHumanAgent?: boolean;
   readonly now?: () => Date;
@@ -156,6 +158,7 @@ async function audit(
 ) {
   await tx.auditLog.create({
     data: {
+      storeId: storeOfRequest(req),
       at,
       staffId: req.staff!.id,
       entity,
@@ -463,7 +466,7 @@ export function instagramRouter(deps: InstagramRouterDeps): Router {
   });
 
   /** PUT /api/instagram/settings — the owner's. */
-  router.put("/settings", deps.requireOwner, async (req, res, next) => {
+  router.put("/settings", deps.requireSuperadmin, async (req, res, next) => {
     try {
       const body = settingsBody.safeParse(req.body);
       if (!body.success)
@@ -519,7 +522,7 @@ export function instagramRouter(deps: InstagramRouterDeps): Router {
    * last saw, the token's expiry, and the newest delivery from Meta. The API
    * never holds the token; the worker writes `IgConnection`.
    */
-  router.get("/connection", deps.requireOwner, async (_req, res, next) => {
+  router.get("/connection", deps.requireSuperadmin, async (_req, res, next) => {
     try {
       const [row, last, threads] = await Promise.all([
         db.igConnection.findUnique({ where: { id: IG_CONNECTION_ID } }),

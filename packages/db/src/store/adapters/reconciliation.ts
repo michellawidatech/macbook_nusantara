@@ -39,7 +39,6 @@
  * leaves only through `reconciliation_aside_drop` (20261027200000), which
  * refuses one that is not withdrawn.
  */
-import type { Tx } from "../../client.js";
 import { StoreValidationError } from "../errors.js";
 import {
   type Adapter,
@@ -51,6 +50,7 @@ import {
   lockRows,
   refuseEdit,
 } from "../context.js";
+import { scopeWhere, stampOf } from "../scope.js";
 import { deepEqual } from "@nusantara/store";
 
 const byId = (keys?: readonly string[]) =>
@@ -91,7 +91,8 @@ const POT_WORD = { BANK: "Bank", CASH: "Kas" } as const;
  * `<order>-legacy`) and no `Payment` row; reconciling it writes that row now,
  * live and settled — the reading the browser already had of it — so the edit
  * or the match has something to point at. The orders adapter, earlier in the
- * same commit, may already have written it.
+ * same commit, may already have written it. Every row is looked for in the
+ * commit's store: `<order>-legacy` is no row the commit's gate can see.
  */
 async function ensureRef(
   ctx: WriteContext,
@@ -108,7 +109,7 @@ async function ensureRef(
     );
   if (ref.expenseId !== undefined) {
     const e = await tx.expense.findUnique({
-      where: { id: ref.expenseId },
+      where: { id: ref.expenseId, storeId: ctx.store },
       select: { id: true },
     });
     if (e === null) throw missing(`Pengeluaran ${ref.expenseId}`);
@@ -116,7 +117,7 @@ async function ensureRef(
   }
   if (ref.incomeId !== undefined) {
     const i = await tx.manualIncome.findUnique({
-      where: { id: ref.incomeId },
+      where: { id: ref.incomeId, storeId: ctx.store },
       select: { id: true },
     });
     if (i === null) throw missing(`Pemasukan ${ref.incomeId}`);
@@ -124,7 +125,7 @@ async function ensureRef(
   }
   if (ref.depositId !== undefined) {
     const d = await tx.supplierDeposit.findUnique({
-      where: { id: ref.depositId },
+      where: { id: ref.depositId, storeId: ctx.store },
       select: { id: true },
     });
     if (d === null) throw missing(`Deposit ${ref.depositId}`);
@@ -138,7 +139,7 @@ async function ensureRef(
     );
   }
   const p = await tx.payment.findUnique({
-    where: { id: ref.paymentId },
+    where: { id: ref.paymentId, storeId: ctx.store },
     select: { id: true },
   });
   if (p !== null) return;
@@ -149,13 +150,14 @@ async function ensureRef(
     orderId === undefined
       ? null
       : await tx.order.findUnique({
-          where: { id: orderId },
+          where: { id: orderId, storeId: ctx.store },
           select: { id: true, payMethodId: true, total: true, ts: true },
         });
   if (order === null) throw missing(`Pembayaran ${ref.paymentId}`);
   await tx.payment.create({
     data: {
       id: ref.paymentId,
+      storeId: ctx.store,
       orderId: order.id,
       direction: "MASUK",
       methodId: order.payMethodId ?? (await ctx.paymentMethodId("TUNAI")),
@@ -186,8 +188,12 @@ async function dropEdits(
 ): Promise<void> {
   if (ids.length === 0) return;
   const { tx } = ctx;
+  // This store's edits alone reach `reconciliation_edit_drop`.
   const held = await tx.reconciliationEdit.findMany({
-    where: { id: { in: [...ids] } },
+    where: {
+      id: { in: [...ids] },
+      reconciliation: { storeId: ctx.store },
+    },
     select: {
       id: true,
       reconciliation: { select: { status: true } },
@@ -363,7 +369,7 @@ async function deleteReconciliation(
 ): Promise<void> {
   const { tx } = ctx;
   const rec = await tx.reconciliation.findUnique({
-    where: { id },
+    where: { id, storeId: ctx.store },
     select: {
       kind: true,
       pot: true,
@@ -396,9 +402,9 @@ async function deleteReconciliation(
 
 export const reconciliations: Adapter<"reconciliations"> = {
   collection: "reconciliations",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.reconciliation.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "reconciliations") },
       orderBy: [{ periodStart: "desc" }, { kind: "asc" }, { pot: "asc" }],
       include: {
         staff: { select: { name: true } },
@@ -466,9 +472,11 @@ export const reconciliations: Adapter<"reconciliations"> = {
         note: blankToNull(n.note),
       };
       if (r.base === undefined) {
+        // The store's own day or month: each store reconciles its own money.
         const taken = await tx.reconciliation.findUnique({
           where: {
-            kind_pot_periodStart: {
+            storeId_kind_pot_periodStart: {
+              storeId: ctx.store,
               kind: n.kind,
               pot: n.pot,
               periodStart: n.periodStart,
@@ -486,6 +494,7 @@ export const reconciliations: Adapter<"reconciliations"> = {
         await tx.reconciliation.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "reconciliations"),
             kind: n.kind,
             pot: n.pot,
             periodStart: n.periodStart,
@@ -563,20 +572,20 @@ async function createMatches(
 }
 
 async function reconciliationOf(
-  tx: Tx,
+  ctx: WriteContext,
   id: string,
 ): Promise<{ kind: string; status: string } | null> {
-  return tx.reconciliation.findUnique({
-    where: { id },
+  return ctx.tx.reconciliation.findUnique({
+    where: { id, storeId: ctx.store },
     select: { kind: true, status: true },
   });
 }
 
 export const statementLines: Adapter<"statementLines"> = {
   collection: "statementLines",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.bankStatementLine.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "statementLines") },
       orderBy: [{ reconciliationId: "asc" }, { lineNo: "asc" }],
       include: { matches: { orderBy: { id: "asc" } } },
     });
@@ -611,11 +620,11 @@ export const statementLines: Adapter<"statementLines"> = {
       const n = r.next;
       if (n === undefined) {
         const line = await tx.bankStatementLine.findUnique({
-          where: { id: r.key },
+          where: { id: r.key, storeId: ctx.store },
           select: { reconciliationId: true },
         });
         if (line === null) continue;
-        const rec = await reconciliationOf(tx, line.reconciliationId);
+        const rec = await reconciliationOf(ctx, line.reconciliationId);
         if (rec?.status === "RECONCILED") {
           throw new StoreValidationError(
             "Bulan ini sudah direkonsiliasi — buka kembali dulu sebelum mengunggah ulang mutasinya.",
@@ -629,7 +638,7 @@ export const statementLines: Adapter<"statementLines"> = {
         continue;
       }
       if (r.base === undefined) {
-        const rec = await reconciliationOf(tx, n.reconciliationId);
+        const rec = await reconciliationOf(ctx, n.reconciliationId);
         if (rec === null || rec.kind !== "MONTHLY") {
           throw new StoreValidationError(
             "Baris mutasi bank harus milik rekonsiliasi bulanan.",
@@ -640,6 +649,7 @@ export const statementLines: Adapter<"statementLines"> = {
         await tx.bankStatementLine.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "statementLines"),
             reconciliationId: n.reconciliationId,
             lineNo: n.lineNo,
             date: n.date,
@@ -714,8 +724,9 @@ export async function releaseReconciliationRefs(
   if (ids.length === 0) return;
   const { tx } = ctx;
   const where = { [field]: { in: [...ids] } };
+  const mine = { reconciliation: { storeId: ctx.store } };
   const edits = await tx.reconciliationEdit.findMany({
-    where,
+    where: { ...where, ...mine },
     select: {
       id: true,
       reconciliation: {
@@ -724,7 +735,7 @@ export async function releaseReconciliationRefs(
     },
   });
   const matches = await tx.bankStatementMatch.findMany({
-    where,
+    where: { ...where, line: { storeId: ctx.store } },
     select: {
       id: true,
       line: {
@@ -737,8 +748,9 @@ export async function releaseReconciliationRefs(
       },
     },
   });
+  // This store's asides alone reach `reconciliation_aside_drop`.
   const asides = await tx.reconciliationAside.findMany({
-    where,
+    where: { ...where, ...mine },
     select: {
       id: true,
       withdrawnAt: true,

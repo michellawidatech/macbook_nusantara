@@ -34,28 +34,33 @@ datasource db {
 
 model Location {
   id        String       @id @default(cuid())
-  code      String       @unique
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String       @default("main")
+  code      String
   name      String
   kind      LocationKind
   address   String?
   active    Boolean
   sortOrder Int
 
-  purchaseOrders PurchaseOrder[]
-  units          Unit[]
-  unitEventsFrom UnitEvent[]           @relation("UnitEventFromLocation")
-  unitEventsTo   UnitEvent[]           @relation("UnitEventToLocation")
-  opnameSessions OpnameSession[]
-  orders         Order[]
-  shifts         Shift[]
-  racks          Rack[]
-  stockIns       StockIn[]
-  opnameScopes   OpnameScopeLocation[]
-  opnameSurplus  OpnameSurplus[]
-  serviceFrom    ServiceVisit[]        @relation("ServiceVisitFrom")
-  serviceTo      ServiceVisit[]        @relation("ServiceVisitTo")
-  staffDefaults  Staff[]               @relation("StaffDefaultLocation")
-  stockMoves     StockMove[]
+  purchaseOrders     PurchaseOrder[]
+  units              Unit[]
+  unitEventsFrom     UnitEvent[]           @relation("UnitEventFromLocation")
+  unitEventsTo       UnitEvent[]           @relation("UnitEventToLocation")
+  opnameSessions     OpnameSession[]
+  orders             Order[]
+  shifts             Shift[]
+  racks              Rack[]
+  stockIns           StockIn[]
+  opnameScopes       OpnameScopeLocation[]
+  opnameSurplus      OpnameSurplus[]
+  serviceFrom        ServiceVisit[]        @relation("ServiceVisitFrom")
+  serviceTo          ServiceVisit[]        @relation("ServiceVisitTo")
+  staffDefaults      Staff[]               @relation("StaffDefaultLocation")
+  staffStoreDefaults StaffStore[]
+  stockMoves         StockMove[]
+
+  @@unique([storeId, code])
 }
 
 model Supplier {
@@ -83,7 +88,9 @@ model Supplier {
 
 model PurchaseOrder {
   id         String    @id @default(cuid())
-  code       String    @unique @default(dbgenerated("next_doc_code('PI'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String    @default("main")
+  code       String    @default(dbgenerated("next_doc_code('PI'::text)"))
   supplierId String
   invoice    String?
   noInvoice  Boolean
@@ -126,6 +133,8 @@ model PurchaseOrder {
   serviceVisits   ServiceVisit[]
   allocations     DepositAllocation[]
   changeRequests  ChangeRequest[]
+
+  @@unique([storeId, code])
 }
 
 model PurchaseOrderItem {
@@ -219,7 +228,9 @@ model ArrivalPhoto {
 
 model SupplierReturn {
   id         String       @id @default(cuid())
-  code       String       @unique @default(dbgenerated("next_doc_code('SP'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String       @default("main")
+  code       String       @default(dbgenerated("next_doc_code('SP'::text)"))
   supplierId String
   poId       String?
   status     ReturnStatus
@@ -232,6 +243,8 @@ model SupplierReturn {
   staff    Staff          @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   items SupplierReturnItem[]
+
+  @@unique([storeId, code])
 }
 
 model SupplierReturnItem {
@@ -317,6 +330,8 @@ model CategoryVariantAxis {
 
 model CatalogModel {
   id         String         @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String         @default("main")
   categoryId String
   name       String
   year       String?
@@ -341,8 +356,9 @@ model CatalogModel {
   family     String?
   chip       String?
   extra      String?
-  /// `productKeyOf` the facts, or of the name. Unique among live products
-  /// (partial index `CatalogModel_productKey_live`, hand-written), so a
+  /// `productKeyOf` the facts, or of the name. Unique among a store's live
+  /// products (partial index `CatalogModel_productKey_live` on
+  /// `("storeId", "productKey")`, hand-written, 2026-12-04), so a
   /// second copy of a product cannot be created. Null when it cannot be
   /// placed, and on an existing duplicate until it is merged.
   productKey String?
@@ -358,7 +374,8 @@ model CatalogModel {
   notDuplicateB ModelNotDuplicate[] @relation("NotDuplicateB")
   stockWatches  StockWatch[]
 
-  @@unique([categoryId, name, year])
+  @@unique([storeId, categoryId, name, year])
+  @@unique([id, storeId])
 }
 
 /// An AppleDB identifier (`Mac14,2`) LINKED to a product (2026-10-21). Apple
@@ -366,12 +383,15 @@ model CatalogModel {
 /// the product already in the catalogue links instead of copying it.
 model ModelIdentifier {
   id         String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String   @default("main")
   modelId    String
-  identifier String   @unique
+  identifier String
   createdAt  DateTime
 
-  model CatalogModel @relation(fields: [modelId], references: [id], onDelete: Restrict)
+  model CatalogModel @relation(fields: [modelId, storeId], references: [id, storeId], onDelete: Restrict)
 
+  @@unique([storeId, identifier])
   @@index([modelId])
 }
 
@@ -422,8 +442,10 @@ model ModelPhoto {
 
 model Sku {
   id           String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId      String   @default("main")
   modelId      String
-  code         String   @unique
+  code         String
   name         String
   variantLabel String?
   grade        Grade?
@@ -448,7 +470,7 @@ model Sku {
   tokopediaUrl String?
   instagramUrl String?
 
-  model      CatalogModel @relation(fields: [modelId], references: [id], onDelete: Restrict)
+  model      CatalogModel @relation(fields: [modelId, storeId], references: [id, storeId], onDelete: Restrict)
   mergedInto Sku?         @relation("SkuMerge", fields: [mergedIntoId], references: [id], onDelete: Restrict)
   mergedFrom Sku[]        @relation("SkuMerge")
 
@@ -468,6 +490,8 @@ model Sku {
   chatActions           ChatAction[]
   stockWatches          StockWatch[]
   customerPurchaseItems CustomerPurchaseItem[]
+
+  @@unique([storeId, code])
 }
 
 // ============================================================================
@@ -476,7 +500,9 @@ model Sku {
 
 model Unit {
   id              String     @id @default(cuid())
-  serial          String     @unique
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId         String     @default("main")
+  serial          String
   skuId           String
   /// projection of the unit's event stream — never updated alone (08 §1)
   status          UnitStatus
@@ -551,6 +577,8 @@ model Unit {
   chatActions           ChatAction[]
   customerPurchaseItems CustomerPurchaseItem[]
   writeDowns            UnitWriteDown[]
+
+  @@unique([storeId, serial])
 }
 
 model UnitAttribute {
@@ -687,7 +715,9 @@ model UnitNotePhoto {
 
 model OpnameSession {
   id         String       @id @default(cuid())
-  code       String       @unique @default(dbgenerated("next_doc_code('SO'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String       @default("main")
+  code       String       @default(dbgenerated("next_doc_code('SO'::text)"))
   /// What staff typed to tell two counts of one warehouse apart — "rak A-C,
   /// shift pagi". Nullable because `code` is the identifier; this is only a
   /// human hint (owner decision 2026-08-24).
@@ -712,6 +742,8 @@ model OpnameSession {
   surplus         OpnameSurplus[]
   counts          OpnameCount[]
   stockMoves      StockMove[]
+
+  @@unique([storeId, code])
 }
 
 /// One movement of a product the shop COUNTS rather than identifies — an
@@ -727,6 +759,8 @@ model OpnameSession {
 /// departure left at — a sale's COGS is `-qty * unitCost` of its TERJUAL rows.
 model StockMove {
   id              String        @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId         String        @default("main")
   skuId           String
   locationId      String
   qty             Int
@@ -757,6 +791,7 @@ model StockMove {
   @@index([skuId, locationId])
   @@index([orderId])
   @@index([poItemId])
+  @@index([storeId])
 }
 
 /// What a stock take found of a product it counts rather than scans.
@@ -843,10 +878,13 @@ model ReferralSource {
 
 model Customer {
   id               String    @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId          String    @default("main")
   name             String
   /// E.164. Nullable since 2026-09-13: the B2Soft import has no numbers,
-  /// and staff fill them in (owner answer). Unique still — NULLs never clash.
-  phone            String?   @unique
+  /// and staff fill them in (owner answer). Unique per store (2026-12-04:
+  /// each store keeps its own customers) — NULLs never clash.
+  phone            String?
   email            String?
   street           String?
   zip              String?
@@ -874,11 +912,15 @@ model Customer {
   stockWatches     StockWatch[]
   /// Units the shop bought from this person with no sale (2026-10-31).
   purchases        CustomerPurchase[]
+
+  @@unique([storeId, phone])
 }
 
 model Order {
   id               String      @id @default(cuid())
-  code             String      @unique @default(dbgenerated("next_doc_code('SI'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId          String      @default("main")
+  code             String      @default(dbgenerated("next_doc_code('SI'::text)"))
   ts               DateTime
   customerId       String?
   custName         String?
@@ -906,6 +948,9 @@ model Order {
   referralSourceId String?
   /// Who is credited with the sale — not the login that rang it up.
   salespersonId    String?
+  /// The account credited with the sale, from 2026-12-04 (salespeople became
+  /// accounts). A sale from before has `salespersonId` instead; never both.
+  salesStaffId     String?
   shippingAddress  String?
   /// The headline payment method; each part's own is on `Payment`.
   payMethodId      String?
@@ -931,6 +976,7 @@ model Order {
   location       Location        @relation(fields: [locationId], references: [id], onDelete: Restrict)
   referralSource ReferralSource? @relation(fields: [referralSourceId], references: [id], onDelete: Restrict)
   salesperson    Salesperson?    @relation(fields: [salespersonId], references: [id], onDelete: Restrict)
+  salesStaff     Staff?          @relation("OrderSalesStaff", fields: [salesStaffId], references: [id], onDelete: Restrict)
   payMethod      PaymentMethod?  @relation(fields: [payMethodId], references: [id], onDelete: Restrict)
   reservation    Reservation?    @relation(fields: [reservationId], references: [id], onDelete: Restrict)
 
@@ -946,6 +992,9 @@ model Order {
   settlements    Settlement[]
   stockMoves     StockMove[]
   changeRequests ChangeRequest[]
+
+  @@unique([storeId, code])
+  @@index([salesStaffId])
 }
 
 model OrderItem {
@@ -1005,6 +1054,8 @@ model TradeIn {
 /// customer's payment MASUK.
 model Payment {
   id            String       @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId       String       @default("main")
   orderId       String?
   poId          String?
   /// A debt from before this app (`Customer.openingBalance`; owner
@@ -1097,6 +1148,7 @@ model Payment {
   @@index([customerId])
   @@index([unitReturnId])
   @@index([reservationId])
+  @@index([storeId])
 }
 
 /// How money moved. A lookup table rather than an enum for the same reason
@@ -1153,7 +1205,9 @@ model OrderAdjustment {
 
 model Discount {
   id            String    @id @default(cuid())
-  code          String    @unique
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId       String    @default("main")
+  code          String
   /// PCT uses pct (+ optional maxRp cap); NOMINAL uses amountRp. Exactly one
   /// side is populated — enforced by CHECK discount_type_fields.
   type          DiscType
@@ -1180,6 +1234,8 @@ model Discount {
 
   skus   DiscountSku[]
   orders Order[]
+
+  @@unique([storeId, code])
 }
 
 model DiscountSku {
@@ -1240,6 +1296,7 @@ model Staff {
 
   defaultLocation Location? @relation("StaffDefaultLocation", fields: [defaultLocationId], references: [id], onDelete: Restrict)
 
+  storeAccess              StaffStore[]
   sessions                 StaffSession[]
   purchaseOrders           PurchaseOrder[]
   arrivalPhotos            ArrivalPhoto[]
@@ -1251,6 +1308,7 @@ model Staff {
   opnameSessions           OpnameSession[]
   ordersApproved           Order[]               @relation("OrderApprovedBy")
   ordersSold               Order[]               @relation("OrderSoldBy")
+  ordersSalesCredited      Order[]               @relation("OrderSalesStaff")
   payments                 Payment[]
   orderAdjustments         OrderAdjustment[]
   shifts                   Shift[]
@@ -1317,6 +1375,8 @@ model StaffSession {
 
 model Shift {
   id         String      @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String      @default("main")
   staffId    String
   locationId String
   status     ShiftStatus
@@ -1334,6 +1394,8 @@ model Shift {
   payments         Payment[]
   adjustments      OrderAdjustment[]
   pettyCashEntries PettyCashEntry[]
+
+  @@index([storeId])
 }
 
 // ============================================================================
@@ -1360,7 +1422,9 @@ model ReservationSource {
 
 model Reservation {
   id                  String            @id @default(cuid())
-  code                String            @unique @default(dbgenerated("next_doc_code('RV'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId             String            @default("main")
+  code                String            @default(dbgenerated("next_doc_code('RV'::text)"))
   customerId          String?
   custName            String?
   phone               String?
@@ -1389,6 +1453,7 @@ model Reservation {
   /// The chatbot's confirmed proposal, when the bot made this booking.
   proposal   ReservationProposal?
 
+  @@unique([storeId, code])
   /// The agent's duplicate guard and the phone-scoped cancel both read
   /// (phone, status) on every booking attempt.
   @@index([phone, status])
@@ -1468,7 +1533,9 @@ model ShipmentEvent {
 
 model WarrantyClaim {
   id          String      @id @default(cuid())
-  code        String      @unique @default(dbgenerated("next_doc_code('KG'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId     String      @default("main")
+  code        String      @default(dbgenerated("next_doc_code('KG'::text)"))
   unitId      String
   orderItemId String?
   supplierId  String?
@@ -1485,6 +1552,8 @@ model WarrantyClaim {
   staff     Staff      @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   unitEvents UnitEvent[]
+
+  @@unique([storeId, code])
 }
 
 // ============================================================================
@@ -1548,6 +1617,8 @@ model PriceReq {
 /// table it points at, so this is the one place a link is not an FK (ERD).
 model AuditLog {
   id        String      @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String      @default("main")
   at        DateTime
   staffId   String?
   entity    String
@@ -1568,6 +1639,7 @@ model AuditLog {
   @@index([at(sort: Desc)])
   @@index([entity, entityId, at(sort: Desc)])
   @@index([staffId, at(sort: Desc)])
+  @@index([storeId, at(sort: Desc)])
 }
 
 /// Crossing the transaction boundary (08 §5): the txn writes the row, the
@@ -1605,6 +1677,8 @@ model Outbox {
 /// responseBody is String, not Json: the permitted-JSON list stays closed.
 model IdempotencyKey {
   id           String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId      String   @default("main")
   /// The client-supplied Idempotency-Key header.
   key          String
   staffId      String
@@ -1622,6 +1696,7 @@ model IdempotencyKey {
 
   @@unique([key, staffId])
   @@index([expiresAt])
+  @@index([storeId])
 }
 
 // ============================================================================
@@ -1631,18 +1706,26 @@ model IdempotencyKey {
 /// singleton row
 model FinSettings {
   id        String   @id
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String   @default("main")
   cash      BigInt
   equipment BigInt
   updatedAt DateTime
+
+  @@unique([storeId])
 }
 
 model OpexItem {
   id        String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String   @default("main")
   label     String
   amount    BigInt
   kind      OpexKind
   recurring Boolean
   active    Boolean
+
+  @@index([storeId])
 }
 
 /// Staff-editable knobs too small to deserve a table each — the battery-health
@@ -1664,12 +1747,18 @@ model AppSetting {
 /// singleton row
 model PettyCash {
   id        String   @id
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String   @default("main")
   opening   BigInt
   updatedAt DateTime
+
+  @@unique([storeId])
 }
 
 model PettyCashEntry {
   id       String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId  String   @default("main")
   ts       DateTime
   category String
   note     String?
@@ -1680,6 +1769,8 @@ model PettyCashEntry {
 
   staff Staff  @relation(fields: [staffId], references: [id], onDelete: Restrict)
   shift Shift? @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@index([storeId])
 }
 
 // ============================================================================
@@ -2372,6 +2463,13 @@ model IgSettings {
 // Enums (34)
 // ============================================================================
 
+/// What an account is in one store (2026-12-04): a SUPERADMIN has a row in
+/// every store; an ADMIN has one for each store they run.
+enum StoreRole {
+  SUPERADMIN
+  ADMIN
+}
+
 enum Role {
   OWNER
   STAFF
@@ -2793,12 +2891,16 @@ model Reason {
 /// Who a sale is credited to. NOT `Staff`, which is a login.
 model Salesperson {
   id        String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String   @default("main")
   name      String
   active    Boolean
   sortOrder Int
   createdAt DateTime
 
   orders Order[]
+
+  @@index([storeId])
 }
 
 /// What QC inspects on a category of machine — "Screen", "Ports".
@@ -2887,6 +2989,8 @@ model AppleDbHiddenModel {
 /// rejected a machine and when.
 model StockIn {
   id              String             @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId         String             @default("main")
   unitId          String
   skuId           String
   purchaseOrderId String?
@@ -2911,11 +3015,14 @@ model StockIn {
   staff         Staff          @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   @@index([unitId])
+  @@index([storeId])
 }
 
 /// A logged stock adjustment, IN or OUT, entered in a batch.
 model StockAdjustment {
   id            String         @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId       String         @default("main")
   unitId        String
   description   String
   reasonId      String
@@ -2934,6 +3041,7 @@ model StockAdjustment {
   staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   @@index([unitId])
+  @@index([storeId])
 }
 
 /// One of a customer's delivery addresses (owner ask 2026-09-01).
@@ -2965,7 +3073,9 @@ model OrderFee {
 /// A machine coming back — from a customer (SG) or going back to a supplier (SP).
 model UnitReturn {
   id             String           @id @default(cuid())
-  code           String           @unique
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId        String           @default("main")
+  code           String
   kind           ReturnKind
   unitId         String
   reason         String
@@ -2991,11 +3101,15 @@ model UnitReturn {
   payments   Payment[]
   /// The rest of the credit, once the supplier refunded it.
   incomes    ManualIncome[]
+
+  @@unique([storeId, code])
 }
 
 /// Money out, entered by hand (owner ask 2026-09-01).
 model Expense {
   id                 String      @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId            String      @default("main")
   label              String?
   kind               ExpenseKind
   amount             BigInt
@@ -3033,6 +3147,8 @@ model Expense {
   statementMatches     BankStatementMatch[]
   reconciliationAsides ReconciliationAside[]
   changeRequests       ChangeRequest[]
+
+  @@index([storeId])
 }
 
 /// A unit bought from a customer with no sale (owner 2026-10-31) — the
@@ -3042,7 +3158,9 @@ model Expense {
 /// is the one somebody may come looking for.
 model CustomerPurchase {
   id         String   @id @default(cuid())
-  code       String   @unique @default(dbgenerated("next_doc_code('BP'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String   @default("main")
+  code       String   @default(dbgenerated("next_doc_code('BP'::text)"))
   at         DateTime
   customerId String
   staffId    String
@@ -3055,6 +3173,8 @@ model CustomerPurchase {
   items      CustomerPurchaseItem[]
   expenses   Expense[]
   unitEvents UnitEvent[]
+
+  @@unique([storeId, code])
 }
 
 /// One unit (or a counted product's pieces) of a `CustomerPurchase`.
@@ -3081,6 +3201,8 @@ model CustomerPurchaseItem {
 /// Money in that no sale accounts for (owner ask 2026-09-01).
 model ManualIncome {
   id           String       @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId      String       @default("main")
   reason       IncomeReason
   amount       BigInt
   /// YYYY-MM-DD.
@@ -3109,6 +3231,7 @@ model ManualIncome {
   changeRequests       ChangeRequest[]
 
   @@index([unitReturnId])
+  @@index([storeId])
 }
 
 /// Every change ever made to a sale payment (owner ask 2026-09-08). Append-only.
@@ -3131,6 +3254,8 @@ model PaymentLog {
 /// A marketplace withdrawal, itemised (owner ask 2026-09-08).
 model Settlement {
   id        String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String   @default("main")
   paymentId String
   orderId   String
   channel   Platform
@@ -3146,6 +3271,8 @@ model Settlement {
 
   fees SettlementFee[]
   logs SettlementLog[]
+
+  @@index([storeId])
 }
 
 model SettlementFee {
@@ -3180,6 +3307,8 @@ model SettlementLog {
 /// A machine's trip to the repairer, and what it cost (owner ask 2026-09-08).
 model ServiceVisit {
   id              String          @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId         String          @default("main")
   unitId          String
   fromLocationId  String
   openedAt        DateTime
@@ -3203,6 +3332,8 @@ model ServiceVisit {
   staff         Staff          @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   fees ServiceFee[]
+
+  @@index([storeId])
 }
 
 /// A charge on a service visit. Edited, and since 2026-10-26 removable (owner
@@ -3227,6 +3358,8 @@ model ServiceFee {
 /// Money paid to a supplier before anybody decided which invoice it settles.
 model SupplierDeposit {
   id         String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String   @default("main")
   supplierId String
   amount     BigInt
   methodId   String
@@ -3248,6 +3381,8 @@ model SupplierDeposit {
   reconciliationEdits  ReconciliationEdit[]
   statementMatches     BankStatementMatch[]
   reconciliationAsides ReconciliationAside[]
+
+  @@index([storeId])
 }
 
 /// Part of a deposit put against an invoice.
@@ -3344,11 +3479,14 @@ model OpnameSurplus {
 /// window are pruned.
 model StoreChange {
   id         BigInt   @id @default(autoincrement())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String   @default("main")
   collection String
   rowKey     String
   at         DateTime @default(now())
 
   @@index([at])
+  @@index([storeId, id])
 }
 
 enum ReasonActivity {
@@ -3536,6 +3674,8 @@ enum ReconEditAction {
 /// comparing it with today's figure, so nothing else is stored for that.
 model Reconciliation {
   id               String      @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId          String      @default("main")
   kind             ReconKind
   pot              ReconPot
   /// YYYY-MM-DD (Asia/Jakarta): the day, or the month's first day.
@@ -3562,7 +3702,8 @@ model Reconciliation {
   lines  BankStatementLine[]
   asides ReconciliationAside[]
 
-  @@unique([kind, pot, periodStart])
+  @@unique([storeId, kind, pot, periodStart])
+  @@unique([id, storeId])
   @@index([staffId])
 }
 
@@ -3605,6 +3746,8 @@ model ReconciliationEdit {
 /// not generalise it): the corrections already written stay.
 model BankStatementLine {
   id               String              @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId          String              @default("main")
   reconciliationId String
   lineNo           Int
   /// YYYY-MM-DD.
@@ -3615,11 +3758,12 @@ model BankStatementLine {
   status           StatementLineStatus
   note             String?
 
-  reconciliation Reconciliation @relation(fields: [reconciliationId], references: [id], onDelete: Restrict)
+  reconciliation Reconciliation @relation(fields: [reconciliationId, storeId], references: [id, storeId], onDelete: Restrict)
 
   matches BankStatementMatch[]
 
   @@unique([reconciliationId, lineNo])
+  @@index([storeId])
 }
 
 /// A statement line paired with one POS movement. Several rows per line is a
@@ -3708,7 +3852,9 @@ model ReconciliationAside {
 /// `code` CR-YYYY/MM-NNNNNN. No DELETE for the app role.
 model ChangeRequest {
   id              String              @id @default(cuid())
-  code            String              @unique @default(dbgenerated("next_doc_code('CR'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId         String              @default("main")
+  code            String              @default(dbgenerated("next_doc_code('CR'::text)"))
   kind            ChangeRequestKind
   status          ChangeRequestStatus @default(PENDING)
   orderId         String?
@@ -3736,6 +3882,7 @@ model ChangeRequest {
   requestedBy   Staff          @relation("ChangeRequestRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
   decidedBy     Staff?         @relation("ChangeRequestDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
 
+  @@unique([storeId, code])
   @@index([status, requestedAt])
   @@index([requestedById, requestedAt])
   @@index([orderId])
@@ -3756,4 +3903,23 @@ enum ChangeRequestStatus {
   /// The record changed after the request was made, or the change no longer
   /// fits; the requester asks again.
   STALE
+}
+
+/// An account's role in one store (2026-12-04). Finance and Approve are per
+/// store, per person. Replaces Staff.homeStore/stores/canManageStores and
+/// OWNER/STAFF, which stay written in step until a later release drops them.
+model StaffStore {
+  staffId           String
+  store             String
+  role              StoreRole
+  canApprove        Boolean   @default(false)
+  canViewFinance    Boolean   @default(false)
+  /// This account's default warehouse in this store (a Location of the same store).
+  defaultLocationId String?
+
+  staff           Staff     @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  defaultLocation Location? @relation(fields: [defaultLocationId], references: [id], onDelete: Restrict)
+
+  @@id([staffId, store])
+  @@index([store])
 }

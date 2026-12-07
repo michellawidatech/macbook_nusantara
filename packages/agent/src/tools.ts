@@ -55,6 +55,7 @@ import {
   releaseHold,
   rescheduleHold,
   recordStoreChanges,
+  CHATBOT_STORE,
   AmbiguousHoldError,
   BookingInPastError,
   BookingTooFarAheadError,
@@ -94,6 +95,15 @@ const ORDER_LIMIT = 5;
 const RESERVATION_LIMIT = 5;
 
 import { STORE_HOURS } from "./hours.js";
+
+/**
+ * The chatbot's store (2026-12-04): every read here of a store-owned table —
+ * a unit, a variant, a model, a customer, a sale, a booking, a shop, a QC
+ * note, a stock move — is Gading Serpong's. Pagedangan is in the same
+ * database and the bot never sees it.
+ */
+const GS = { storeId: CHATBOT_STORE } as const;
+
 export { STORE_HOURS };
 
 /** How far ahead a booking may be made. */
@@ -1346,6 +1356,9 @@ function stockWhere(args: { query?: string }) {
   const unusable = Boolean(args.query?.trim()) && words.length === 0;
   const grade = gradeIn(args.query);
   return {
+    // Gading Serpong's shelf, and only that (2026-12-04): the chatbot is
+    // that shop's, and Pagedangan's machines are in the same tables.
+    ...GS,
     status: "TERSEDIA" as const,
     archivedAt: null,
     ...(grade ? { grade } : {}),
@@ -2177,7 +2190,7 @@ export async function photoCountsOf(
   if (wanted.length === 0) return new Map();
   try {
     const notes = await db.unitNote.findMany({
-      where: { unit: { serial: { in: wanted } } },
+      where: { unit: { ...GS, serial: { in: wanted } } },
       select: {
         unit: { select: { serial: true } },
         _count: { select: { photos: true } },
@@ -2201,7 +2214,12 @@ async function leftOf(
   if (ids.length === 0) return new Map();
   const rows = await db.unit.groupBy({
     by: ["skuId"],
-    where: { skuId: { in: ids }, status: "TERSEDIA", archivedAt: null },
+    where: {
+      ...GS,
+      skuId: { in: ids },
+      status: "TERSEDIA",
+      archivedAt: null,
+    },
     _count: { _all: true },
   });
   return new Map(rows.map((r) => [r.skuId, r._count._all]));
@@ -2274,6 +2292,7 @@ async function outOfStockAlternatives(
   // What they asked for, in the catalogue — on the shelf or not.
   const asked = await db.sku.findMany({
     where: {
+      ...GS,
       AND: words.map((t) => ({
         OR: skuTermOr(t),
       })),
@@ -2293,7 +2312,10 @@ async function outOfStockAlternatives(
             { name: { contains: t, mode: "insensitive" as const } },
             {
               models: {
-                some: { name: { contains: t, mode: "insensitive" as const } },
+                some: {
+                  ...GS,
+                  name: { contains: t, mode: "insensitive" as const },
+                },
               },
             },
           ]),
@@ -2307,6 +2329,7 @@ async function outOfStockAlternatives(
 
   const rows: ShelfRow[] = await db.unit.findMany({
     where: {
+      ...GS,
       status: "TERSEDIA",
       archivedAt: null,
       sku: {
@@ -2383,6 +2406,7 @@ async function fittingAccessory(
   try {
     const skus = await db.sku.findMany({
       where: {
+        ...GS,
         archived: false,
         price: { gt: 0n },
         model: { archived: false, category: { tracksSerial: false } },
@@ -2397,7 +2421,7 @@ async function fittingAccessory(
     if (skus.length === 0) return null;
     const onHand = await db.stockMove.groupBy({
       by: ["skuId"],
-      where: { skuId: { in: skus.map((x) => x.id) } },
+      where: { ...GS, skuId: { in: skus.map((x) => x.id) } },
       _sum: { qty: true },
     });
     const stocked = new Set(
@@ -2448,6 +2472,7 @@ async function stepUpFrom(
   if (ceiling <= base) return null;
   const rows: ShelfRow[] = await db.unit.findMany({
     where: {
+      ...GS,
       status: "TERSEDIA",
       archivedAt: null,
       serial: { notIn: [...exclude, main.serial] },
@@ -2480,8 +2505,8 @@ async function checkSerial(
   const serial = String(args["serial"] ?? "").trim();
   if (!serial) return { error: "No serial given." };
 
-  const unit = await db.unit.findUnique({
-    where: { serial },
+  const unit = await db.unit.findFirst({
+    where: { ...GS, serial },
     select: {
       ...UNIT_SELECT,
       status: true,
@@ -2572,8 +2597,8 @@ async function unitPhotos(db: PrismaClient, args: Record<string, unknown>) {
   const serial = String(args["serial"] ?? "").trim();
   if (!serial) return { error: "No serial given." };
 
-  const unit = await db.unit.findUnique({
-    where: { serial },
+  const unit = await db.unit.findFirst({
+    where: { ...GS, serial },
     select: {
       serial: true,
       status: true,
@@ -2754,7 +2779,7 @@ async function storeInfo(
     // TOKO only. A customer never needs the warehouse, the service bench or a
     // transit location, and those addresses are not theirs to have.
     const shops = await db.location.findMany({
-      where: { active: true, kind: "TOKO" },
+      where: { ...GS, active: true, kind: "TOKO" },
       select: { name: true, address: true },
       orderBy: { sortOrder: "asc" },
     });
@@ -2763,7 +2788,7 @@ async function storeInfo(
 
   if (topic === "all") {
     const shops = await db.location.findMany({
-      where: { active: true, kind: "TOKO" },
+      where: { ...GS, active: true, kind: "TOKO" },
       select: { name: true, address: true },
       orderBy: { sortOrder: "asc" },
     });
@@ -2788,7 +2813,7 @@ async function lookupCustomer(db: PrismaClient, ctx: ToolContext) {
     // Name and createdAt ONLY. `email`, `street`, `zip` and `note` are never
     // returned, not even to the sender: a WhatsApp number can change hands, and
     // reading a stored home address back to whoever holds it now is a leak.
-    where: { phone: { in: phones } },
+    where: { ...GS, phone: { in: phones } },
     select: { id: true, name: true, createdAt: true },
   });
 
@@ -2798,7 +2823,7 @@ async function lookupCustomer(db: PrismaClient, ctx: ToolContext) {
 
   const [orders, reservations] = await Promise.all([
     db.order.findMany({
-      where: { OR: owned, status: { in: [...VISIBLE_ORDERS] } },
+      where: { ...GS, OR: owned, status: { in: [...VISIBLE_ORDERS] } },
       select: {
         code: true,
         ts: true,
@@ -2813,7 +2838,7 @@ async function lookupCustomer(db: PrismaClient, ctx: ToolContext) {
       take: ORDER_LIMIT,
     }),
     db.reservation.findMany({
-      where: { OR: owned, status: "TERJADWAL" },
+      where: { ...GS, OR: owned, status: "TERJADWAL" },
       select: {
         code: true,
         scheduledFor: true,
@@ -2909,7 +2934,7 @@ async function checkOrder(
   const phones = phoneForms(ctx.from);
 
   const customer = await db.customer.findFirst({
-    where: { phone: { in: phones } },
+    where: { ...GS, phone: { in: phones } },
     select: { id: true },
   });
   const owned = customer
@@ -2920,7 +2945,11 @@ async function checkOrder(
     // Scoped to the sender in the SAME query as the code. A two-step "find the
     // order, then check it is theirs" is one forgotten early return away from
     // reading out a stranger's purchase.
-    where: { code: { equals: code, mode: "insensitive" }, OR: owned },
+    where: {
+      ...GS,
+      code: { equals: code, mode: "insensitive" },
+      OR: owned,
+    },
     select: {
       code: true,
       ts: true,
@@ -3155,6 +3184,7 @@ async function bookVisit(args: Record<string, unknown>, ctx: ToolContext) {
     const subject = visitSubject(ordered);
     const visit = await write.$transaction(async (tx) => {
       const made = await createVisit(tx, {
+        store: CHATBOT_STORE,
         customer: { phone: e164, name },
         scheduledFor: at,
         note: visitNote(subject),
@@ -3253,6 +3283,7 @@ async function watchStock(args: Record<string, unknown>, ctx: ToolContext) {
   const skus = words.length
     ? await db.sku.findMany({
         where: {
+          ...GS,
           archived: false,
           mergedIntoId: null,
           model: { archived: false },
@@ -3279,7 +3310,7 @@ async function watchStock(args: Record<string, unknown>, ctx: ToolContext) {
   });
   if (open) return { saved: true, already: true };
   const customer = await db.customer.findFirst({
-    where: { phone: { in: phoneForms(ctx.from) } },
+    where: { ...GS, phone: { in: phoneForms(ctx.from) } },
     select: { id: true },
   });
   await db.stockWatch.create({
@@ -3322,6 +3353,7 @@ async function cancelReservation(
     const result = await write.$transaction(
       (tx) =>
         releaseHold(tx, {
+          store: CHATBOT_STORE,
           // No `source` filter, deliberately: a customer may cancel a hold a
           // staff member made for their number, and always could.
           target: { phone: e164, ...(code ? { code } : {}) },
@@ -3391,7 +3423,7 @@ async function serialsSentTo(
       .filter((v): v is string => typeof v === "string");
     if (ids.length === 0) return new Set();
     const photos = await db.unitNotePhoto.findMany({
-      where: { id: { in: [...new Set(ids)] } },
+      where: { id: { in: [...new Set(ids)] }, note: { unit: GS } },
       select: { note: { select: { serial: true } } },
     });
     return new Set(photos.map((p) => p.note.serial));
@@ -3404,7 +3436,7 @@ async function serialsSentTo(
 /** A unit's own photo handles — all of them, up to MAX_UNIT_PHOTOS. */
 async function photoIdsOf(db: PrismaClient, serial: string): Promise<string[]> {
   const notes = await db.unitNote.findMany({
-    where: { unit: { serial } },
+    where: { unit: { ...GS, serial } },
     select: {
       photos: { select: { id: true }, orderBy: { sortOrder: "asc" } },
     },
@@ -3517,14 +3549,15 @@ async function findUnitPhotos(
   let asked = query;
   if (query) where = stockWhere({ query });
   else if (fromSerial) {
-    const seed = await db.unit.findUnique({
-      where: { serial: fromSerial },
+    const seed = await db.unit.findFirst({
+      where: { ...GS, serial: fromSerial },
       select: {
         sku: { select: { modelId: true, model: { select: { name: true } } } },
       },
     });
     if (!seed) return { found: false, note: "No unit with that serial." };
     where = {
+      ...GS,
       status: "TERSEDIA",
       archivedAt: null,
       sku: {
@@ -3626,7 +3659,7 @@ async function findUnitPhotos(
 async function checkReservation(db: PrismaClient, ctx: ToolContext) {
   const phones = phoneForms(ctx.from);
   const holds = await db.reservation.findMany({
-    where: { phone: { in: phones }, status: "TERJADWAL" },
+    where: { ...GS, phone: { in: phones }, status: "TERJADWAL" },
     select: {
       code: true,
       scheduledFor: true,
@@ -3690,6 +3723,7 @@ async function rescheduleReservation(
     const moved = await ctx.reserve.write.$transaction(
       (tx) =>
         rescheduleHold(tx, {
+          store: CHATBOT_STORE,
           target: { phone: toE164(ctx.from), ...(code ? { code } : {}) },
           scheduledFor: at,
           at: ctx.now,
@@ -3827,18 +3861,23 @@ async function rememberCustomer(
   const phones = phoneForms(ctx.from);
   await db.$transaction(async (tx) => {
     let customer = await tx.customer.findFirst({
-      where: { phone: { in: phones } },
+      where: { ...GS, phone: { in: phones } },
       select: { id: true },
     });
     // An Instagram sender gets no Customer row (2026-11-16): one keyed by
     // nothing could never be found again. The profile carries the name.
     if (!customer && name && !isIgThread(ctx.from)) {
       customer = await tx.customer.create({
-        data: { phone: toE164(ctx.from), name, createdAt: ctx.now },
+        data: {
+          storeId: CHATBOT_STORE,
+          phone: toE164(ctx.from),
+          name,
+          createdAt: ctx.now,
+        },
         select: { id: true },
       });
       // A customer the bot met for the first time is a row every till lists.
-      await recordStoreChanges(tx, [["customers", customer.id]]);
+      await recordStoreChanges(tx, CHATBOT_STORE, [["customers", customer.id]]);
     }
     const profile = await tx.customerProfile.upsert({
       where: { from: ctx.from },
@@ -4017,7 +4056,7 @@ async function proposeReservation(
     select: { name: true },
   });
   const customer = await write.customer.findFirst({
-    where: { phone: { in: phoneForms(ctx.from) } },
+    where: { ...GS, phone: { in: phoneForms(ctx.from) } },
     select: { name: true },
   });
   const asked = realName(clip(args["custName"], 80));
@@ -4106,7 +4145,7 @@ async function proposeReservation(
       select: { id: true },
     });
     // Every open /reservations and /chat sees it — and the one it replaced.
-    await recordStoreChanges(tx, [
+    await recordStoreChanges(tx, CHATBOT_STORE, [
       ...earlier.map((e) => ["reservationRequests", e.id] as const),
       ["reservationRequests", made.id],
     ]);
@@ -4192,6 +4231,7 @@ async function confirmReservation(ctx: ToolContext) {
   try {
     const visit = await write.$transaction(async (tx) => {
       const made = await createVisit(tx, {
+        store: CHATBOT_STORE,
         customer: { phone: e164, name: proposal.custName },
         scheduledFor: proposal.scheduledFor,
         note: visitNote(subject),

@@ -164,6 +164,7 @@ async function seedShop() {
     });
     await db.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "DITERIMA",
         staffId: AGENT_STAFF,
@@ -171,6 +172,7 @@ async function seedShop() {
         toLocationId: "loc_t",
       });
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "QC_SELESAI",
         staffId: AGENT_STAFF,
@@ -296,6 +298,7 @@ describe("a customer's own data, and only theirs", () => {
   async function booked(who: string) {
     await db.$transaction((tx) =>
       createVisit(tx, {
+        store: "main",
         customer: { phone: `+${who}`, name: "Alice" },
         scheduledFor: new Date("2026-08-21T08:00:00.000Z"),
         source: "STAF",

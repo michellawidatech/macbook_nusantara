@@ -70,6 +70,7 @@ import {
   StoreValidationError,
 } from "./store/index.js";
 import { UNUSABLE_PASSWORD_HASH } from "./staffAccounts.js";
+import { MAIN_STORE } from "./stores.js";
 
 /** A syntactically valid hash of nothing anyone knows — the seed's convention. */
 const UNUSABLE_HASH = UNUSABLE_PASSWORD_HASH;
@@ -205,7 +206,7 @@ async function startBalanceAt(
         updatedAt: new Date(),
       },
     });
-    await recordStoreChanges(tx, [["settings", "*"]]);
+    await recordStoreChanges(tx, MAIN_STORE, [["settings", "*"]]); // B2Soft is Gading Serpong's books
     return true;
   });
 }
@@ -292,6 +293,8 @@ async function main(): Promise<void> {
     try {
       await commitStore(client, {
         staffId,
+        // B2Soft is Gading Serpong's books (Pagedangan started empty).
+        store: MAIN_STORE,
         changes,
         mode: "import",
         timeoutMs: 1_800_000,

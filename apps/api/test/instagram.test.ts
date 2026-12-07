@@ -12,6 +12,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -80,12 +81,15 @@ beforeEach(async () => {
         username,
         name: username,
         role,
+        // The owner is a superadmin (2026-12-04).
+        canManageStores: role === "OWNER",
         passwordHash: await hashPassword(PASSWORD),
         active: true,
         canApprove: false,
         createdAt: new Date(),
       },
     });
+  await backfillAccess(owner);
   staffCookie = await login(app, "ig-staff");
   ownerCookie = await login(app, "ig-owner");
 });

@@ -17,6 +17,7 @@ import { Router } from "express";
 import { z } from "zod";
 import {
   approveRequest,
+  CHATBOT_STORE,
   getRequest,
   MAX_HOLD_SERIALS,
   rejectRequest,
@@ -179,7 +180,8 @@ export function reservationRequestsRouter(deps: RequestsRouterDeps): Router {
       if (body.tell && line.open) {
         const units = body.serials.length
           ? await db.unit.findMany({
-              where: { serial: { in: body.serials } },
+              // A request is the chatbot's, so its units Gading Serpong's.
+              where: { storeId: CHATBOT_STORE, serial: { in: body.serials } },
               select: {
                 serial: true,
                 sku: { select: { name: true, variantLabel: true } },

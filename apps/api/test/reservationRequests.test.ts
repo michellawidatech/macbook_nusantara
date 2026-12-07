@@ -15,6 +15,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -68,6 +69,7 @@ beforeEach(async () => {
       createdAt: new Date(),
     },
   });
+  await backfillAccess(owner);
   staffId = staff.id;
   const res = await request(app)
     .post("/api/auth/login")
@@ -149,12 +151,18 @@ beforeEach(async () => {
     });
     await owner.$transaction(async (tx) => {
       await appendUnitEvent(tx, {
+        store: "main",
         serial,
         type: "DITERIMA",
         staffId,
         toLocationId: "loc_r",
       });
-      await appendUnitEvent(tx, { serial, type: "QC_SELESAI", staffId });
+      await appendUnitEvent(tx, {
+        store: "main",
+        serial,
+        type: "QC_SELESAI",
+        staffId,
+      });
     });
   }
 });
@@ -249,8 +257,11 @@ describe("approving a request", () => {
     expect(r.payments).toHaveLength(0);
     // Without a DP nothing is held: the unit stays on sale.
     expect(
-      (await owner.unit.findUniqueOrThrow({ where: { serial: "SREQ1" } }))
-        .status,
+      (
+        await owner.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "SREQ1" } },
+        })
+      ).status,
     ).toBe("TERSEDIA");
     expect(
       await owner.reservationProposal.findUniqueOrThrow({
@@ -316,8 +327,11 @@ describe("approving a request", () => {
     });
     expect(r.payments[0]!.method.code).toBe("TRANSFER");
     expect(
-      (await owner.unit.findUniqueOrThrow({ where: { serial: "SREQ1" } }))
-        .status,
+      (
+        await owner.unit.findUniqueOrThrow({
+          where: { storeId_serial: { storeId: "main", serial: "SREQ1" } },
+        })
+      ).status,
     ).toBe("DIRESERVASI");
     expect(
       await owner.unitEvent.count({
@@ -379,7 +393,12 @@ describe("approving a request", () => {
     await inbound();
     const p = await filed();
     await owner.$transaction((tx) =>
-      appendUnitEvent(tx, { serial: "SREQ1", type: "TERJUAL", staffId }),
+      appendUnitEvent(tx, {
+        store: "main",
+        serial: "SREQ1",
+        type: "TERJUAL",
+        staffId,
+      }),
     );
     await approve(p.id, {
       serials: ["SREQ1"],
@@ -443,7 +462,7 @@ describe("approving a request", () => {
       },
     });
     const unit = await owner.unit.findUniqueOrThrow({
-      where: { serial: "SREQ1" },
+      where: { storeId_serial: { storeId: "main", serial: "SREQ1" } },
     });
     const now = new Date();
     const p = await owner.reservationProposal.create({

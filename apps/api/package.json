@@ -11,7 +11,8 @@
     "staff": "tsx src/cli/upsert-staff.ts",
     "accounts": "tsx src/cli/seed-accounts.ts",
     "knowledge": "tsx src/cli/import-knowledge.ts",
-    "chatbot": "tsx src/cli/chatbot-doctor.ts"
+    "chatbot": "tsx src/cli/chatbot-doctor.ts",
+    "move-pagedangan": "tsx src/cli/move-pagedangan.ts"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",

@@ -7,6 +7,12 @@
 #
 #   sudo -u _nusantara /opt/nusantara/current/ops/purge-unit FV29837462
 #   sudo -u _nusantara /opt/nusantara/current/ops/purge-unit --apply FV29837462
+#   sudo -u _nusantara /opt/nusantara/current/ops/purge-unit --store store2 FV29837462
+#
+# Gading Serpong's unit unless --store store2 says Pagedangan's: both stores
+# live in one database, and the same serial can be a unit in each
+# (docs/stores.md). Every lookup — the unit, a serial typed on a trade-in, a
+# stock count or an invoice line, the activity log — is that store's only.
 #
 # Without --apply it is a DRY RUN: it does all of it inside a transaction,
 # prints a count per table of what goes, and rolls back.
@@ -41,20 +47,33 @@ home=${NUSANTARA_HOME:-/opt/nusantara}
 pgbin=${PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
 dbname=${NUSANTARA_DB:-nusantara_pos_prod}
 apply=0
-if [[ ${1:-} == --apply ]]; then apply=1; shift; fi
-(( $# == 1 )) || { print -u2 "usage: purge-unit [--apply] SERIAL"; exit 64 }
+store=main
+usage() { print -u2 "usage: purge-unit [--apply] [--store main|store2] SERIAL"; exit 64 }
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --apply) apply=1; shift ;;
+    --store) (( $# >= 2 )) || usage; store=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[[ $store == (main|store2) ]] || { print -u2 "purge-unit: --store is main or store2, not $store"; exit 64 }
+(( $# == 1 )) || usage
 serial=${1:u}
 [[ $serial =~ '^[A-Z0-9~-]+$' ]] || { print -u2 "purge-unit: not a serial: $serial"; exit 64 }
 
 export PGPASSFILE=$home/etc/pgpass
 psql=($pgbin/psql --host=127.0.0.1 --username=nusantara --dbname=$dbname
-  -X -v ON_ERROR_STOP=1 --quiet -v serial="$serial")
+  -X -v ON_ERROR_STOP=1 --quiet -v serial="$serial" -v store="$store")
 
 body=$(cat <<'SQL'
--- The serial as typed, and every serial the unit has been filed under.
+-- The store, where a DO block (which psql does not substitute into) can read it.
+CREATE TEMP TABLE p_store ON COMMIT DROP AS SELECT :'store'::text AS id;
+-- The serial as typed, and every serial the unit has been filed under, in
+-- this store.
 CREATE TEMP TABLE p_unit ON COMMIT DROP AS
   SELECT id, serial FROM "Unit"
-   WHERE serial = :'serial' OR serial LIKE :'serial' || '~ARSIP~%';
+   WHERE "storeId" = :'store'
+     AND (serial = :'serial' OR serial LIKE :'serial' || '~ARSIP~%');
 CREATE TEMP TABLE p_serial ON COMMIT DROP AS
   SELECT :'serial'::text AS serial UNION SELECT serial FROM p_unit;
 -- A serial standing alone in a text: not the tail of a longer one.
@@ -76,7 +95,8 @@ DO $$ BEGIN
     RAISE EXCEPTION 'the chatbot proposed this unit in a booking — needs a person';
   END IF;
   IF EXISTS (SELECT 1 FROM "TradeIn" WHERE "unitId" IN (SELECT id FROM p_unit)
-                OR serial IN (SELECT serial FROM p_serial)) THEN
+                OR (serial IN (SELECT serial FROM p_serial)
+                    AND "orderId" IN (SELECT id FROM "Order" WHERE "storeId" = (SELECT id FROM p_store)))) THEN
     RAISE EXCEPTION 'this unit came in as a trade-in on a sale — needs a person';
   END IF;
   IF EXISTS (SELECT 1 FROM "WarrantyClaim" WHERE "unitId" IN (SELECT id FROM p_unit)) THEN
@@ -115,16 +135,26 @@ CREATE TEMP TABLE p_stockin ON COMMIT DROP AS
   SELECT id FROM "StockIn" WHERE "unitId" IN (SELECT id FROM p_unit);
 CREATE TEMP TABLE p_adjust ON COMMIT DROP AS
   SELECT id FROM "StockAdjustment" WHERE "unitId" IN (SELECT id FROM p_unit);
+-- A serial typed on a stock count or an invoice line: this store's counts and
+-- invoices only.
+CREATE TEMP TABLE p_session ON COMMIT DROP AS
+  SELECT id FROM "OpnameSession" WHERE "storeId" = :'store';
 CREATE TEMP TABLE p_scan ON COMMIT DROP AS
   SELECT id FROM "OpnameScan"
-   WHERE "unitId" IN (SELECT id FROM p_unit) OR serial IN (SELECT serial FROM p_serial);
+   WHERE "unitId" IN (SELECT id FROM p_unit)
+      OR (serial IN (SELECT serial FROM p_serial) AND "sessionId" IN (SELECT id FROM p_session));
 CREATE TEMP TABLE p_surplus ON COMMIT DROP AS
-  SELECT id FROM "OpnameSurplus" WHERE serial IN (SELECT serial FROM p_serial);
+  SELECT id FROM "OpnameSurplus"
+   WHERE serial IN (SELECT serial FROM p_serial) AND "sessionId" IN (SELECT id FROM p_session);
 CREATE TEMP TABLE p_attr ON COMMIT DROP AS
   SELECT id FROM "UnitAttribute" WHERE "unitId" IN (SELECT id FROM p_unit);
 CREATE TEMP TABLE p_poserial ON COMMIT DROP AS
   SELECT id FROM "PurchaseOrderItemSerial"
-   WHERE "unitId" IN (SELECT id FROM p_unit) OR serial IN (SELECT serial FROM p_serial);
+   WHERE "unitId" IN (SELECT id FROM p_unit)
+      OR (serial IN (SELECT serial FROM p_serial)
+          AND "itemId" IN (SELECT i.id FROM "PurchaseOrderItem" i
+                             JOIN "PurchaseOrder" po ON po.id = i."poId"
+                            WHERE po."storeId" = :'store'));
 CREATE TEMP TABLE p_chat ON COMMIT DROP AS
   SELECT id FROM "ChatAction" WHERE "unitId" IN (SELECT id FROM p_unit);
 
@@ -176,8 +206,9 @@ CREATE TEMP TABLE p_ids ON COMMIT DROP AS
   UNION ALL SELECT id FROM p_payment   UNION ALL SELECT id FROM p_paylog;
 CREATE TEMP TABLE p_audit ON COMMIT DROP AS
   SELECT a.id FROM "AuditLog" a, p_re
-   WHERE a."entityId" IN (SELECT id FROM p_ids)
-      OR a.before ~ p_re.re OR a.after ~ p_re.re;
+   WHERE a."storeId" = :'store'
+     AND (a."entityId" IN (SELECT id FROM p_ids)
+          OR a.before ~ p_re.re OR a.after ~ p_re.re);
 
 \echo '== The unit'
 SELECT u.serial, u.status, s.code AS variant, l.name AS warehouse,
@@ -236,7 +267,9 @@ DELETE FROM "AuditLog" WHERE id IN (SELECT id FROM p_audit);
 
 -- What still names the serial anywhere, after all of that: left alone on
 -- purpose (the chat), or something this script does not know about yet.
--- StoreChange is emptied below, so it is not asked.
+-- StoreChange is emptied below, so it is not asked. This looks in EVERY
+-- store: the other store's own unit with the same serial shows up here, and
+-- is left alone.
 CREATE TEMP TABLE p_left (tbl text, col text, n bigint) ON COMMIT DROP;
 DO $$
 DECLARE
@@ -265,7 +298,7 @@ SQL
 
 run() { { print "BEGIN;"; print -r -- "$body"; print "$1;" } | $psql }
 
-print "Database: $dbname — unit: $serial"
+print "Database: $dbname — store: $store — unit: $serial"
 if (( ! apply )); then
   run ROLLBACK
   print "\nDRY RUN: nothing changed. Run again with --apply to do it."

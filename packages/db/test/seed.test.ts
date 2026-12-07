@@ -89,6 +89,21 @@ describe("the seeded shop", () => {
     expect(system.active).toBe(false);
   });
 
+  it("gives the people a role per store, and the service accounts none", async () => {
+    // Sign-in reads StaffStore (2026-12-04): without rows nobody seeded could
+    // ever sign in, even once `accounts` gave them a password.
+    const rows = await db.staffStore.findMany({
+      include: { staff: { select: { username: true } } },
+      orderBy: [{ staffId: "asc" }, { store: "asc" }],
+    });
+    expect(rows.map((r) => [r.staff.username, r.store, r.role])).toEqual([
+      ["ayu", "main", "ADMIN"],
+      ["kasir", "main", "ADMIN"],
+      ["pemilik", "main", "SUPERADMIN"],
+      ["pemilik", "store2", "SUPERADMIN"],
+    ]);
+  });
+
   it("keeps the chat agent's own principal, which it would otherwise truncate away", async () => {
     // The migration inserts this row so it exists in production, where the
     // seed never runs. But `seed()` truncates every table, so without the same

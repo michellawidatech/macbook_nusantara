@@ -110,7 +110,7 @@ vi.mock("../src/lib/instagramApi.js", async (original) => ({
 }));
 vi.mock("../src/lib/session.js", async (original) => ({
   ...(await original<typeof import("../src/lib/session.js")>()),
-  useSession: () => ({ data: { role: "OWNER" } }),
+  useSession: () => ({ data: { role: "SUPERADMIN" } }),
 }));
 
 const { BotSettings } = await import("../src/routes/chatbot/BotSettings.js");

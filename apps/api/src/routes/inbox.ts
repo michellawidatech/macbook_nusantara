@@ -52,7 +52,12 @@ import {
   windowClosedMessage,
 } from "./threadWindow.js";
 import { channelOf, igsidOf } from "@nusantara/domain";
-import { Prisma, enqueueOutbox, type PrismaClient } from "@nusantara/db";
+import {
+  CHATBOT_STORE,
+  Prisma,
+  enqueueOutbox,
+  type PrismaClient,
+} from "@nusantara/db";
 import { currentRequestId } from "@nusantara/logging";
 import { isWithinWindow } from "@nusantara/whatsapp";
 import {
@@ -79,6 +84,7 @@ const silentLogger = {
   debug() {},
 } as unknown as Logger;
 import { ApiError, forbidden, notFound } from "../errors.js";
+import { storeOfRequest } from "../auth/middleware.js";
 import {
   evaluationsFor,
   leadJson,
@@ -96,6 +102,9 @@ import {
   type InboxSentDeps,
 } from "./inboxSent.js";
 import { registerInboxMedia } from "./inboxMedia.js";
+
+/** The inbox is the chatbot's: the customer and their sales are Gading Serpong's (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 /**
  * A `wa_id` as Meta writes it: digits only, country code first, no `+`.
@@ -407,14 +416,14 @@ async function humanRepliedAt(
 export function inboxRouter(
   db: PrismaClient,
   sent: InboxSentDeps | null = null,
-  requireOwner?: RequestHandler,
+  requireSuperadmin?: RequestHandler,
 ): Router {
   const router = Router();
-  // Delete conversation is the owner's (2026-10-27). A router built without
-  // the guard — a test building it alone — refuses the route outright rather
-  // than letting anybody through.
+  // Delete conversation is a superadmin's (2026-10-27; roles 2026-12-04). A
+  // router built without the guard — a test building it alone — refuses the
+  // route outright rather than letting anybody through.
   const ownerOnly: RequestHandler =
-    requireOwner ?? ((_req, _res, next) => next(forbidden()));
+    requireSuperadmin ?? ((_req, _res, next) => next(forbidden()));
   const baileys = sent?.gateway != null;
   const igHumanAgent = sent?.igHumanAgent === true;
 
@@ -747,7 +756,7 @@ export function inboxRouter(
         // E.164 and a wa_id is bare digits, hence both forms — two exact
         // values, so the unique index still applies.
         db.customer.findFirst({
-          where: { phone: { in: phoneForms(phone.data) } },
+          where: { ...GS, phone: { in: phoneForms(phone.data) } },
           select: {
             id: true,
             name: true,
@@ -810,12 +819,14 @@ export function inboxRouter(
         ? await Promise.all([
             db.order.count({
               where: {
+                ...GS,
                 customerId: customer.id,
                 status: { in: ["LUNAS", "BELUM", "RETUR", "RETUR_SEBAGIAN"] },
               },
             }),
             db.order.findFirst({
               where: {
+                ...GS,
                 customerId: customer.id,
                 status: { in: ["LUNAS", "BELUM", "RETUR", "RETUR_SEBAGIAN"] },
               },
@@ -823,7 +834,7 @@ export function inboxRouter(
               orderBy: { ts: "desc" },
             }),
             db.reservation.count({
-              where: { customerId: customer.id, status: "TERJADWAL" },
+              where: { ...GS, customerId: customer.id, status: "TERJADWAL" },
             }),
           ])
         : [0, null, 0];
@@ -1546,6 +1557,7 @@ export function inboxRouter(
         });
         await tx.auditLog.create({
           data: {
+            storeId: storeOfRequest(req),
             at,
             staffId: staff.id,
             entity: "WaThread",
@@ -1642,6 +1654,7 @@ export function inboxRouter(
         await forgetProfile(tx, phone.data, at);
         await tx.auditLog.create({
           data: {
+            storeId: storeOfRequest(req),
             at,
             staffId: staff.id,
             entity: "WaThread",

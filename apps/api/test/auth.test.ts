@@ -2,8 +2,8 @@
  * S6 — the API skeleton, driven with Supertest against a real database.
  *
  * The Definition of Done names the cases: login success, wrong password, rate
- * limit, logout, revoke-one, revoke-all, an owner-only route rejecting a STAFF
- * token, and a replayed Idempotency-Key returning the stored response without a
+ * limit, logout, revoke-one, revoke-all, a superadmin-only route rejecting an
+ * admin's token, and a replayed Idempotency-Key returning the stored response without a
  * second write.
  */
 
@@ -17,6 +17,7 @@ import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
 import { createLoginLimiter } from "../src/auth/rateLimit.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -71,6 +72,7 @@ beforeEach(async () => {
         name: "Pemilik",
         role: "OWNER",
         canApprove: true,
+        canManageStores: true,
         active: true,
         passwordHash: hash,
         createdAt: new Date(),
@@ -97,6 +99,7 @@ beforeEach(async () => {
       },
     ],
   });
+  await backfillAccess(db);
 
   clock = Date.parse("2026-08-15T00:00:00Z");
   app = createApp({
@@ -175,7 +178,7 @@ describe("login", () => {
       .send({ username: "kasir", password: PASSWORD });
 
     expect(res.status).toBe(200);
-    expect(res.body.staff).toMatchObject({ username: "kasir", role: "STAFF" });
+    expect(res.body.staff).toMatchObject({ username: "kasir", role: "ADMIN" });
 
     const cookie = (res.headers["set-cookie"] as unknown as string[])[0]!;
     expect(cookie).toContain("nusantara_token=");
@@ -291,7 +294,7 @@ describe("session lifecycle", () => {
     const cookie = await login();
     const res = await request(app).get("/api/auth/me").set("Cookie", cookie);
     expect(res.status).toBe(200);
-    expect(res.body.staff).toMatchObject({ username: "kasir", role: "STAFF" });
+    expect(res.body.staff).toMatchObject({ username: "kasir", role: "ADMIN" });
     // The store rides on the staff answer (2026-12-04): Gading Serpong, which
     // has the chatbot.
     expect(res.body.staff.store).toEqual({
@@ -415,25 +418,28 @@ describe("session lifecycle", () => {
 });
 
 describe("authorisation is server-side, per endpoint", () => {
-  it("rejects a STAFF token on an owner-only route", async () => {
+  // Adding a person is a superadmin's (2026-12-04); the list is anybody's.
+  it("rejects an admin's token on a superadmin-only route", async () => {
     const cookie = await login("kasir");
     const res = await request(app)
-      .get("/api/kontrol/audit")
-      .set("Cookie", cookie);
+      .post("/api/staff")
+      .set("Cookie", cookie)
+      .send({ username: "baru", name: "Baru", role: "ADMIN" });
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe("AKSES_DITOLAK");
   });
 
-  it("admits the owner to the same route", async () => {
+  it("admits a superadmin to the same route", async () => {
     const cookie = await login("pemilik");
     const res = await request(app)
-      .get("/api/kontrol/audit")
-      .set("Cookie", cookie);
-    expect(res.status).toBe(200);
+      .post("/api/staff")
+      .set("Cookie", cookie)
+      .send({ username: "baru", name: "Baru", role: "ADMIN" });
+    expect(res.status).toBe(201);
   });
 
   it("rejects an anonymous caller before it even considers the role", async () => {
-    const res = await request(app).get("/api/kontrol/audit");
+    const res = await request(app).get("/api/staff");
     expect(res.status).toBe(401);
   });
 });

@@ -255,7 +255,7 @@ describe("the quiet hot lead is left alone when", () => {
 
   it("the unit and every one like it has gone, and nothing close is in", async () => {
     await db.unit.update({
-      where: { serial: "SERF" },
+      where: { storeId_serial: { storeId: "main", serial: "SERF" } },
       data: { status: "TERJUAL" },
     });
     expect(await nudged()).toBe(0);

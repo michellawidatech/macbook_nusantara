@@ -8,7 +8,7 @@
 
 import { type RequestHandler, type Router } from "express";
 import { z } from "zod";
-import { Prisma, type PrismaClient } from "@nusantara/db";
+import { CHATBOT_STORE, Prisma, type PrismaClient } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
 import {
   AGENT_DEFINITIONS,
@@ -166,7 +166,7 @@ type Tx = Parameters<Parameters<PrismaClient["$transaction"]>[0]>[0];
 async function withdrawEvaluation(
   tx: Tx,
   id: string,
-  staff: { id: string; role: "OWNER" | "STAFF" },
+  staff: { id: string; role: "SUPERADMIN" | "ADMIN" },
   meta: {
     requestId: string | null;
     ip: string | null;
@@ -194,7 +194,7 @@ async function withdrawEvaluation(
     );
   if (!meta.anyStatus && e.status !== "OPEN")
     throw new ApiError(409, "KONFLIK", "Penilaian ini sudah diproses.");
-  if (e.createdById !== staff.id && staff.role !== "OWNER")
+  if (e.createdById !== staff.id && staff.role !== "SUPERADMIN")
     throw new ApiError(
       403,
       "AKSES_DITOLAK",
@@ -207,6 +207,8 @@ async function withdrawEvaluation(
     throw new ApiError(409, "KONFLIK", "Penilaian ini sudah diproses.");
   await tx.auditLog.create({
     data: {
+      // The chatbot's evaluations, which only its store has.
+      storeId: CHATBOT_STORE,
       at: new Date(),
       staffId: staff.id,
       entity: "AgentEvaluation",
@@ -307,7 +309,8 @@ export async function funnelFor(
           AND (f.cleared_at IS NULL OR t."leadAt" > f.cleared_at))::int AS leads,
       (SELECT COUNT(DISTINCT r."id") FROM "Reservation" r
          JOIN threads f ON r."phone" IN (f."from", '+' || f."from")
-        WHERE r."source" = 'AGEN' AND r."createdAt" >= ${at}
+        WHERE r."storeId" = ${CHATBOT_STORE}
+          AND r."source" = 'AGEN' AND r."createdAt" >= ${at}
           AND (f.cleared_at IS NULL OR r."createdAt" > f.cleared_at)
           AND NOT EXISTS (SELECT 1 FROM "ReservationItem" i
                            WHERE i."reservationId" = r."id"))::int AS visits,
@@ -321,6 +324,7 @@ export async function funnelFor(
            ON o."ts" >= f.first_at
           AND o."ts" <= f.first_at + (${saleMs}::bigint * interval '1 millisecond')
           AND o."status" <> 'BATAL'
+          AND o."storeId" = ${CHATBOT_STORE}
          LEFT JOIN "Customer" c ON c."id" = o."customerId"
         WHERE c."phone" IN (f."from", '+' || f."from")
            OR o."phone" IN (f."from", '+' || f."from"))::int AS sales
@@ -388,7 +392,8 @@ export async function funnelPeople(
         return Prisma.sql`
           SELECT f."from", r."createdAt" AS at FROM "Reservation" r
             JOIN threads f ON r."phone" IN (f."from", '+' || f."from")
-           WHERE r."source" = 'AGEN' AND r."createdAt" >= ${at}
+           WHERE r."storeId" = ${CHATBOT_STORE}
+             AND r."source" = 'AGEN' AND r."createdAt" >= ${at}
              AND (f.cleared_at IS NULL OR r."createdAt" > f.cleared_at)
              AND NOT EXISTS (SELECT 1 FROM "ReservationItem" i
                               WHERE i."reservationId" = r."id")`;
@@ -405,6 +410,7 @@ export async function funnelPeople(
               ON o."ts" >= f.first_at
              AND o."ts" <= f.first_at + (${saleMs}::bigint * interval '1 millisecond')
              AND o."status" <> 'BATAL'
+             AND o."storeId" = ${CHATBOT_STORE}
             LEFT JOIN "Customer" c ON c."id" = o."customerId"
            WHERE c."phone" IN (f."from", '+' || f."from")
               OR o."phone" IN (f."from", '+' || f."from")`;

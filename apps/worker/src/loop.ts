@@ -28,7 +28,7 @@ import { chakraPublicLink } from "@nusantara/whatsapp";
 import type { WorkerConfig } from "./config.js";
 import { draftPass } from "./draft.js";
 import { sendPass } from "./send.js";
-import { expireDpHoldsIn, expirePass } from "./expire.js";
+import { expirePass } from "./expire.js";
 import { summaryPass } from "./summarise.js";
 import { memoryPass } from "./memoryPass.js";
 import { followUpPass } from "./followUp.js";
@@ -51,11 +51,6 @@ export interface TickDeps {
    * sent through either.
    */
   readonly igFetchImpl?: typeof fetch;
-  /**
-   * The other stores' databases (2026-12-04, Pagedangan). No chatbot runs
-   * there; the worker only lets their DP holds run out by the owner's rule.
-   */
-  readonly otherStores?: readonly PrismaClient[];
 }
 
 export interface TickResult {
@@ -339,7 +334,8 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
   });
 
   // Last. A held unit that nobody came for is costing the shop a sale right
-  // now, but not as urgently as an unanswered customer.
+  // now, but not as urgently as an unanswered customer. One database, both
+  // stores (2026-12-04): Pagedangan's DP holds run out in this same pass.
   const expiry = await pass(
     logger,
     "expire",
@@ -354,20 +350,6 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
       }),
     { expired: 0, released: 0 },
   );
-  for (const other of deps.otherStores ?? []) {
-    await pass(
-      logger,
-      "expire-other-store",
-      () =>
-        expireDpHoldsIn({
-          db: other,
-          logger,
-          agentStaffId: config.agentStaffId,
-          maxPerTick: config.maxExpiriesPerTick,
-        }),
-      { expired: 0, released: 0 },
-    );
-  }
 
   // The chatbot audit (2026-11-18): only between 01:00 and 05:00 WIB, or at
   // once when somebody pressed "Run the review now" on /audit, a couple of

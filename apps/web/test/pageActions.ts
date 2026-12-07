@@ -15,6 +15,20 @@ export function pressPageAction(name: RegExp | string) {
     fireEvent.click(found[0]!);
     return;
   }
+  /*
+   * Nothing on the page at all is not a missing action. It is what every test
+   * after a TIMED-OUT one in the same file sees (2026-12-07): the timed-out
+   * test's async work is still pending, and from then on each render commits
+   * nothing. Fifty "More actions not found" failures were one load timeout,
+   * so say so and point at the first failure of the file.
+   */
+  if (document.body.querySelector("[class], button, input") === null) {
+    throw new Error(
+      `No page action named ${String(name)}: the page rendered nothing. ` +
+        "An earlier test in this file most likely timed out (load) — look " +
+        "at the file's first failure, or re-run the file alone.",
+    );
+  }
   // Compact: open the sheet, then press the row inside it.
   fireEvent.click(screen.getByRole("button", { name: "More actions" }));
   const sheet = screen

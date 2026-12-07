@@ -26,6 +26,7 @@ import { Router, type RequestHandler } from "express";
 import type { PrismaClient } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
 import { ApiError } from "../errors.js";
+import { storeOfRequest } from "../auth/middleware.js";
 import { callGateway } from "../gatewayClient.js";
 
 export type GatewayHealth = "OK" | "UNREACHABLE" | "NOT_CONFIGURED";
@@ -34,7 +35,8 @@ export interface WhatsAppRouterDeps {
   readonly db: PrismaClient;
   readonly logger: Logger;
   readonly gateway: { readonly url: string; readonly secret: string } | null;
-  readonly requireOwner: RequestHandler;
+  /** Superadmin-only, the whole router (2026-12-04). */
+  readonly requireSuperadmin: RequestHandler;
   /** A test's fake gateway answers through this. */
   readonly fetchImpl?: typeof fetch;
 }
@@ -56,7 +58,7 @@ const notRunning = (configured: boolean) =>
 export function whatsappRouter(deps: WhatsAppRouterDeps): Router {
   const { db, logger, gateway } = deps;
   const router = Router();
-  router.use(deps.requireOwner);
+  router.use(deps.requireSuperadmin);
 
   const call = (method: "GET" | "POST", path: string) =>
     callGateway({
@@ -90,6 +92,7 @@ export function whatsappRouter(deps: WhatsAppRouterDeps): Router {
   ) => {
     await db.auditLog.create({
       data: {
+        storeId: storeOfRequest(req),
         at: new Date(),
         staffId: req.staff?.id ?? null,
         entity: "WhatsApp",

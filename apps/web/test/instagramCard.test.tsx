@@ -62,7 +62,7 @@ vi.mock("../src/lib/instagramApi.js", async (original) => ({
   ) => saveSettings(b),
 }));
 
-let role = "OWNER";
+let role = "SUPERADMIN";
 vi.mock("../src/lib/session.js", async (original) => ({
   ...(await original<typeof import("../src/lib/session.js")>()),
   useSession: () => ({ data: { role } }),
@@ -95,7 +95,7 @@ function drawCard() {
 }
 
 beforeEach(() => {
-  role = "OWNER";
+  role = "SUPERADMIN";
   getConnection.mockClear();
   getSettings.mockClear();
   saveSettings.mockClear();
@@ -191,7 +191,7 @@ describe("on the Settings tab", () => {
   });
 
   it("is hidden from staff", async () => {
-    role = "STAFF";
+    role = "ADMIN";
     render(
       <AntdApp>
         <BotSettings />

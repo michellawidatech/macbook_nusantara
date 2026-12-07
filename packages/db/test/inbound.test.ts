@@ -64,6 +64,7 @@ beforeEach(async () => {
 const receive = (serial: string) =>
   db.$transaction((tx) =>
     receiveUnit(tx, {
+      store: "main",
       serial,
       skuId,
       buy: 10_000_000n,
@@ -78,7 +79,7 @@ describe("receiveUnit", () => {
     await receive("SC02AA001AAA");
 
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA001AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA001AAA" } },
       select: {
         status: true,
         locationId: true,
@@ -120,6 +121,7 @@ describe("acceptUnits", () => {
 
     await db.$transaction((tx) =>
       acceptUnits(tx, {
+        store: "main",
         units: [
           {
             serial: "SC02AA004AAA",
@@ -133,7 +135,7 @@ describe("acceptUnits", () => {
     );
 
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA004AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA004AAA" } },
       select: { status: true, grade: true, description: true },
     });
     expect(unit.status).toBe("TERSEDIA");
@@ -155,12 +157,13 @@ describe("acceptUnits", () => {
     await receive("SC02AA005AAA");
     await db.$transaction((tx) =>
       acceptUnits(tx, {
+        store: "main",
         units: [{ serial: "SC02AA005AAA", grade: "NEW" }],
         staffId: SYSTEM_STAFF_ID,
       }),
     );
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA005AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA005AAA" } },
       select: { status: true, grade: true, description: true },
     });
     // "New needs neither" — there is nothing to inspect in an unopened box.
@@ -176,6 +179,7 @@ describe("acceptUnits", () => {
     await expect(
       db.$transaction((tx) =>
         acceptUnits(tx, {
+          store: "main",
           units: [
             { serial: "SC02AA006AAA", grade: "A", description: "mulus" },
             // Never received, so appendUnitEvent cannot find it.
@@ -189,7 +193,7 @@ describe("acceptUnits", () => {
     // The good one must NOT have been accepted: a half-accepted invoice leaves
     // the operator working out which rows went through by reading the grid.
     const unit = await db.unit.findUniqueOrThrow({
-      where: { serial: "SC02AA006AAA" },
+      where: { storeId_serial: { storeId: "main", serial: "SC02AA006AAA" } },
       select: { status: true },
     });
     expect(unit.status).toBe("QC");
@@ -201,6 +205,7 @@ describe("the owner's complaint, as an assertion", () => {
     await receive("SC02AA008AAA");
     await db.$transaction((tx) =>
       acceptUnits(tx, {
+        store: "main",
         units: [{ serial: "SC02AA008AAA", grade: "A", description: "mulus" }],
         staffId: SYSTEM_STAFF_ID,
         refCode: "PO-0002",
@@ -208,13 +213,13 @@ describe("the owner's complaint, as an assertion", () => {
     );
 
     // searchUnits is what the tracker's picker calls...
-    const found = await searchUnits(db, { q: "SC02AA008" });
+    const found = await searchUnits(db, "main", { q: "SC02AA008" });
     expect(found.map((u) => u.serial)).toContain("SC02AA008AAA");
 
     // ...and unitTimeline is what it renders once you pick one.
     // Newest first — the order the screen reads in, so the machine's most
     // recent fact is the one at the top.
-    const timeline = await unitTimeline(db, "SC02AA008AAA");
+    const timeline = await unitTimeline(db, "main", "SC02AA008AAA");
     expect(timeline.unit.serial).toBe("SC02AA008AAA");
     expect(timeline.events.map((e) => e.type)).toEqual([
       "QC_SELESAI",
@@ -226,6 +231,7 @@ describe("the owner's complaint, as an assertion", () => {
     await receive("SC02AA009AAA");
     await db.$transaction((tx) =>
       acceptUnits(tx, {
+        store: "main",
         units: [{ serial: "SC02AA009AAA", grade: "A", description: "mulus" }],
         staffId: SYSTEM_STAFF_ID,
       }),

@@ -8,17 +8,17 @@
  * `.env` (01 §7).
  */
 
-import express, { type Express, Router } from "express";
+import express, { type Express, type RequestHandler, Router } from "express";
 import cookieParser from "cookie-parser";
-import { MAIN_STORE, type PrismaClient, type StoreKey } from "@nusantara/db";
+import { CHATBOT_STORE, type PrismaClient } from "@nusantara/db";
 import { type Logger, requestLogger } from "@nusantara/logging";
 import type { ApiConfig } from "./config.js";
 import { ApiError, errorHandler, notFoundHandler } from "./errors.js";
 import {
   requireAuth,
   requireAuditor,
-  requireOwner,
   requirePasswordChanged,
+  requireSuperadmin,
 } from "./auth/middleware.js";
 import { createLoginLimiter, type LoginLimiter } from "./auth/rateLimit.js";
 import { idempotency } from "./middleware/idempotency.js";
@@ -46,14 +46,11 @@ import type { AnthropicEnv } from "@nusantara/agent";
 const STORE_BODY_LIMIT = "25mb";
 
 export interface CreateAppDeps {
-  /** The main store's database: accounts, sessions, the chatbot, and Gading Serpong's own data. */
-  readonly db: PrismaClient;
   /**
-   * Every store's database (2026-12-04), `main` included. Defaults to
-   * `{ main: db }` — one store, as before. Every store in `config.stores`
-   * must have one here.
+   * The one database (2026-12-04): accounts, sessions, the chatbot, and
+   * both stores' rows — the session's store (`req.store`) picks which.
    */
-  readonly stores?: Partial<Record<StoreKey, PrismaClient>>;
+  readonly db: PrismaClient;
   readonly config: ApiConfig;
   readonly logger: Logger;
   /** Injectable so a test can drive the limiter's clock. */
@@ -139,97 +136,6 @@ export function createApp(deps: CreateAppDeps): Express {
   // endpoint, not merely available to them).
   const idempotent = idempotency({ db, ttlMs: config.idempotencyTtlMs });
 
-  const storeDbs: Partial<Record<StoreKey, PrismaClient>> = deps.stores ?? {
-    main: db,
-  };
-
-  /**
-   * The business routers of one store, around its database. The chatbot's
-   * routers exist only for the main store (Gading Serpong); asked for on the
-   * other, they answer 404 like any unknown path.
-   */
-  function storeRouters(key: StoreKey, sdb: PrismaClient): Router {
-    const r = Router();
-    // 08 §10: honoured by every mutating endpoint — per store, because the
-    // key is remembered in the store's own database.
-    r.use(
-      key === MAIN_STORE
-        ? idempotent
-        : idempotency({ db: sdb, ttlMs: config.idempotencyTtlMs }),
-    );
-    // 01 §2: one router per section, longer prefixes first.
-    r.use("/katalog", katalogRouter(sdb));
-    if (key === MAIN_STORE) {
-      r.use(
-        "/chat",
-        chatRouter({
-          db: sdb,
-          logger,
-          anthropic: deps.anthropic ?? {},
-          requireOwner: requireOwner(logger),
-        }),
-      );
-      r.use(
-        "/inbox",
-        inboxRouter(
-          sdb,
-          {
-            gateway: config.waGateway,
-            logger,
-            igHumanAgent: config.igHumanAgent,
-            chakra: config.chakra,
-          },
-          // Delete conversation (2026-10-27) is the owner's alone.
-          requireOwner(logger),
-        ),
-      );
-      // Longer prefix first: `/reservations/:id` would read "requests" as an id.
-      r.use(
-        "/reservations/requests",
-        reservationRequestsRouter({
-          db: sdb,
-          linkedDevice: config.waGateway !== null,
-        }),
-      );
-    }
-    r.use("/reservations", reservationsRouter(sdb));
-    r.use("/inbound", inboundRouter(sdb));
-    r.use("/store", storeRouter(sdb));
-    // Edit / delete approvals (2026-11-13): anybody files, an approver decides.
-    r.use("/change-requests", changeRequestsRouter(sdb));
-    r.use(
-      "/kontrol",
-      kontrolRouter({ db: sdb, requireOwner: requireOwner(logger) }),
-    );
-    if (key === MAIN_STORE) {
-      // The chatbot audit (2026-11-18), Widatech only (Staff.canViewAudit).
-      r.use(
-        "/audit",
-        auditRouter({ db: sdb, requireAuditor: requireAuditor(logger) }),
-      );
-      // The linked WhatsApp device (2026-10-22), owner-only inside the router.
-      r.use(
-        "/whatsapp",
-        whatsappRouter({
-          db: sdb,
-          logger,
-          gateway: config.waGateway,
-          requireOwner: requireOwner(logger),
-        }),
-      );
-      // Instagram comments and the owner's card (2026-11-16).
-      r.use(
-        "/instagram",
-        instagramRouter({
-          db: sdb,
-          requireOwner: requireOwner(logger),
-          igHumanAgent: config.igHumanAgent,
-        }),
-      );
-    }
-    return r;
-  }
-
   api.use("/auth", authRouter({ db, config, logger, limiter, idempotent }));
 
   // The chatbot worker's door into the POS (chatbot v2). Before requireAuth on
@@ -269,37 +175,106 @@ export function createApp(deps: CreateAppDeps): Express {
     next();
   });
 
-  // Accounts are the main store's whichever store the owner is in.
+  const superadmin = requireSuperadmin(logger);
+
+  /**
+   * The chatbot's routers exist only in the chatbot's store (Gading
+   * Serpong); asked for in the other, they answer 404 like any unknown path.
+   */
+  const chatbotStoreOnly: RequestHandler = (req, _res, next) => {
+    if (req.store !== CHATBOT_STORE) {
+      next(new ApiError(404, "TIDAK_DITEMUKAN", "Endpoint tidak ditemukan."));
+      return;
+    }
+    next();
+  };
+
+  // 08 §10: honoured by every mutating endpoint below. The key remembers the
+  // store it was used in.
+  api.use(idempotent);
+
+  // Accounts are global; who may manage them is the session store's role.
   api.use(
     "/staff",
-    idempotent,
     staffRouter({
       db,
-      stores: storeDbs,
       logger,
       limiter,
-      requireOwner: requireOwner(logger),
+      requireSuperadmin: superadmin,
     }),
   );
 
-  // Everything else belongs to the session's store: one set of routers per
-  // store, each around that store's database, and the session picks.
-  const perStore = new Map<StoreKey, Router>();
-  for (const key of config.stores) {
-    const storeDb = storeDbs[key];
-    if (storeDb === undefined) {
-      throw new Error(`No database client for store ${key}.`);
-    }
-    perStore.set(key, storeRouters(key, storeDb));
-  }
-  api.use((req, res, next) => {
-    const routers = perStore.get(req.store ?? MAIN_STORE);
-    if (routers === undefined) {
-      next(new ApiError(404, "TIDAK_DITEMUKAN", "Tidak ditemukan."));
-      return;
-    }
-    routers(req, res, next);
-  });
+  // Everything else reads and writes the session's store (`req.store`).
+  // 01 §2: one router per section, longer prefixes first.
+  api.use("/katalog", katalogRouter(db));
+  api.use(
+    "/chat",
+    chatbotStoreOnly,
+    chatRouter({
+      db,
+      logger,
+      anthropic: deps.anthropic ?? {},
+      requireSuperadmin: superadmin,
+    }),
+  );
+  api.use(
+    "/inbox",
+    chatbotStoreOnly,
+    inboxRouter(
+      db,
+      {
+        gateway: config.waGateway,
+        logger,
+        igHumanAgent: config.igHumanAgent,
+        chakra: config.chakra,
+      },
+      // Delete conversation (2026-10-27) is a superadmin's alone.
+      superadmin,
+    ),
+  );
+  // Longer prefix first: `/reservations/:id` would read "requests" as an id.
+  api.use(
+    "/reservations/requests",
+    chatbotStoreOnly,
+    reservationRequestsRouter({
+      db,
+      linkedDevice: config.waGateway !== null,
+    }),
+  );
+  api.use("/reservations", reservationsRouter(db));
+  api.use("/inbound", inboundRouter(db));
+  api.use("/store", storeRouter(db));
+  // Edit / delete approvals (2026-11-13): anybody files, an approver decides.
+  api.use("/change-requests", changeRequestsRouter(db));
+  // Activity: any account reads its store's; clearing is a superadmin's.
+  api.use("/kontrol", kontrolRouter({ db, requireSuperadmin: superadmin }));
+  // The chatbot audit (2026-11-18), Widatech only (Staff.canViewAudit).
+  api.use(
+    "/audit",
+    chatbotStoreOnly,
+    auditRouter({ db, requireAuditor: requireAuditor(logger) }),
+  );
+  // The linked WhatsApp device (2026-10-22), superadmin-only inside the router.
+  api.use(
+    "/whatsapp",
+    chatbotStoreOnly,
+    whatsappRouter({
+      db,
+      logger,
+      gateway: config.waGateway,
+      requireSuperadmin: superadmin,
+    }),
+  );
+  // Instagram comments and the owner's card (2026-11-16).
+  api.use(
+    "/instagram",
+    chatbotStoreOnly,
+    instagramRouter({
+      db,
+      requireSuperadmin: superadmin,
+      igHumanAgent: config.igHumanAgent,
+    }),
+  );
 
   app.use("/api", api);
   app.use(notFoundHandler);

@@ -5,24 +5,39 @@
  * hiding a button is a UX affordance, never a control."
  */
 
-import type { RequestHandler } from "express";
-import { storeOf, type PrismaClient, type StoreKey } from "@nusantara/db";
+import type { Request, RequestHandler } from "express";
+import {
+  accessOf,
+  homeStoreOf,
+  isStoreKey,
+  type PrismaClient,
+  type StoreAccess,
+  type StoreKey,
+  type StoreRole,
+} from "@nusantara/db";
 import { type Logger, setStaffId } from "@nusantara/logging";
 import type { ApiConfig } from "../config.js";
 import { ApiError, forbidden, unauthenticated } from "../errors.js";
 import { hashSessionToken } from "./credentials.js";
 
+/**
+ * Who is asking, in the store the session is in (one database, two stores,
+ * 2026-12-04). `role` and both switches are the account's `StaffStore` row
+ * for `req.store` — Finance and Approve are per store, per person.
+ */
 export interface AuthenticatedStaff {
   readonly id: string;
   readonly username: string;
   readonly name: string;
-  readonly role: "OWNER" | "STAFF";
+  /** SUPERADMIN: every store, Master settings, accounts. ADMIN: this store. */
+  readonly role: StoreRole;
   readonly canApprove: boolean;
-  /** May read the shop's money — Financial & Report (owner ask 2026-10-16). */
+  /** May read this store's money — Financial & Report (owner ask 2026-10-16). */
   readonly canViewFinance: boolean;
   /**
    * May open the chatbot audit (/audit, 2026-11-18 — Widatech only). Never
-   * in /api/staff: the owner can neither see nor change it.
+   * in /api/staff: the owner can neither see nor change it. Not per store:
+   * the chatbot is Gading Serpong's alone.
    */
   readonly canViewAudit: boolean;
   /**
@@ -30,20 +45,59 @@ export interface AuthenticatedStaff {
    * every business route away until it is false.
    */
   readonly mustChangePassword: boolean;
-  /** Where this account signs in to, and every store it may open (2026-12-04). */
-  readonly homeStore: string;
-  readonly stores: readonly string[];
-  /** May change who may open which store — Ersen and Widatech. */
-  readonly canManageStores: boolean;
+  /** Every store this account has a row in, in `STORES` order. */
+  readonly stores: readonly StoreKey[];
 }
 
 declare module "express-serve-static-core" {
   interface Request {
     staff?: AuthenticatedStaff;
     sessionId?: string;
-    /** The store this session is working in. Set by `requireAuth`. */
+    /** The store this session is working in. Always set by `requireAuth`. */
     store?: StoreKey;
   }
+}
+
+/**
+ * The store a signed-in request works in. `requireAuth` always sets it; a
+ * route reached without it was mounted wrong, and answers as unauthenticated
+ * rather than guessing a store.
+ */
+export function storeOfRequest(req: Request): StoreKey {
+  if (req.store === undefined) throw unauthenticated();
+  return req.store;
+}
+
+/**
+ * The account as it is in `store`, from its row there. `store` must be one
+ * of `access` — the callers have checked.
+ */
+export function staffIn(
+  account: {
+    readonly id: string;
+    readonly username: string;
+    readonly name: string;
+    readonly canViewAudit: boolean;
+    readonly mustChangePassword: boolean;
+  },
+  access: readonly StoreAccess[],
+  store: StoreKey,
+): AuthenticatedStaff {
+  const row = access.find((a) => a.store === store);
+  if (row === undefined) {
+    throw new Error(`Account ${account.id} has no row for store ${store}.`);
+  }
+  return {
+    id: account.id,
+    username: account.username,
+    name: account.name,
+    role: row.role,
+    canApprove: row.canApprove,
+    canViewFinance: row.canViewFinance,
+    canViewAudit: account.canViewAudit,
+    mustChangePassword: account.mustChangePassword,
+    stores: access.map((a) => a.store),
+  };
 }
 
 export interface AuthDeps {
@@ -51,12 +105,25 @@ export interface AuthDeps {
   readonly config: ApiConfig;
 }
 
+const storeMoved = (): ApiError =>
+  new ApiError(
+    409,
+    "TOKO_BERUBAH",
+    "Akses toko akun ini berubah. Muat ulang halaman.",
+  );
+
 /**
  * Resolve the cookie to a live session, or reject.
  *
  * A session is live only if it has not been revoked, has not passed its
  * absolute expiry, and belongs to a staff row that is still active — a
  * deactivated account loses its existing sessions immediately, not at expiry.
+ *
+ * And only in a store the account still has (2026-12-04). Read per request
+ * from `StaffStore`, so a store taken away while somebody is signed in to it
+ * serves them nothing more: the session is moved to the account's home store
+ * and the request answers 409 `TOKO_BERUBAH` (the web app reloads); an
+ * account left with no store at all is signed out.
  */
 export function requireAuth({ db, config }: AuthDeps): RequestHandler {
   return (req, _res, next) => {
@@ -82,15 +149,9 @@ export function requireAuth({ db, config }: AuthDeps): RequestHandler {
                 id: true,
                 username: true,
                 name: true,
-                role: true,
-                canApprove: true,
-                canViewFinance: true,
                 canViewAudit: true,
                 active: true,
                 mustChangePassword: true,
-                homeStore: true,
-                stores: true,
-                canManageStores: true,
               },
             },
           },
@@ -100,32 +161,36 @@ export function requireAuth({ db, config }: AuthDeps): RequestHandler {
           session === null ||
           session.revokedAt !== null ||
           session.expiresAt <= new Date() ||
-          !session.staff.active ||
-          // A session on a store this server no longer serves, or that the
-          // account may no longer open, is over.
-          !config.stores.includes(session.store as StoreKey) ||
-          storeOf(session.store) === undefined ||
-          !session.staff.stores.includes(session.store)
+          !session.staff.active
         ) {
           next(unauthenticated());
           return;
         }
 
-        req.staff = {
-          id: session.staff.id,
-          username: session.staff.username,
-          name: session.staff.name,
-          role: session.staff.role,
-          canApprove: session.staff.canApprove,
-          canViewFinance: session.staff.canViewFinance,
-          canViewAudit: session.staff.canViewAudit,
-          mustChangePassword: session.staff.mustChangePassword,
-          homeStore: session.staff.homeStore,
-          stores: session.staff.stores,
-          canManageStores: session.staff.canManageStores,
-        };
+        const access = await accessOf(db, session.staff.id);
+        const home = homeStoreOf(access);
+        if (home === undefined) {
+          // No store left anywhere: the session is over, not merely refused.
+          await db.staffSession.updateMany({
+            where: { id: session.id, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+          next(unauthenticated());
+          return;
+        }
+        const here = session.store;
+        if (!isStoreKey(here) || !access.some((a) => a.store === here)) {
+          await db.staffSession.update({
+            where: { id: session.id },
+            data: { store: home },
+          });
+          next(storeMoved());
+          return;
+        }
+
+        req.staff = staffIn(session.staff, access, here);
         req.sessionId = session.id;
-        req.store = session.store as StoreKey;
+        req.store = here;
 
         // From here every log line in this request carries sid (05 §2).
         setStaffId(session.staff.id);
@@ -166,25 +231,28 @@ export function requirePasswordChanged(): RequestHandler {
 }
 
 /**
- * Owner-only. §9 lists what this guards: price approval, discounts, staff
- * management, reports, opname posting, credential settings, data export.
+ * Superadmin-only (2026-12-04): Master settings, every account, the chatbot,
+ * WhatsApp and Instagram settings, clearing Activity. Replaces the old
+ * owner-only guard; the role is the session's store's row, so an admin of
+ * this store is refused whatever they may be elsewhere.
  *
  * Every denial is logged with the staff id and the target, because "repeated
- * denials are the earliest signal of a compromised or curious account" (§9).
+ * denials are the earliest signal of a compromised or curious account" (08 §9).
  */
-export function requireOwner(logger: Logger): RequestHandler {
+export function requireSuperadmin(logger: Logger): RequestHandler {
   return (req, _res, next) => {
     if (req.staff === undefined) {
       next(unauthenticated());
       return;
     }
-    if (req.staff.role !== "OWNER") {
+    if (req.staff.role !== "SUPERADMIN") {
       logger.warn(
         {
           evt: "authz.denied",
           ctx: {
             staffId: req.staff.id,
             role: req.staff.role,
+            store: req.store,
             target: req.originalUrl,
           },
         },

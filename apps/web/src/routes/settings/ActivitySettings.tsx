@@ -38,7 +38,7 @@ import {
   type ActivityAction,
   type ActivityEntry,
 } from "../../lib/activityApi.js";
-import { useStaffAccounts } from "../../lib/staffApi.js";
+import { useStoreAccounts } from "../../lib/staffApi.js";
 import { fmtDateTime, fmtNone, fmtRp } from "../../lib/format.js";
 import { customerLabel } from "../../lib/customers.js";
 import { useDb } from "../../mock/store.js";
@@ -142,7 +142,7 @@ function nameOf(db: MockDb, e: ActivityEntry): string {
   }
 }
 
-export function ActivitySettings() {
+export function ActivitySettings({ canClear }: { canClear: boolean }) {
   const { t } = useTranslation();
   const db = useDb();
   const [page, setPage] = useState(1);
@@ -151,7 +151,7 @@ export function ActivitySettings() {
   const [entity, setEntity] = useState<string>();
   const [range, setRange] = useState<[Dayjs, Dayjs] | null>(null);
   const [q, setQ] = useState("");
-  const staff = useStaffAccounts();
+  const staff = useStoreAccounts();
   const { message } = App.useApp();
   const clear = useClearActivity();
   const [clearing, setClearing] = useState(false);
@@ -431,19 +431,22 @@ export function ActivitySettings() {
             )
           }
         />
-        {/* Owner-only by mount: the Activity tab is drawn for owners alone,
-            and DELETE /api/kontrol/audit refuses anybody else. */}
-        <Button
-          danger
-          icon={<DeleteOutlined />}
-          style={{ marginInlineStart: "auto" }}
-          onClick={() => {
-            setClearTyped("");
-            setClearing(true);
-          }}
-        >
-          {t("activity.clear", "Clear all activity")}
-        </Button>
+        {/* A superadmin's alone (2026-12-04): every account of the store
+            reads Activity, and DELETE /api/kontrol/audit refuses anybody but
+            a superadmin whatever this draws. */}
+        {canClear && (
+          <Button
+            danger
+            icon={<DeleteOutlined />}
+            style={{ marginInlineStart: "auto" }}
+            onClick={() => {
+              setClearTyped("");
+              setClearing(true);
+            }}
+          >
+            {t("activity.clear", "Clear all activity")}
+          </Button>
+        )}
       </Flex>
       {/*
        * Two layers, as a draft stock count's delete: the dialog, then typing
