@@ -77,9 +77,12 @@ import { isSaleLocked } from "../../lib/bookClose.js";
 import { resolveSerialQuery } from "../../lib/serialInput.js";
 import {
   billAfterReturns,
+  enteredPayments,
   isSettled,
+  owedDueAt,
   paymentsOf,
   refundedOf,
+  withOwed,
   type SalePayment,
 } from "../../lib/salePayments.js";
 import { diffPayments } from "../../lib/paymentEdits.js";
@@ -550,6 +553,65 @@ export function EditTransactionModal({
     .reduce((n, p) => n + p.amount, 0);
   const shopOwes = gross ? Math.max(0, tradePaidNow + settledMoney - bill) : 0;
 
+  /*
+   * Money above the bill (owner report 2026-12-07, SI-2026/12-000020): a
+   * price typo corrected from Rp 17,5 jt to 16,5 jt left the transfer at
+   * 17,5 jt, so the sale read "17.500.000 of 16.500.000" and Cash Flow kept
+   * the 17,5 jt. An agreed price correction corrects the money too, so Save
+   * refuses while the settled money (less what was handed back) is above
+   * what it has to cover.
+   *
+   * Only what THIS edit adds: a sale already above its bill when the dialog
+   * opened — an exchange whose replacement cost less, where the shop keeps
+   * the difference (lib/returns.ts) — is not the edit's to correct. A gross
+   * trade-in sale is left to `shopOwes`: what is above its bill is owed back
+   * as a payout, which this dialog records.
+   */
+  const refunded = order === null ? 0 : refundedOf(order);
+  const overOpened =
+    order === null
+      ? 0
+      : Math.max(
+          0,
+          paymentsOf(order)
+            .filter((p) => !isTradeInPayment(p) && p.state === "SETTLED")
+            .reduce((n, p) => n + p.amount, 0) -
+            refunded -
+            billAfterReturns(order),
+        );
+  const overpaid = gross
+    ? 0
+    : Math.max(0, settledMoney - refunded - moneyBill - overOpened);
+  const overText = t(
+    "editSale.overpaid",
+    "Payments ({{paid}}) are more than the bill ({{bill}}). Correct the payment amount — or, if the customer got money back, record it as a refund.",
+    { paid: fmtRp(settledMoney - refunded), bill: fmtRp(moneyBill) },
+  );
+  /** The one settled payment a press can lower by the excess, if there is one. */
+  const settledParts = payments.filter((p) => p.state === "SETTLED");
+  const onlyPart =
+    overpaid > 0 &&
+    settledParts.length === 1 &&
+    settledParts[0]!.reservationId === undefined &&
+    settledParts[0]!.amount - overpaid >= 0
+      ? settledParts[0]!
+      : undefined;
+  const fixPayment = () => {
+    if (order === null || onlyPart === undefined) return;
+    setPayments(
+      withOwed(
+        order.id,
+        moneyBill,
+        enteredPayments(
+          payments.map((p) =>
+            p.id === onlyPart.id ? { ...p, amount: p.amount - overpaid } : p,
+          ),
+        ),
+        owedDueAt(payments),
+      ),
+    );
+  };
+
   const save = () => {
     if (order === null) return;
     if (requestMode && requestNote.trim() === "") {
@@ -566,6 +628,10 @@ export function EditTransactionModal({
           "The book is closed over this date. Reopen it on Transaction History first.",
         ),
       );
+      return;
+    }
+    if (overpaid > 0) {
+      message.error(overText);
       return;
     }
     // A unit row with its product picked and no serial used to be dropped on
@@ -1574,6 +1640,25 @@ export function EditTransactionModal({
         onDeductionsChange={setDeductionsOf}
         canDeduct={(id) => uploadedPayouts.has(id)}
       />
+      {overpaid > 0 && (
+        <Flex
+          vertical
+          align="flex-start"
+          gap={SPACE.xs}
+          style={{ marginTop: SPACE.sm }}
+        >
+          <Typography.Text type="warning" style={{ fontSize: TYPE.sm }}>
+            {overText}
+          </Typography.Text>
+          {onlyPart !== undefined && (
+            <Button size="small" onClick={fixPayment}>
+              {t("editSale.setPayment", "Set payment to {{amount}}", {
+                amount: fmtRp(onlyPart.amount - overpaid),
+              })}
+            </Button>
+          )}
+        </Flex>
+      )}
 
       {requestMode && (
         <Form layout="vertical" style={{ marginTop: SPACE.md }}>

@@ -5340,6 +5340,9 @@ export const id: Record<string, string> = {
   "editSale.payouts": "Dibayar ke pelanggan",
   "editSale.removePayout": "Hapus pembayaran",
   "editSale.removeTradeIn": "Hapus tukar tambah {{label}}",
+  "editSale.overpaid":
+    "Pembayaran ({{paid}}) lebih dari tagihan ({{bill}}). Perbaiki jumlah pembayarannya — atau, jika uangnya sudah dikembalikan ke pelanggan, catat sebagai refund.",
+  "editSale.setPayment": "Ubah pembayaran menjadi {{amount}}",
   "editSale.shopOwes":
     "Toko masih berutang {{amount}} ke pelanggan — catat di atas.",
   "editSale.tradeInLegacy":
