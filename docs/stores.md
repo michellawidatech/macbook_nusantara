@@ -133,6 +133,9 @@ what it does, for reading along or doing one by hand.
    (step 7 installs it). `nusantara_pos_store2` is NOT migrated: the move reads
    it as it stopped, at `20261204120000_stores`. Gading Serpong behaves as
    before; Pagedangan is empty in the app until step 5.
+   **The way back after this step is restoring the `predeploy` dump, not
+   `rollback`**: the old release cannot hold a new customer once
+   `Customer_phone_key` is per store, and its salesperson picker is empty.
 3. **Check the accounts** —
    `ssh mac@nusantara-mini 'sudo -u _nusantara /opt/nusantara/current/ops/run staff --list'`
    → ersen and widatech `main`/`store2` SUPERADMIN, finance and approve on;
@@ -179,7 +182,8 @@ what it does, for reading along or doing one by hand.
    the move has put a Pagedangan warehouse into `nusantara_pos_prod`; it is
    safe to run twice. `common.env` and `pgpass` are kept as they were beside
    themselves (`.pre-retire-store2`).
-8. **Smoke test** — Ersen: Gading Serpong's stock unchanged; switch to
+8. **Smoke test** — everyone hard-reloads (or signs in again) first, so no tab keeps
+   the old database's copy. Ersen: Gading Serpong's stock unchanged; switch to
    Pagedangan: 417 units across its 19 stocked variants, invoice
    `PI-PGD-2026/12-000006`, the Master group visible. Yopi: lands in
    Pagedangan, the Store group only, Financial & Report for Pagedangan only,
