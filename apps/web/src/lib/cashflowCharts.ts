@@ -7,12 +7,21 @@
  * Left out of both: money moved between the shop's own pots (`TRANSFER`,
  * either way — counting it would show a cash ↔ bank move as income AND
  * expense), a withdrawal from a marketplace's seller balance (2026-11-13:
- * the sale it came from is already the income), and a row that never passed
+ * the sale it came from is already the income), money that is neither
+ * revenue nor an expense (2026-12-07: an old-system debt settled, the owner's
+ * capital in or out — `NOT_INCOME_OR_EXPENSE`), and a row that never passed
  * through the shop's cash or bank (`inBalance` false).
  *
  * Pure — the page decides which rows (cash basis or accrual) come in.
  */
 import { isWithdrawalReason } from "./marketplacePot.js";
+
+/**
+ * Categories that move a balance but are no business income or expense,
+ * whichever way the money went. `TRANSFER` is the shop's own pots; the rest
+ * are the `outsidePnl` categories of `mock/seed.ts` (owner 2026-12-07).
+ */
+const NOT_INCOME_OR_EXPENSE = new Set(["TRANSFER", "SISTEM_LAMA", "MODAL"]);
 
 /** What a chart needs of one of the page's rows. */
 export interface FlowRow {
@@ -25,7 +34,7 @@ export interface FlowRow {
 
 const counts = (r: FlowRow) =>
   r.inBalance &&
-  r.category !== "TRANSFER" &&
+  !NOT_INCOME_OR_EXPENSE.has(r.category) &&
   !(r.direction === "INCOME" && isWithdrawalReason(r.category));
 
 /** One month of the trend. */

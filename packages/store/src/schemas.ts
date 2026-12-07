@@ -147,6 +147,10 @@ export const EXPENSE_KINDS = [
   // Buying a customer's unit (2026-10-31): a trade-in's payout, or a purchase
   // from a customer with no sale. The unit is stock at that cost.
   "TUKAR_TAMBAH",
+  // Money out that is not an expense (owner 2026-12-07): an old-system
+  // (B2Soft) debt paid off, and the owner taking money out. Outside P&L.
+  "SISTEM_LAMA",
+  "MODAL",
 ] as const;
 export const INCOME_REASONS = [
   "SALES",
@@ -160,6 +164,10 @@ export const INCOME_REASONS = [
   // (2026-11-13). Not revenue — the sale was — only a move between pots.
   "PENARIKAN_SHOPEE",
   "PENARIKAN_TOKOPEDIA",
+  // Money in that is not revenue (owner 2026-12-07): an old-system (B2Soft)
+  // receivable paid off, and the owner putting money in. Outside P&L.
+  "SISTEM_LAMA",
+  "MODAL",
 ] as const;
 export const PAYMENT_LOG_ACTIONS = ["ADDED", "AMENDED", "REMOVED"] as const;
 /**

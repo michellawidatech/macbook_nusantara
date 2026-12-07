@@ -396,6 +396,7 @@ export function AdjustmentPanel({
     readonly retired?: boolean;
     readonly needsTransaction?: boolean;
     readonly automatic?: boolean;
+    readonly outsidePnl?: boolean;
   }[] =
     direction === "INCOME"
       ? INCOME_REASONS
@@ -417,6 +418,13 @@ export function AdjustmentPanel({
   /** Does the picked category mean nothing without a receipt beside it? */
   const needsTransaction =
     categories.find((c) => c.value === reason)?.needsTransaction === true;
+  /**
+   * Money that moves a balance but is not profit (owner 2026-12-07): an
+   * old-system debt settled, the owner's capital in or out. Said under the
+   * picker, so nobody files it as interest or a mismatch to make it fit.
+   */
+  const outsidePnl =
+    categories.find((c) => c.value === reason)?.outsidePnl === true;
 
   /**
    * A withdrawal from a seller balance (2026-11-13): the channel it empties
@@ -648,6 +656,15 @@ export function AdjustmentPanel({
                 >
                   {t("adjust.whatGoesWhere", "What goes in each category?")}
                 </Button>
+              ) : direction === "INCOME" ? (
+                // Owner 2026-12-07: an old customer's payment for Macs was
+                // typed here as a mismatch. Units are bought and sold.
+                <span data-testid="units-not-here">
+                  {t(
+                    "adjust.unitsNotHere",
+                    "Payment for units belongs to a sale or a purchase invoice, not here.",
+                  )}
+                </span>
               ) : undefined
             }
           >
@@ -662,6 +679,18 @@ export function AdjustmentPanel({
               }}
             />
           </Form.Item>
+
+          {outsidePnl && (
+            <Typography.Paragraph
+              type="secondary"
+              data-testid="outside-pnl-hint"
+            >
+              {t(
+                "adjust.outsidePnl",
+                "Stays out of Profit & Loss: it moves the cash or bank balance, but it is not income or an expense.",
+              )}
+            </Typography.Paragraph>
+          )}
 
           {withdrawing !== undefined && sellerBalance !== undefined && (
             <Typography.Paragraph

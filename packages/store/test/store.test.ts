@@ -395,6 +395,31 @@ describe("service charges and supplier-return money (2026-10-26)", () => {
   });
 });
 
+describe("money outside Profit & Loss (owner 2026-12-07)", () => {
+  // An old-system (B2Soft) debt settled, and the owner's own capital in or
+  // out: real cash and bank movements, never income or expense.
+  it.each(["SISTEM_LAMA", "MODAL"])("carries %s both ways", (category) => {
+    const income = {
+      id: `inc-${category}`,
+      reason: category,
+      amount: 50_000_000,
+      date: "2026-12-07",
+      method: "TRANSFER",
+    };
+    expect(decodeRow("incomes", encodeRow("incomes", income))).toEqual(income);
+    const expense = {
+      id: `exp-${category}`,
+      kind: category,
+      amount: 20_000_000,
+      date: "2026-12-07",
+      method: "TUNAI",
+    };
+    expect(decodeRow("expenses", encodeRow("expenses", expense))).toEqual(
+      expense,
+    );
+  });
+});
+
 describe("a POS entry set aside on a month (owner-approved 2026-10-27)", () => {
   const month = (asides: Record<string, unknown>[]) => ({
     id: "rc-1",

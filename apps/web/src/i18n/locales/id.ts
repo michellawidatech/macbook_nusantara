@@ -6065,4 +6065,21 @@ export const id: Record<string, string> = {
   "audit.searchReplies": "Cari yang dikatakan pelanggan atau AI, atau nomor",
   "audit.noReplies": "AI tidak membalas apa pun di periode ini.",
   "audit.settings": "Pengaturan tinjauan",
+
+  // ── 2026-12-07: money that moves the cash or the bank but is not profit —
+  //    old-system debts and the owner's capital, on both sides. ──
+  "Old-system receivable / payable": "Piutang / hutang sistem lama",
+  "Owner capital / withdrawal": "Modal / prive pemilik",
+  "A customer paying off a debt from before this app (B2Soft). Not revenue — stays out of Profit & Loss.":
+    "Pelanggan melunasi utang dari sebelum aplikasi ini (B2Soft). Bukan pendapatan — tidak masuk Laba Rugi.",
+  "Paying off a debt from before this app (B2Soft). Not an expense — stays out of Profit & Loss.":
+    "Melunasi utang dari sebelum aplikasi ini (B2Soft). Bukan biaya — tidak masuk Laba Rugi.",
+  "The owner putting money into the business. Not revenue — stays out of Profit & Loss.":
+    "Pemilik menyetor modal ke usaha. Bukan pendapatan — tidak masuk Laba Rugi.",
+  "The owner taking money out of the business. Not an expense — stays out of Profit & Loss.":
+    "Pemilik mengambil uang dari usaha (prive). Bukan biaya — tidak masuk Laba Rugi.",
+  "adjust.outsidePnl":
+    "Tidak masuk Laba Rugi: mengubah saldo kas atau bank, tetapi bukan pendapatan atau biaya.",
+  "adjust.unitsNotHere":
+    "Pembayaran unit dicatat lewat penjualan atau faktur pembelian, bukan di sini.",
 };

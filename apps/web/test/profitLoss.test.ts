@@ -132,6 +132,51 @@ describe("profit & loss", () => {
     expect(r.netProfit).toBe(-4_046_500 + 5_000 - 20_000);
   });
 
+  it("leaves old-system debts and the owner's capital out of every line (2026-12-07)", () => {
+    // Owner: an old-system customer's payment for Macs was typed as a
+    // mismatch and an old-system receivable as interest, and P&L showed both
+    // as income. Units are bought and sold; these two categories are money
+    // moving, never profit.
+    const db = empty();
+    const day = "2030-01-20";
+    db.expenses.push({
+      id: "e-payroll",
+      kind: "PAYROLL",
+      amount: 3_000_000,
+      date: day,
+      method: "TUNAI",
+    } as MockDb["expenses"][number]);
+    db.incomes.push({
+      id: "i-bunga",
+      reason: "BUNGA",
+      amount: 5_000,
+      date: day,
+      method: "TRANSFER",
+    } as MockDb["incomes"][number]);
+    const before = profitLoss(db, MONTH);
+
+    for (const reason of ["SISTEM_LAMA", "MODAL"])
+      db.incomes.push({
+        id: `i-${reason}`,
+        reason: reason as never,
+        amount: 50_000_000,
+        date: day,
+        method: "TRANSFER",
+      } as MockDb["incomes"][number]);
+    for (const kind of ["SISTEM_LAMA", "MODAL"])
+      db.expenses.push({
+        id: `e-${kind}`,
+        kind: kind as never,
+        amount: 20_000_000,
+        date: day,
+        method: "TRANSFER",
+      } as MockDb["expenses"][number]);
+    const after = profitLoss(db, MONTH);
+
+    expect(after).toEqual(before);
+    expect(after.netProfit).toBe(-3_000_000 + 5_000);
+  });
+
   it("puts what a marketplace kept on the same line as a bank's fees (2026-10-30)", () => {
     const db = empty();
     const unit = db.units[0]!;
