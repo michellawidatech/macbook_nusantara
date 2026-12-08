@@ -421,10 +421,16 @@ export interface InvoiceModalProps extends Partial<InvoiceProps> {
   readonly onClose: () => void;
   /** Shown above the sheet right after a sale; omitted on a reprint. */
   readonly headline?: string;
+  /**
+   * The face it opens on (2026-12-08): the P&L page's Per invoice tab opens a
+   * sale on its "Profit & loss". Only a finance account ever sees that face;
+   * everybody else gets the faktur whatever is asked. Default: the faktur.
+   */
+  readonly initialView?: InvoiceView;
 }
 
 /** Which face of the sale the modal shows. */
-type InvoiceView = "faktur" | "pnl";
+export type InvoiceView = "faktur" | "pnl";
 
 /**
  * The preview, with the one button that matters.
@@ -450,13 +456,14 @@ export function InvoiceModal({
   open,
   onClose,
   headline,
+  initialView = "faktur",
 }: InvoiceModalProps) {
   const { t } = useTranslation();
   const finance = useStaff()?.canViewFinance === true;
-  const [view, setView] = useState<InvoiceView>("faktur");
-  // Every sale opens on its faktur.
+  const [view, setView] = useState<InvoiceView>(initialView);
+  // Every sale opens on its faktur — unless the caller asked for its P&L.
   const orderId = order?.id;
-  useEffect(() => setView("faktur"), [orderId, open]);
+  useEffect(() => setView(initialView), [orderId, open, initialView]);
   const showPnl = finance && view === "pnl";
   return (
     <Modal

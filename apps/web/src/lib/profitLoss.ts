@@ -121,7 +121,8 @@ export const OPERATING_KINDS = [
 /** The two categories no longer offered; listed only while something uses them. */
 const RETIRED = new Set(["PROFESSIONAL", "SOFTWARE"]);
 
-const within = (iso: string | undefined, p: Period): boolean => {
+/** Whether an instant, or a bare local day, falls in the period. */
+export const within = (iso: string | undefined, p: Period): boolean => {
   if (iso === undefined || iso === "") return false;
   // A bare date (an expense's `date`) is that LOCAL day.
   const t = /^\d{4}-\d{2}-\d{2}$/.test(iso)
@@ -143,7 +144,7 @@ class LineBuilder {
 }
 
 /** A sale's pieces, each with what it fetched and what it cost. */
-interface SoldPiece {
+export interface SoldPiece {
   readonly order: MockDb["orders"][number];
   readonly skuId: string;
   /** Serial, or empty for a counted product. */
@@ -183,7 +184,7 @@ function costAtFor(db: MockDb): (serial: string, at: string) => number {
  * fetched and cost, what a return took back, what a marketplace kept — so
  * the three cannot drift into three answers for the same sale.
  */
-interface SaleContext {
+export interface SaleContext {
   readonly db: MockDb;
   readonly unitOf: ReadonlyMap<string, MockDb["units"][number]>;
   /** What the unit cost at that moment (`costAtFor`). */
@@ -225,7 +226,7 @@ function groupBy<T>(
   return out;
 }
 
-function saleContext(db: MockDb): SaleContext {
+export function saleContext(db: MockDb): SaleContext {
   const unitOf = new Map(db.units.map((u) => [u.serial, u]));
   const skuName = skuNamer(db);
   return {
@@ -260,7 +261,7 @@ function saleContext(db: MockDb): SaleContext {
 }
 
 /** One sale's pieces: each unit, then each counted line. */
-function piecesOf(ctx: SaleContext, o: Order): SoldPiece[] {
+export function piecesOf(ctx: SaleContext, o: Order): SoldPiece[] {
   const out: SoldPiece[] = [];
   for (const s of o.serials) {
     const u = ctx.unitOf.get(s);
@@ -584,42 +585,15 @@ function stockWriteOffs(
   skuName: (skuId: string) => string,
 ): PnlLine {
   const b = new LineBuilder();
-  const bySerial = new Map<string, MockDb["events"]>();
-  for (const e of db.events) {
-    const list = bySerial.get(e.serial) ?? [];
-    list.push(e);
-    bySerial.set(e.serial, list);
-  }
+  for (const l of unitLosses(db, unitCost))
+    if (within(l.at, p))
+      b.add({
+        date: l.at,
+        ref: l.ref,
+        description: nameOfSerial(l.serial),
+        amount: l.amount,
+      });
   const isLoss = lossReasons(db);
-  const adjustmentOf = adjustmentOfEvent(db.adjustments);
-  const GONE = new Set(["HILANG", "KOREKSI_KELUAR"]);
-  for (const [serial, list] of bySerial) {
-    list.sort((a, b) => a.seq - b.seq);
-    // Whether the unit's current spell out of stock is a counted loss — read
-    // across every event, not just the period's, since a unit lost last
-    // month may be found in this one.
-    let counted = false;
-    for (let i = 0; i < list.length; i += 1) {
-      const e = list[i]!;
-      const before = i > 0 ? list[i - 1]!.toStatus : "";
-      const lost = GONE.has(e.toStatus) && !GONE.has(before);
-      const found = !GONE.has(e.toStatus) && GONE.has(before);
-      if (lost) {
-        const adj = adjustmentOf(e);
-        counted = adj === undefined || isLoss(adj.reasonId);
-      }
-      if (!lost && !found) continue;
-      const counts = counted;
-      if (found) counted = false;
-      if (counts && within(e.at, p))
-        b.add({
-          date: e.at,
-          ref: e.refCode ?? "",
-          description: nameOfSerial(serial),
-          amount: (lost ? 1 : -1) * unitCost(serial, e.at),
-        });
-    }
-  }
   for (const m of db.stockMoves) {
     if (!within(m.at, p)) continue;
     if (m.type !== "OPNAME" && m.type !== "KOREKSI") continue;
@@ -636,6 +610,64 @@ function stockWriteOffs(
     });
   }
   return b.line("stockAdjust");
+}
+
+/** A unit leaving stock as a counted loss (+), or found again (−), at cost. */
+export interface UnitLoss {
+  readonly serial: string;
+  readonly at: string;
+  readonly ref: string;
+  readonly amount: number;
+}
+
+/**
+ * Every counted loss of a unit and every find that gives one back, over all
+ * time — the units' half of `stockWriteOffs`, which takes the period's. One
+ * purchase invoice's P&L (2026-12-08) takes its own units' from here, so a
+ * loss reads the same on both.
+ */
+export function unitLosses(
+  db: MockDb,
+  unitCost: (serial: string, at: string) => number,
+): UnitLoss[] {
+  const out: UnitLoss[] = [];
+  const bySerial = new Map<string, MockDb["events"]>();
+  for (const e of db.events) {
+    const list = bySerial.get(e.serial) ?? [];
+    list.push(e);
+    bySerial.set(e.serial, list);
+  }
+  const isLoss = lossReasons(db);
+  const adjustmentOf = adjustmentOfEvent(db.adjustments);
+  const GONE = new Set(["HILANG", "KOREKSI_KELUAR"]);
+  for (const [serial, list] of bySerial) {
+    list.sort((a, b) => a.seq - b.seq);
+    // Whether the unit's current spell out of stock is a counted loss — read
+    // across every event, since a unit lost last month may be found in this
+    // one.
+    let counted = false;
+    for (let i = 0; i < list.length; i += 1) {
+      const e = list[i]!;
+      const before = i > 0 ? list[i - 1]!.toStatus : "";
+      const lost = GONE.has(e.toStatus) && !GONE.has(before);
+      const found = !GONE.has(e.toStatus) && GONE.has(before);
+      if (lost) {
+        const adj = adjustmentOf(e);
+        counted = adj === undefined || isLoss(adj.reasonId);
+      }
+      if (!lost && !found) continue;
+      const counts = counted;
+      if (found) counted = false;
+      if (counts)
+        out.push({
+          serial,
+          at: e.at,
+          ref: e.refCode ?? "",
+          amount: (lost ? 1 : -1) * unitCost(serial, e.at),
+        });
+    }
+  }
+  return out;
 }
 
 /** Whether a reason's stock-out is a real loss (`Reason.countsAsLoss`). */
@@ -712,6 +744,39 @@ export function monthlyProfitLoss(
   return out;
 }
 
+/** A piece and what it fetched once the sale's discount code is shared out. */
+export interface NetPiece {
+  readonly piece: SoldPiece;
+  /** Its share of the sale's discount code, split by price. */
+  readonly codeShare: number;
+  /** What it sold for, less `codeShare`. */
+  readonly revenue: number;
+}
+
+/**
+ * Each piece worth what it sold for less its share of its sale's discount
+ * code, the code split over the sale's pieces by price (owner ask
+ * 2026-10-23, Profit per unit). Pass every piece of a sale — the split is
+ * over the pieces given, grouped by sale. Profit per unit and one purchase
+ * invoice's P&L (`inboundProfitLoss`, 2026-12-08) both read a piece's
+ * revenue from here, so the two cannot split one code two ways.
+ */
+export function netOfCode(pieces: readonly SoldPiece[]): NetPiece[] {
+  const orderValue = new Map<string, number>();
+  for (const x of pieces)
+    orderValue.set(
+      x.order.id,
+      (orderValue.get(x.order.id) ?? 0) + x.price * x.qty,
+    );
+  return pieces.map((x) => {
+    const value = orderValue.get(x.order.id) ?? 0;
+    const gross = x.price * x.qty;
+    const codeShare =
+      value === 0 ? 0 : Math.round((x.order.discount * gross) / value);
+    return { piece: x, codeShare, revenue: gross - codeShare };
+  });
+}
+
 /** What one product made, per piece sold, in a period. */
 export interface UnitProfitRow {
   readonly skuId: string;
@@ -739,26 +804,15 @@ export function unitProfits(db: MockDb, p: Period): UnitProfitRow[] {
       .map((r) => r.serial),
   );
   const skuName = skuNamer(db);
-  const pieces = soldPieces(db, p);
-  const orderValue = new Map<string, number>();
-  for (const x of pieces)
-    orderValue.set(
-      x.order.id,
-      (orderValue.get(x.order.id) ?? 0) + x.price * x.qty,
-    );
   const rows = new Map<
     string,
     { sold: number; revenue: number; cost: number }
   >();
-  for (const x of pieces) {
+  for (const { piece: x, revenue } of netOfCode(soldPieces(db, p))) {
     if (x.serial !== "" && returned.has(x.serial)) continue;
-    const value = orderValue.get(x.order.id) ?? 0;
-    const gross = x.price * x.qty;
-    const share =
-      value === 0 ? 0 : Math.round((x.order.discount * gross) / value);
     const row = rows.get(x.skuId) ?? { sold: 0, revenue: 0, cost: 0 };
     row.sold += x.qty;
-    row.revenue += gross - share;
+    row.revenue += revenue;
     row.cost += x.cost;
     rows.set(x.skuId, row);
   }
@@ -794,6 +848,16 @@ export interface InvoiceProfitRow {
   readonly profit: number;
   /** `profit / revenue`, 0–1; 0 when the sale is worth nothing now. */
   readonly margin: number;
+  /**
+   * The costs naming this sale — its payout's marketplace fees, its courier,
+   * a compensation (`SaleProfitLoss.totalCosts`). For the Per invoice tab
+   * (2026-12-08); the Statement's Invoice profit column stays gross.
+   */
+  readonly costs: number;
+  /** `profit − costs`: the faktur P&L's net profit. */
+  readonly netProfit: number;
+  /** `netProfit / revenue`; 0 when the sale is worth nothing now. */
+  readonly netMargin: number;
 }
 
 /**
@@ -834,6 +898,9 @@ export function invoiceProfits(db: MockDb, p: Period): InvoiceProfitRow[] {
         cost: s.totalCogs,
         profit: s.grossProfit,
         margin: s.totalRevenue === 0 ? 0 : s.grossProfit / s.totalRevenue,
+        costs: s.totalCosts,
+        netProfit: s.netProfit,
+        netMargin: s.margin,
       };
     })
     .sort((a, b) => b.at.localeCompare(a.at));

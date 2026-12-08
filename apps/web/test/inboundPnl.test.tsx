@@ -1,0 +1,184 @@
+/**
+ * P&L per invoice and per inbound (owner ask 2026-12-08: *"have a tab to see
+ * the inbound and invoice in the PnL page, then in inbound, and then in sales
+ * transaction only"*): two tabs on Profit & Loss, and a P&L view on the
+ * purchase invoice's own page for finance accounts only.
+ */
+import { App as AntdApp } from "antd";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import dayjs from "dayjs";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { StaffContext } from "../src/hooks/useStaff.js";
+import type { Staff } from "../src/lib/session.js";
+import { getDb, mutate } from "../src/mock/store.js";
+import type { MockDb, Order } from "../src/mock/seed.js";
+import { ProfitLossPage } from "../src/routes/finance/ProfitLossPage.js";
+import { InboundDetailPage } from "../src/routes/inbound/InboundDetailPage.js";
+
+vi.setConfig({ testTimeout: 90_000 });
+
+const staff = (canViewFinance: boolean): Staff => ({
+  id: "s-1",
+  username: "dina",
+  name: "Dina",
+  role: "ADMIN",
+  canApprove: false,
+  canViewFinance,
+  mustChangePassword: false,
+});
+
+const SERIAL = "PNLUI0000001";
+const PO = "po-ui-pnl";
+const PO_CODE = "PI-UI-PNL-0001";
+const SALE_CODE = "SI-UI-PNL-0001";
+
+beforeAll(() => {
+  // A purchase of today and a sale of its machine today, so the month the
+  // page opens on always has both.
+  const db = getDb();
+  const sku = db.skus[0]!;
+  const supplier = db.suppliers[0]!;
+  const now = new Date().toISOString();
+  mutate((d) => {
+    d.pos.push({
+      id: PO,
+      code: PO_CODE,
+      supplierId: supplier.id,
+      invoice: "INV-UI-PNL",
+      date: dayjs().format("YYYY-MM-DD"),
+      locationId: "wh-1",
+      items: [
+        {
+          id: "poi-ui-pnl",
+          skuId: sku.id,
+          serial: SERIAL,
+          qty: 1,
+          unitCost: 5_000_000,
+        },
+      ],
+      payments: [],
+      fees: [],
+      discount: 0,
+      status: "RECEIVED",
+    } as MockDb["pos"][number]);
+    d.units.push({
+      serial: SERIAL,
+      skuId: sku.id,
+      status: "TERJUAL",
+      locationId: "wh-1",
+      buy: 5_000_000,
+      description: "",
+      poId: PO,
+    } as MockDb["units"][number]);
+    d.orders.push({
+      id: "o-ui-pnl",
+      code: SALE_CODE,
+      ts: now,
+      customerId: null,
+      serials: [SERIAL],
+      prices: { [SERIAL]: 6_000_000 },
+      discount: 0,
+      source: "OFFLINE",
+      payMethod: "TUNAI",
+      settled: true,
+      total: 6_000_000,
+    } as Order);
+  });
+});
+
+function page(who: Staff | null = staff(true)) {
+  return render(
+    <StaffContext.Provider value={who}>
+      <AntdApp>
+        <MemoryRouter>
+          <ProfitLossPage />
+        </MemoryRouter>
+      </AntdApp>
+    </StaffContext.Provider>,
+  );
+}
+
+/** The button carrying a code — by text, as a role query is slow here. */
+async function codeButton(code: string) {
+  const [text] = await screen.findAllByText(code);
+  return text!.closest("button")!;
+}
+
+describe("the P&L page's Per invoice tab", () => {
+  it("lists each sale and opens its faktur on its P&L", async () => {
+    page();
+    await userEvent.click(screen.getByRole("tab", { name: "Per invoice" }));
+    const button = await codeButton(SALE_CODE);
+    expect(button.getAttribute("aria-label")).toBe(
+      `Open the P&L of ${SALE_CODE}`,
+    );
+    await userEvent.click(button);
+    expect(await screen.findByTestId("sale-pnl")).toBeInTheDocument();
+  });
+});
+
+describe("the P&L page's Per inbound tab", () => {
+  it("lists each inbound and opens its P&L", async () => {
+    page();
+    await userEvent.click(screen.getByRole("tab", { name: "Per inbound" }));
+    // The rule the figures follow is said on the tab.
+    expect(
+      await screen.findByText(/Inbounds dated in this period/),
+    ).toBeInTheDocument();
+    const button = await codeButton(PO_CODE);
+    await userEvent.click(button);
+    const view = await screen.findByTestId("inbound-pnl");
+    expect(view.textContent).toContain(PO_CODE);
+    expect(view.textContent).toContain(SERIAL);
+    expect(view.textContent).toContain(SALE_CODE);
+  });
+});
+
+function detail(who: Staff | null, id = PO) {
+  return render(
+    <StaffContext.Provider value={who}>
+      <AntdApp>
+        <MemoryRouter initialEntries={[`/inbound/${id}`]}>
+          <Routes>
+            <Route path="/inbound/:poId" element={<InboundDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AntdApp>
+    </StaffContext.Provider>,
+  );
+}
+
+describe("the inbound page's P&L", () => {
+  it("shows a finance account the inbound's P&L", async () => {
+    detail(staff(true));
+    await userEvent.click(await screen.findByText("Profit & loss"));
+    const view = await screen.findByTestId("inbound-pnl");
+    const headline = within(view).getByTestId("inbound-pnl-headline");
+    expect(headline.textContent).toContain("Net realised profit");
+    expect(headline.textContent).toContain("Profit");
+    expect(headline.textContent).toContain("Earned back");
+    // Its sold unit, with the sale it went on.
+    expect(view.textContent).toContain(SERIAL);
+    expect(view.textContent).toContain(SALE_CODE);
+    // The purchase expands, as the faktur's statement does.
+    const bought = within(view).getByRole("button", { name: /Units bought/ });
+    expect(bought.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(bought);
+    expect(bought.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("is not there for an account without finance access", async () => {
+    detail(staff(false));
+    expect(await screen.findAllByText(PO_CODE)).not.toHaveLength(0);
+    expect(screen.queryByText("Profit & loss")).toBeNull();
+    expect(screen.queryByTestId("inbound-pnl")).toBeNull();
+  });
+
+  it("is not there outside the signed-in shell", async () => {
+    detail(null);
+    expect(await screen.findAllByText(PO_CODE)).not.toHaveLength(0);
+    expect(screen.queryByText("Profit & loss")).toBeNull();
+  });
+});

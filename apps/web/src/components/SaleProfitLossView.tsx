@@ -20,23 +20,18 @@
  * above it: net profit and the margin, said in words as well as by sign —
  * "Profit"/"Loss" — so it never rests on colour alone.
  */
-import { useId, useState } from "react";
 import { Alert, Flex, Typography, theme } from "antd";
-import { FallOutlined, RiseOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { fmtDate } from "../lib/format.js";
-import {
-  saleProfitLoss,
-  type PnlItem,
-  type PnlLine,
-} from "../lib/profitLoss.js";
+import { saleProfitLoss, type PnlLine } from "../lib/profitLoss.js";
 import type { MockDb, Order } from "../mock/seed.js";
 import { SPACE, TYPE } from "../theme/tokens";
 import {
   fmtPnl,
+  PnlLineRows,
+  ProfitLossWord,
   StatementRow,
   usePnlLineLabel,
-  type PnlRow,
 } from "./PnlStatement";
 
 export function SaleProfitLossView({
@@ -49,59 +44,24 @@ export function SaleProfitLossView({
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const lineLabel = usePnlLineLabel();
-  const ids = useId();
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const r = saleProfitLoss(db, order.id);
   if (r === undefined) return null;
 
-  const toggle = (key: string) =>
-    setOpen((was) => {
-      const next = new Set(was);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-
-  // A sale's statement is short: a line with nothing on it is left out,
-  // except the two every sale has.
-  const shown = (ls: readonly PnlLine[]) =>
-    ls.filter(
-      (l) => l.amount !== 0 || l.key === "sales" || l.key === "cogsSold",
-    );
-  const line = (l: PnlLine): PnlRow => ({
-    kind: "line",
-    key: l.key,
-    label: lineLabel(l.key),
-    amount: l.amount,
-    items: l.items,
-  });
   const border = token.colorBorderSecondary;
   const profit = r.netProfit >= 0;
   const margin = `${(r.margin * 100).toFixed(1)}%`;
 
-  const lineRows = (ls: readonly PnlLine[]) =>
-    shown(ls).map((l) => {
-      const row = line(l);
-      const listId = `${ids}-${l.key}`;
-      const expanded = open.has(l.key);
-      const canOpen = l.items.length > 0;
-      return (
-        <div key={l.key}>
-          <StatementRow
-            row={row}
-            border={border}
-            {...(canOpen
-              ? {
-                  expanded,
-                  onToggle: () => toggle(l.key),
-                  controls: listId,
-                }
-              : {})}
-          />
-          {canOpen && expanded && <ItemList id={listId} items={l.items} />}
-        </div>
-      );
-    });
+  // A sale's statement is short: a line with nothing on it is left out,
+  // except the two every sale has. Each line opens to what it was added up
+  // from (components/PnlStatement).
+  const lineRows = (ls: readonly PnlLine[]) => (
+    <PnlLineRows
+      lines={ls}
+      label={lineLabel}
+      border={border}
+      keep={["sales", "cogsSold"]}
+    />
+  );
 
   return (
     <Flex
@@ -131,21 +91,7 @@ export function SaleProfitLossView({
           >
             {fmtPnl(r.netProfit)}
           </span>
-          <span
-            style={{
-              fontWeight: 600,
-              // The darker shade of each: legible on the modal's surface,
-              // and the word and the arrow say it without the colour.
-              color: profit
-                ? token.colorSuccessTextActive
-                : token.colorErrorTextActive,
-            }}
-          >
-            {profit ? <RiseOutlined /> : <FallOutlined />}{" "}
-            {profit
-              ? t("invoicePnl.profit", "Profit")
-              : t("invoicePnl.loss", "Loss")}
-          </span>
+          <ProfitLossWord profit={profit} />
           <Typography.Text style={{ fontVariantNumeric: "tabular-nums" }}>
             {t("invoicePnl.margin", "Margin {{pct}}", { pct: margin })}
           </Typography.Text>
@@ -283,49 +229,5 @@ export function SaleProfitLossView({
         />
       </div>
     </Flex>
-  );
-}
-
-/** What a line was added up from, under it: each piece or fee and its amount. */
-function ItemList({
-  id,
-  items,
-}: {
-  readonly id: string;
-  readonly items: readonly PnlItem[];
-}) {
-  return (
-    <ul
-      id={id}
-      style={{
-        listStyle: "none",
-        margin: 0,
-        padding: `0 ${SPACE.sm}px ${SPACE.xs}px`,
-        paddingLeft: SPACE.sm + SPACE.md * 2,
-        fontSize: TYPE.sm,
-        lineHeight: 1.5,
-      }}
-    >
-      {items.map((i, n) => (
-        <li
-          key={`${i.ref}-${i.description}-${n}`}
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 180px",
-            gap: SPACE.sm,
-            paddingBlock: 2,
-          }}
-        >
-          <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-            {i.description || i.ref}
-          </Typography.Text>
-          <span
-            style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}
-          >
-            {fmtPnl(i.amount)}
-          </span>
-        </li>
-      ))}
-    </ul>
   );
 }
