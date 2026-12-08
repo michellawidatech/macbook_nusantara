@@ -103,6 +103,17 @@ body {
  * The sheet is then pulled to the page origin, since a modal is positioned
  * partway down a scrolled viewport and would otherwise print onto page three.
  */
+/*
+ * The faktur stays mounted behind a sale's P&L view (2026-12-08) so that
+ * Print still prints it; only the screen hides it. Print never sees this
+ * rule, so the sheet comes off the printer exactly as before.
+ */
+@media screen {
+  .invoice-screen-hidden {
+    display: none;
+  }
+}
+
 /* Only the print stylesheet below ever shows this. See `.label-print-only`. */
 .label-print-only {
   display: none;

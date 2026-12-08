@@ -5595,6 +5595,28 @@ export const id: Record<string, string> = {
   "transactions.exportShown": "Ekspor {{count}} yang tampil",
   "pnl.invoiceProfit": "Laba faktur",
   "pnl.openInvoice": "Buka invoice {{code}}",
+  // 2026-12-08: one sale's P&L on its faktur, for finance accounts only.
+  "invoicePnl.switch": "Faktur atau laba rugi",
+  "invoicePnl.viewFaktur": "Faktur",
+  "invoicePnl.viewPnl": "Laba rugi (P&L)",
+  "invoicePnl.title": "Laba rugi penjualan ini",
+  "invoicePnl.profit": "Untung",
+  "invoicePnl.loss": "Rugi",
+  "invoicePnl.margin": "Margin {{pct}}",
+  "invoicePnl.costMissing": "Modal belum ada — laba terlihat lebih besar",
+  "invoicePnl.costMissingHint":
+    "Barang berikut belum punya modal, jadi modalnya dihitung Rp 0:",
+  "invoicePnl.feesPending": "Potongan marketplace belum masuk",
+  "invoicePnl.feesPendingHint":
+    "Pencairannya belum diunggah, jadi potongan marketplace belum dikurangkan. Laba bersih akan turun setelah diunggah.",
+  "invoicePnl.returned":
+    "Penjualan ini diretur — baris retur di bawah membatalkannya.",
+  "invoicePnl.partlyReturned":
+    "Sebagian penjualan ini diretur — baris retur di bawah membatalkan bagian itu.",
+  "invoicePnl.costs": "Biaya penjualan ini",
+  "invoicePnl.noCosts":
+    "Tidak ada biaya atau potongan yang dicatat untuk penjualan ini.",
+  "invoicePnl.totalCosts": "Total biaya penjualan ini",
   // Part C, 2026-11-13: Add back in stock, staff reservations by product,
   // and Today.
   Today: "Hari Ini",

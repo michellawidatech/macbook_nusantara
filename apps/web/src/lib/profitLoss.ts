@@ -54,8 +54,9 @@
 import type { MockDb } from "../mock/seed.js";
 import { customerLabel } from "./customers.js";
 import { keptDps } from "./dp.js";
-import { billAfterReturns } from "./salePayments.js";
-import { returnedSerials } from "./saleStatus.js";
+import { isRecordedPayout, POT_CHANNELS } from "./marketplacePot.js";
+import { paymentsOf } from "./salePayments.js";
+import { saleReturnStatus, type SaleReturnStatus } from "./saleStatus.js";
 import { costIndex } from "./service.js";
 import { lineCost } from "./stock.js";
 import { adjustmentOfEvent } from "./stockHistory.js";
@@ -153,6 +154,10 @@ interface SoldPiece {
   readonly cost: number;
 }
 
+type Order = MockDb["orders"][number];
+type UnitEvent = MockDb["events"][number];
+type StockMove = MockDb["stockMoves"][number];
+
 /**
  * What a unit cost at a moment: today's cost with today's write-down put
  * back and the write-down as it stood then taken off (2026-11-24). Without
@@ -171,96 +176,261 @@ function costAtFor(db: MockDb): (serial: string, at: string) => number {
   };
 }
 
-function soldPieces(db: MockDb, p: Period): SoldPiece[] {
-  const costAt = costAtFor(db);
-  const unitOf = new Map(db.units.map((u) => [u.serial, u]));
-  const out: SoldPiece[] = [];
-  for (const o of db.orders) {
-    if (!within(o.ts, p)) continue;
-    for (const s of o.serials) {
-      const u = unitOf.get(s);
-      const price = o.prices[s] ?? 0;
-      out.push({
-        order: o,
-        skuId: u?.skuId ?? "",
-        serial: s,
-        qty: 1,
-        price,
-        list: o.listPrices?.[s] ?? price,
-        cost: u === undefined ? 0 : costAt(s, o.ts),
-      });
-    }
-    for (const l of o.lines ?? []) {
-      out.push({
-        order: o,
-        skuId: l.skuId,
-        serial: "",
-        qty: l.qty,
-        price: l.price,
-        list: l.listPrice ?? l.price,
-        cost: lineCost(db.stockMoves, l.id),
-      });
-    }
+/**
+ * Everything a sale's figures are read through, built once per report
+ * (2026-12-08). The period statement, Profit per invoice and one sale's own
+ * statement (`saleProfitLoss`) all take their pieces from here — what a piece
+ * fetched and cost, what a return took back, what a marketplace kept — so
+ * the three cannot drift into three answers for the same sale.
+ */
+interface SaleContext {
+  readonly db: MockDb;
+  readonly unitOf: ReadonlyMap<string, MockDb["units"][number]>;
+  /** What the unit cost at that moment (`costAtFor`). */
+  readonly costAt: (serial: string, at: string) => number;
+  readonly skuName: (skuId: string) => string;
+  readonly nameOfSerial: (serial: string) => string;
+  /** Return documents taken back since (`CANCELLED`): they put nothing back. */
+  readonly withdrawn: ReadonlySet<string>;
+  readonly orderById: ReadonlyMap<string, Order>;
+  /** Each serial's `RETUR_PELANGGAN` events. */
+  readonly backEvents: ReadonlyMap<string, readonly UnitEvent[]>;
+  /** When each serial was sold, every time it was (ms). */
+  readonly soldTimes: ReadonlyMap<string, readonly number[]>;
+  /** Counted pieces a customer brought back (`RETUR_PELANGGAN` moves). */
+  readonly countedBacks: readonly StockMove[];
+  readonly settlementsOf: ReadonlyMap<
+    string,
+    readonly MockDb["settlements"][number][]
+  >;
+  readonly expensesOf: ReadonlyMap<
+    string,
+    readonly MockDb["expenses"][number][]
+  >;
+}
+
+/** `xs` grouped by `key`, skipping an undefined key. */
+function groupBy<T>(
+  xs: readonly T[],
+  key: (x: T) => string | undefined,
+): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const x of xs) {
+    const k = key(x);
+    if (k === undefined) continue;
+    const list = out.get(k);
+    if (list === undefined) out.set(k, [x]);
+    else list.push(x);
   }
   return out;
 }
 
-/** Profit & Loss for one period. */
-export function profitLoss(db: MockDb, p: Period): ProfitLoss {
+function saleContext(db: MockDb): SaleContext {
   const unitOf = new Map(db.units.map((u) => [u.serial, u]));
-  /** What the unit cost at that moment (`costAtFor`). */
-  const unitCost = costAtFor(db);
   const skuName = skuNamer(db);
-  const nameOfSerial = (serial: string) =>
-    `${skuName(unitOf.get(serial)?.skuId ?? "")} · ${serial}`;
-  const pieceName = (x: SoldPiece) =>
-    x.serial !== "" ? nameOfSerial(x.serial) : `${skuName(x.skuId)} ×${x.qty}`;
+  return {
+    db,
+    unitOf,
+    costAt: costAtFor(db),
+    skuName,
+    nameOfSerial: (serial) =>
+      `${skuName(unitOf.get(serial)?.skuId ?? "")} · ${serial}`,
+    withdrawn: new Set(
+      db.returns.filter((r) => r.status === "CANCELLED").map((r) => r.code),
+    ),
+    orderById: new Map(db.orders.map((o) => [o.id, o])),
+    backEvents: groupBy(
+      db.events.filter((e) => e.type === "RETUR_PELANGGAN"),
+      (e) => e.serial,
+    ),
+    soldTimes: (() => {
+      const out = new Map<string, number[]>();
+      for (const o of db.orders)
+        for (const serial of o.serials) {
+          const list = out.get(serial) ?? [];
+          list.push(Date.parse(o.ts));
+          out.set(serial, list);
+        }
+      return out;
+    })(),
+    countedBacks: db.stockMoves.filter((m) => m.type === "RETUR_PELANGGAN"),
+    settlementsOf: groupBy(db.settlements, (s) => s.orderId),
+    expensesOf: groupBy(db.expenses, (e) => e.orderId),
+  };
+}
 
-  // ── Pendapatan ────────────────────────────────────────────────────────
-  const sales = new LineBuilder();
-  const outside = new LineBuilder();
-  const charges = new LineBuilder();
-  const discounts = new LineBuilder();
-  const returns = new LineBuilder();
-  const cogsSold = new LineBuilder();
-  const pieces = soldPieces(db, p);
+/** One sale's pieces: each unit, then each counted line. */
+function piecesOf(ctx: SaleContext, o: Order): SoldPiece[] {
+  const out: SoldPiece[] = [];
+  for (const s of o.serials) {
+    const u = ctx.unitOf.get(s);
+    const price = o.prices[s] ?? 0;
+    out.push({
+      order: o,
+      skuId: u?.skuId ?? "",
+      serial: s,
+      qty: 1,
+      price,
+      list: o.listPrices?.[s] ?? price,
+      cost: u === undefined ? 0 : ctx.costAt(s, o.ts),
+    });
+  }
+  for (const l of o.lines ?? [])
+    out.push({
+      order: o,
+      skuId: l.skuId,
+      serial: "",
+      qty: l.qty,
+      price: l.price,
+      list: l.listPrice ?? l.price,
+      cost: lineCost(ctx.db.stockMoves, l.id),
+    });
+  return out;
+}
+
+function soldPieces(db: MockDb, p: Period): SoldPiece[] {
+  const ctx = saleContext(db);
+  return db.orders
+    .filter((o) => within(o.ts, p))
+    .flatMap((o) => piecesOf(ctx, o));
+}
+
+const pieceName = (ctx: SaleContext, x: SoldPiece): string =>
+  x.serial !== ""
+    ? ctx.nameOfSerial(x.serial)
+    : `${ctx.skuName(x.skuId)} ×${x.qty}`;
+
+/** The lines a sale adds to when it is made. */
+interface SaleBuilders {
+  readonly sales: LineBuilder;
+  readonly charges: LineBuilder;
+  readonly discounts: LineBuilder;
+  readonly cogsSold: LineBuilder;
+}
+
+/**
+ * A sale's revenue and the cost of what it sold, on the day it was made:
+ * each piece at the shop's asking price (plus anything charged above it),
+ * what was knocked off that price and the discount code as Olsera's
+ * Potongan penjualan, the sale's charges, and what each piece cost.
+ */
+function addSale(ctx: SaleContext, o: Order, b: SaleBuilders): SoldPiece[] {
+  const pieces = piecesOf(ctx, o);
   for (const x of pieces) {
-    // The shop's asking price, plus anything charged above it; what was
-    // knocked off it is a discount, as Olsera's Potongan penjualan.
-    sales.add({
-      date: x.order.ts,
-      ref: x.order.code,
-      description: pieceName(x),
+    const description = pieceName(ctx, x);
+    b.sales.add({
+      date: o.ts,
+      ref: o.code,
+      description,
       amount: Math.max(x.list, x.price) * x.qty,
     });
-    discounts.add({
-      date: x.order.ts,
-      ref: x.order.code,
-      description: pieceName(x),
+    b.discounts.add({
+      date: o.ts,
+      ref: o.code,
+      description,
       amount: -Math.max(0, x.list - x.price) * x.qty,
     });
-    cogsSold.add({
-      date: x.order.ts,
-      ref: x.order.code,
-      description: pieceName(x),
-      amount: x.cost,
-    });
+    b.cogsSold.add({ date: o.ts, ref: o.code, description, amount: x.cost });
   }
+  b.discounts.add({
+    date: o.ts,
+    ref: o.code,
+    description:
+      ctx.db.discounts.find((d) => d.id === o.discountId)?.code ?? "",
+    amount: -o.discount,
+  });
+  b.charges.add({
+    date: o.ts,
+    ref: o.code,
+    description: o.extraNote ?? "",
+    amount: o.extra ?? 0,
+  });
+  return pieces;
+}
+
+/** What a return took off a sale's bill (its RETUR adjustment). */
+const returnItem = (
+  o: Order,
+  a: NonNullable<Order["adjustments"]>[number],
+): PnlItem => ({
+  date: a.at,
+  ref: a.code ?? o.code,
+  description: `${o.code} · ${a.reason}`,
+  amount: -a.amount,
+});
+
+/** A returned unit back into stock at what it cost — unless taken back since. */
+function unitBackItem(ctx: SaleContext, e: UnitEvent): PnlItem | undefined {
+  if (e.refCode !== undefined && ctx.withdrawn.has(e.refCode)) return undefined;
+  return {
+    date: e.at,
+    ref: e.refCode ?? "",
+    description: ctx.nameOfSerial(e.serial),
+    amount: -ctx.costAt(e.serial, e.at),
+  };
+}
+
+/** Returned counted pieces back into stock at what they cost going out. */
+const countedBackItem = (ctx: SaleContext, m: StockMove): PnlItem => ({
+  date: m.at,
+  ref: m.refCode ?? "",
+  description: `${ctx.skuName(m.skuId)} ×${m.qty}`,
+  amount: -m.qty * m.cost,
+});
+
+/** What a marketplace kept on a sale's itemised payouts. */
+function settlementFeeItems(ctx: SaleContext, o: Order): PnlItem[] {
+  const out: PnlItem[] = [];
+  for (const s of ctx.settlementsOf.get(o.id) ?? [])
+    for (const f of s.fees)
+      out.push({
+        date: o.ts,
+        ref: o.code,
+        description: `${s.channel} · ${f.label ?? f.kind}`,
+        amount: f.amount,
+      });
+  return out;
+}
+
+/** An expense as a line's item, named by the sale it is about. */
+const expenseItem = (
+  ctx: SaleContext,
+  e: MockDb["expenses"][number],
+): PnlItem => ({
+  date: e.date,
+  ref:
+    e.orderId === undefined ? "" : (ctx.orderById.get(e.orderId)?.code ?? ""),
+  description: [e.label, e.note].filter(Boolean).join(" · "),
+  amount: e.amount,
+});
+
+/**
+ * The expense kinds below the gross profit that the statement counts, and
+ * the line each is on — the operating costs, then the non-operating ones.
+ */
+const EXPENSE_LINES: readonly (readonly [kind: string, key: string])[] = [
+  ...OPERATING_KINDS.map((k) => [k, k] as const),
+  ["BUNGA", "interestOut"],
+  ["SELISIH", "mismatchOut"],
+  ["KOMPENSASI", "compensation"],
+];
+
+/** Profit & Loss for one period. */
+export function profitLoss(db: MockDb, p: Period): ProfitLoss {
+  const ctx = saleContext(db);
+  const { costAt: unitCost, nameOfSerial, skuName } = ctx;
+
+  // ── Pendapatan ────────────────────────────────────────────────────────
+  const sale: SaleBuilders = {
+    sales: new LineBuilder(),
+    charges: new LineBuilder(),
+    discounts: new LineBuilder(),
+    cogsSold: new LineBuilder(),
+  };
+  const outside = new LineBuilder();
+  const returns = new LineBuilder();
   const salesInPeriod = db.orders.filter((o) => within(o.ts, p));
-  for (const o of salesInPeriod) {
-    discounts.add({
-      date: o.ts,
-      ref: o.code,
-      description: db.discounts.find((d) => d.id === o.discountId)?.code ?? "",
-      amount: -o.discount,
-    });
-    charges.add({
-      date: o.ts,
-      ref: o.code,
-      description: o.extraNote ?? "",
-      amount: o.extra ?? 0,
-    });
-  }
+  for (const o of salesInPeriod) addSale(ctx, o, sale);
   // Takings this app did not ring up, entered by hand.
   for (const i of db.incomes)
     if (i.reason === "SALES" && within(i.date, p))
@@ -273,19 +443,13 @@ export function profitLoss(db: MockDb, p: Period): ProfitLoss {
   // Returns fall on their OWN date, whatever month the sale was in.
   for (const o of db.orders)
     for (const a of o.adjustments ?? [])
-      if (a.type === "RETUR" && within(a.at, p))
-        returns.add({
-          date: a.at,
-          ref: a.code ?? o.code,
-          description: `${o.code} · ${a.reason}`,
-          amount: -a.amount,
-        });
+      if (a.type === "RETUR" && within(a.at, p)) returns.add(returnItem(o, a));
 
   const revenue: PnlLine[] = [
-    sales.line("sales"),
+    sale.sales.line("sales"),
     outside.line("outsideSales"),
-    charges.line("charges"),
-    discounts.line("discounts"),
+    sale.charges.line("charges"),
+    sale.discounts.line("discounts"),
     returns.line("returns"),
   ];
   const totalRevenue = sum(revenue);
@@ -293,32 +457,17 @@ export function profitLoss(db: MockDb, p: Period): ProfitLoss {
   // ── Biaya pokok penjualan ─────────────────────────────────────────────
   // What came back goes back into stock at what it cost — unless the return
   // was taken back since, which put the unit back out.
-  const withdrawn = new Set(
-    db.returns.filter((r) => r.status === "CANCELLED").map((r) => r.code),
-  );
   const cogsBack = new LineBuilder();
   for (const e of db.events)
-    if (
-      e.type === "RETUR_PELANGGAN" &&
-      within(e.at, p) &&
-      !(e.refCode !== undefined && withdrawn.has(e.refCode))
-    )
-      cogsBack.add({
-        date: e.at,
-        ref: e.refCode ?? "",
-        description: nameOfSerial(e.serial),
-        amount: -unitCost(e.serial, e.at),
-      });
+    if (e.type === "RETUR_PELANGGAN" && within(e.at, p)) {
+      const item = unitBackItem(ctx, e);
+      if (item !== undefined) cogsBack.add(item);
+    }
   for (const m of db.stockMoves)
     if (m.type === "RETUR_PELANGGAN" && within(m.at, p))
-      cogsBack.add({
-        date: m.at,
-        ref: m.refCode ?? "",
-        description: `${skuName(m.skuId)} ×${m.qty}`,
-        amount: -m.qty * m.cost,
-      });
+      cogsBack.add(countedBackItem(ctx, m));
   const cogs: PnlLine[] = [
-    cogsSold.line("cogsSold"),
+    sale.cogsSold.line("cogsSold"),
     cogsBack.line("cogsReturned"),
   ];
   const totalCogs = sum(cogs);
@@ -329,29 +478,13 @@ export function profitLoss(db: MockDb, p: Period): ProfitLoss {
   // itemised the payout — an unitemised one is still inside the sale. Since
   // 2026-10-30 it is on the SAME line as a bank's fees (owner: "why have
   // double?"): both are what somebody kept on the way to the shop's account.
-  const saleOf = new Map(salesInPeriod.map((o) => [o.id, o]));
-  const marketplaceFees: PnlItem[] = [];
-  for (const s of db.settlements) {
-    const o = saleOf.get(s.orderId);
-    if (o === undefined) continue;
-    for (const f of s.fees)
-      marketplaceFees.push({
-        date: o.ts,
-        ref: o.code,
-        description: `${s.channel} · ${f.label ?? f.kind}`,
-        amount: f.amount,
-      });
-  }
+  const marketplaceFees = salesInPeriod.flatMap((o) =>
+    settlementFeeItems(ctx, o),
+  );
   const expenseLine = (kind: string): PnlLine => {
     const b = new LineBuilder();
     for (const e of db.expenses)
-      if (e.kind === kind && within(e.date, p))
-        b.add({
-          date: e.date,
-          ref: db.orders.find((o) => o.id === e.orderId)?.code ?? "",
-          description: [e.label, e.note].filter(Boolean).join(" · "),
-          amount: e.amount,
-        });
+      if (e.kind === kind && within(e.date, p)) b.add(expenseItem(ctx, e));
     if (kind === "BIAYA_ADMIN") for (const f of marketplaceFees) b.add(f);
     return b.line(kind);
   };
@@ -398,9 +531,11 @@ export function profitLoss(db: MockDb, p: Period): ProfitLoss {
     forfeited.line("dpForfeited"),
   ];
   const otherExpense: PnlLine[] = [
-    { ...expenseLine("BUNGA"), key: "interestOut" },
-    { ...expenseLine("SELISIH"), key: "mismatchOut" },
-    { ...expenseLine("KOMPENSASI"), key: "compensation" },
+    // Interest, a balance short, a customer's compensation.
+    ...EXPENSE_LINES.slice(OPERATING_KINDS.length).map(([kind, key]) => ({
+      ...expenseLine(kind),
+      key,
+    })),
     stockWriteOffs(db, p, unitCost, nameOfSerial, skuName),
     // Penurunan harga barang (2026-11-24): a held unit's value written down,
     // in the month it was lost. Its later sale costs the lowered figure.
@@ -652,7 +787,7 @@ export interface InvoiceProfitRow {
   readonly at: string;
   /** The customer's label, or "" for a walk-in. */
   readonly customer: string;
-  /** What the sale is worth now: its bill after returns (`billAfterReturns`). */
+  /** The sale's revenue on the statement, less what returns took off it. */
   readonly revenue: number;
   /** What the pieces still sold cost (`costOfUnit`, `lineCost`). */
   readonly cost: number;
@@ -663,47 +798,198 @@ export interface InvoiceProfitRow {
 
 /**
  * Profit per invoice, for the sales made in a period — the Statement's
- * Revenue less its Cost of units sold, one sale at a time.
+ * Revenue less its Cost of units sold, one sale at a time: each row is the
+ * gross profit of that sale's own statement (`saleProfitLoss`).
  *
- * Revenue is the bill: the goods at what they sold for, less the discount
- * code, plus the sale's charges — less what a return took off it (the RETUR
- * adjustments, `billAfterReturns`). Cost is what every piece cost, less the
- * pieces a customer brought back on THIS receipt (a unit sold, returned and
- * sold again costs the second sale, not the first). What a marketplace kept
- * stays an operating cost on the Statement and is not taken off here, as it
- * is not taken off the gross profit there.
+ * Revenue is the goods at what they sold for, less the discount code, plus
+ * the sale's charges — less what a return took off it (the RETUR
+ * adjustments). Cost is what every piece cost, less the pieces a customer
+ * brought back on THIS receipt (a unit sold, returned and sold again costs
+ * the second sale, not the first). What a marketplace kept stays an
+ * operating cost on the Statement and is not taken off here, as it is not
+ * taken off the gross profit there.
+ *
+ * ⚠️ 2026-12-08: built from the statement's own pieces rather than the bill
+ * (`billAfterReturns`). The two differ only on a sale from before the
+ * trade-in was recorded gross (2026-10-31), whose `total` had the trade-in
+ * netted off — which the statement never counted as a discount — and on a
+ * return that was taken back since, whose unit had stayed out of the cost
+ * while its bill came back. The column on the Statement now adds up to the
+ * Statement.
  */
 export function invoiceProfits(db: MockDb, p: Period): InvoiceProfitRow[] {
-  const costAt = costAtFor(db);
+  const ctx = saleContext(db);
   const customers = new Map(db.customers.map((c) => [c.id, c]));
-  const sales = db.orders.filter((o) => within(o.ts, p));
-  const back = returnedSerials(sales, db.events);
-  return sales
+  return db.orders
+    .filter((o) => within(o.ts, p))
     .map((o) => {
-      const returned = back.get(o.id);
-      let spent = 0;
-      for (const s of o.serials) {
-        if (returned?.has(s) === true) continue;
-        spent += costAt(s, o.ts);
-      }
-      for (const l of o.lines ?? []) {
-        const whole = lineCost(db.stockMoves, l.id);
-        const kept = Math.max(0, l.qty - (l.returnedQty ?? 0));
-        spent += l.qty === 0 ? 0 : Math.round((whole * kept) / l.qty);
-      }
-      const revenue = billAfterReturns(o);
-      const profit = revenue - spent;
+      const s = saleStatement(ctx, o);
       const who = o.customerId ? customers.get(o.customerId) : undefined;
       return {
         orderId: o.id,
         code: o.code,
         at: o.ts,
         customer: who ? customerLabel(who) : "",
-        revenue,
-        cost: spent,
-        profit,
-        margin: revenue === 0 ? 0 : profit / revenue,
+        revenue: s.totalRevenue,
+        cost: s.totalCogs,
+        profit: s.grossProfit,
+        margin: s.totalRevenue === 0 ? 0 : s.grossProfit / s.totalRevenue,
       };
     })
     .sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/**
+ * One sale's own Profit & Loss (owner ask 2026-12-08: *"add a feature to see
+ * the PnL per invoice"* — a full small statement for one sale, not just a
+ * profit figure; shown on the sale's faktur to finance accounts only).
+ */
+export interface SaleProfitLoss {
+  readonly orderId: string;
+  readonly code: string;
+  /** When it was sold, ISO. */
+  readonly at: string;
+  /** Sales at the asking price, charges, discounts, returns — in that order. */
+  readonly revenue: readonly PnlLine[];
+  readonly totalRevenue: number;
+  /** What the pieces cost, and what came back into stock. */
+  readonly cogs: readonly PnlLine[];
+  readonly totalCogs: number;
+  readonly grossProfit: number;
+  /**
+   * The costs tied to this sale, on the statement's lines: what a
+   * marketplace kept on its payout (BIAYA_ADMIN), and every expense naming
+   * it — the courier (ONGKIR), a customer's compensation, a bank's fee. Only
+   * the lines with something on them.
+   */
+  readonly costs: readonly PnlLine[];
+  readonly totalCosts: number;
+  readonly netProfit: number;
+  /** `netProfit / totalRevenue`; 0 when the sale is worth nothing now. */
+  readonly margin: number;
+  /** Pieces with no known cost: the profit is overstated by their cost. */
+  readonly missingCost: readonly PnlItem[];
+  /**
+   * Paid through a marketplace whose payout is not recorded yet, so what
+   * the marketplace keeps is not in `costs` (`isRecordedPayout`).
+   */
+  readonly feesPending: boolean;
+  readonly returned: SaleReturnStatus;
+}
+
+/** The statement of one sale (see `SaleProfitLoss`), or undefined. */
+export function saleProfitLoss(
+  db: MockDb,
+  orderId: string,
+): SaleProfitLoss | undefined {
+  const o = db.orders.find((x) => x.id === orderId);
+  return o === undefined ? undefined : saleStatement(saleContext(db), o);
+}
+
+/**
+ * The lines one sale adds, wherever in time they fall: the sale on its day
+ * (`addSale`, as the statement adds it), its returns on theirs, and the
+ * costs that name it. Summed over every month, the period statement
+ * attributes exactly these to the sale.
+ */
+function saleStatement(ctx: SaleContext, o: Order): SaleProfitLoss {
+  const { db } = ctx;
+  const sale: SaleBuilders = {
+    sales: new LineBuilder(),
+    charges: new LineBuilder(),
+    discounts: new LineBuilder(),
+    cogsSold: new LineBuilder(),
+  };
+  const pieces = addSale(ctx, o, sale);
+
+  const returns = new LineBuilder();
+  const returnCodes = new Set<string>();
+  for (const a of o.adjustments ?? [])
+    if (a.type === "RETUR") {
+      returns.add(returnItem(o, a));
+      if (a.code !== undefined) returnCodes.add(a.code);
+    }
+
+  // A unit is back from THIS sale when it came back after it and before it
+  // was sold again — the same unit can be on several receipts.
+  const soldAt = Date.parse(o.ts);
+  const back = new Set<string>();
+  const cogsBack = new LineBuilder();
+  for (const serial of o.serials) {
+    const resold = Math.min(
+      ...(ctx.soldTimes.get(serial) ?? []).filter((t) => t > soldAt),
+    );
+    for (const e of ctx.backEvents.get(serial) ?? []) {
+      const at = Date.parse(e.at);
+      if (at < soldAt || at >= resold) continue;
+      const item = unitBackItem(ctx, e);
+      if (item === undefined) continue;
+      cogsBack.add(item);
+      back.add(serial);
+    }
+  }
+  const lineIds = new Set((o.lines ?? []).map((l) => l.id));
+  for (const m of ctx.countedBacks)
+    if (
+      m.orderId === o.id ||
+      (m.orderLineId !== undefined && lineIds.has(m.orderLineId)) ||
+      (m.orderId === undefined &&
+        m.refCode !== undefined &&
+        returnCodes.has(m.refCode))
+    )
+      cogsBack.add(countedBackItem(ctx, m));
+
+  const revenue = [
+    sale.sales.line("sales"),
+    sale.charges.line("charges"),
+    sale.discounts.line("discounts"),
+    returns.line("returns"),
+  ];
+  const cogs = [sale.cogsSold.line("cogsSold"), cogsBack.line("cogsReturned")];
+  const totalRevenue = sum(revenue);
+  const totalCogs = sum(cogs);
+  const grossProfit = totalRevenue - totalCogs;
+
+  const fees = settlementFeeItems(ctx, o);
+  const costs = EXPENSE_LINES.map(([kind, key]) => {
+    const b = new LineBuilder();
+    for (const e of ctx.expensesOf.get(o.id) ?? [])
+      if (e.kind === kind) b.add(expenseItem(ctx, e));
+    if (kind === "BIAYA_ADMIN") for (const f of fees) b.add(f);
+    return b.line(key);
+  }).filter((l) => l.amount !== 0);
+  const totalCosts = sum(costs);
+  const netProfit = grossProfit - totalCosts;
+
+  const feesPending = paymentsOf(o).some(
+    (p) =>
+      p.state !== "DUE" &&
+      (POT_CHANNELS as readonly (string | undefined)[]).includes(p.channel) &&
+      !isRecordedPayout(db.settlements.find((s) => s.paymentId === p.id)),
+  );
+
+  return {
+    orderId: o.id,
+    code: o.code,
+    at: o.ts,
+    revenue,
+    totalRevenue,
+    cogs,
+    totalCogs,
+    grossProfit,
+    costs,
+    totalCosts,
+    netProfit,
+    margin: totalRevenue === 0 ? 0 : netProfit / totalRevenue,
+    missingCost: pieces
+      .filter((x) => x.cost <= 0)
+      .map((x) => ({
+        date: o.ts,
+        ref: o.code,
+        description: pieceName(ctx, x),
+        amount: 0,
+      })),
+    feesPending,
+    returned: saleReturnStatus(o.serials, back, o.lines),
+  };
 }
