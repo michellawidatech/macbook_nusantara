@@ -18,7 +18,6 @@
  */
 import { DataTable } from "../../components/DataTable";
 import { useMemo, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
 import {
   Card,
   Col,
@@ -37,6 +36,14 @@ import { DownloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { useTranslation } from "react-i18next";
 import { InvoiceModal } from "../../components/Invoice";
+// The statement's pieces are shared with one sale's own statement on its
+// faktur (2026-12-08), so they live in components/PnlStatement.
+import {
+  fmtPnl,
+  StatementRow,
+  usePnlLineLabel,
+  type PnlRow,
+} from "../../components/PnlStatement";
 import { PageContainer } from "../../components/PageContainer";
 import { ProTable } from "../../components/ProTable";
 import { TimeSeriesChart } from "../../components/TimeSeriesChart";
@@ -61,10 +68,6 @@ import {
 } from "../../lib/tableExport.js";
 import { COLUMN, SPACE, TYPE } from "../../theme/tokens";
 
-/** What is taken off prints in brackets, as on Olsera's report. */
-export const fmtPnl = (n: number): string =>
-  n < 0 ? `(${fmtRp(-n)})` : fmtRp(Math.abs(n));
-
 /** Millions on the graph's axis: "Rp 12 jt". */
 const fmtShort = (n: number): string =>
   Math.abs(n) >= 1_000_000
@@ -75,13 +78,7 @@ type Mode = "month" | "range";
 type Tab = "statement" | "units" | "months";
 
 /** One printed row of the statement — on screen and in the export alike. */
-interface Row {
-  readonly kind: "heading" | "line" | "total" | "grand";
-  readonly key?: string;
-  readonly label: string;
-  readonly amount?: number;
-  readonly items?: readonly PnlItem[];
-}
+type Row = PnlRow;
 
 export function ProfitLossPage() {
   const { t, i18n } = useTranslation();
@@ -125,59 +122,8 @@ export function ProfitLossPage() {
     [db, period],
   );
 
-  /** A line's name, as literal `t()` calls — the i18n test reads them. */
-  const lineLabel = (key: string): string => {
-    switch (key) {
-      case "sales":
-        return t("pnl.sales", "Sales");
-      case "outsideSales":
-        return t("pnl.outsideSales", "Sales recorded outside the app");
-      case "charges":
-        return t("pnl.charges", "Delivery & extra charges");
-      case "discounts":
-        return t("pnl.discounts", "Sales discounts");
-      case "returns":
-        return t("pnl.returns", "Sales returns");
-      case "cogsSold":
-        return t("pnl.cogsSold", "Cost of units sold");
-      case "cogsReturned":
-        return t("pnl.cogsReturned", "Cost of units returned to stock");
-      case "OPERATIONAL":
-        return t("pnl.operational", "Operational");
-      case "PAYROLL":
-        return t("pnl.payroll", "Payroll");
-      case "MARKETING":
-        return t("pnl.marketing", "Marketing & advertisement");
-      case "RENT":
-        return t("pnl.rent", "Rent and facilities");
-      case "PROFESSIONAL":
-        return t("pnl.professional", "Professional services");
-      case "SOFTWARE":
-        return t("pnl.software", "Software & technology");
-      case "BIAYA_ADMIN":
-        return t("pnl.bankFees", "Bank & marketplace fees");
-      case "ONGKIR":
-        return t("pnl.shipping", "Shipping / ongkir");
-      case "interestIn":
-        return t("pnl.interestIn", "Interest received");
-      case "mismatchIn":
-        return t("pnl.mismatchIn", "Balance above the books");
-      case "dpForfeited":
-        return t("pnl.dpForfeited", "DP hangus (kept DPs)");
-      case "interestOut":
-        return t("pnl.interestOut", "Interest and bank charges");
-      case "mismatchOut":
-        return t("pnl.mismatchOut", "Balance short of the books");
-      case "compensation":
-        return t("pnl.compensation", "Customer compensation");
-      case "stockAdjust":
-        return t("pnl.stockAdjust", "Stock adjustments");
-      case "writeDown":
-        return t("pnl.writeDown", "Unit value write-downs");
-      default:
-        return key;
-    }
-  };
+  /** A line's name (shared with the faktur's statement). */
+  const lineLabel = usePnlLineLabel();
 
   // A few dozen rows: cheap to rebuild, and rebuilt with the language.
   const rows = statementRows(report, lineLabel, t);
@@ -730,67 +676,6 @@ function ExportDialog({
         />
       </Flex>
     </Modal>
-  );
-}
-
-function StatementRow({
-  row,
-  border,
-  selected,
-  selectedBg,
-  onPick,
-}: {
-  row: Row;
-  border: string;
-  selected: boolean;
-  selectedBg: string;
-  onPick?: () => void;
-}) {
-  const strong = row.kind !== "line";
-  const cell = (child: ReactNode, style?: CSSProperties) => (
-    <div role="cell" style={style}>
-      {child}
-    </div>
-  );
-  return (
-    <div
-      role="row"
-      tabIndex={onPick ? 0 : undefined}
-      aria-selected={onPick ? selected : undefined}
-      onClick={onPick}
-      onKeyDown={
-        onPick
-          ? (e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onPick();
-              }
-            }
-          : undefined
-      }
-      style={{
-        display: "grid",
-        gridTemplateColumns: "1fr 180px",
-        gap: SPACE.sm,
-        padding: "6px 8px",
-        borderRadius: 6,
-        cursor: onPick ? "pointer" : undefined,
-        background: selected ? selectedBg : undefined,
-        fontWeight: strong ? 600 : 400,
-        marginTop: row.kind === "heading" ? SPACE.sm : 0,
-        borderTop:
-          row.kind === "total" || row.kind === "grand"
-            ? `1px solid ${border}`
-            : undefined,
-        borderBottom: row.kind === "grand" ? `3px double ${border}` : undefined,
-      }}
-    >
-      {cell(row.label, { paddingLeft: row.kind === "line" ? SPACE.md : 0 })}
-      {cell(row.amount === undefined ? "" : fmtPnl(row.amount), {
-        textAlign: "right",
-        fontVariantNumeric: "tabular-nums",
-      })}
-    </div>
   );
 }
 

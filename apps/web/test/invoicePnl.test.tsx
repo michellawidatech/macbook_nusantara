@@ -1,0 +1,182 @@
+/**
+ * One sale's P&L on its faktur (owner ask 2026-12-08: *"add a feature to see
+ * the PnL per invoice"*): a screen-only view in `InvoiceModal`, for finance
+ * accounts only, that never reaches the printed sheet.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { App as AntdApp } from "antd";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { InvoiceModal } from "../src/components/Invoice.js";
+import { fmtPnl } from "../src/components/PnlStatement.js";
+import { StaffContext } from "../src/hooks/useStaff.js";
+import { saleProfitLoss } from "../src/lib/profitLoss.js";
+import type { Staff } from "../src/lib/session.js";
+import { costIndex } from "../src/lib/service.js";
+import { getDb } from "../src/mock/store.js";
+import type { MockDb, Order } from "../src/mock/seed.js";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+const IN = new Date(2030, 0, 10, 10).toISOString();
+
+const staff = (canViewFinance: boolean): Staff => ({
+  id: "s-1",
+  username: "dina",
+  name: "Dina",
+  role: "ADMIN",
+  canApprove: false,
+  canViewFinance,
+  mustChangePassword: false,
+});
+
+function sale(): { db: MockDb; order: Order } {
+  const db = structuredClone(getDb());
+  const unit = db.units.find((u) => costIndex(db)(u).total > 0)!;
+  const order = {
+    id: "o-invoice-pnl",
+    code: "SI-2030/01-000088",
+    ts: IN,
+    customerId: null,
+    serials: [unit.serial],
+    prices: { [unit.serial]: 9_000_000 },
+    listPrices: { [unit.serial]: 10_000_000 },
+    discount: 0,
+    source: "OFFLINE",
+    payMethod: "TUNAI",
+    settled: true,
+    extra: 50_000,
+    extraNote: "Delivery",
+    total: 9_050_000,
+  } as Order;
+  db.orders.push(order);
+  db.expenses.push({
+    id: "e-invoice-pnl",
+    kind: "ONGKIR",
+    amount: 40_000,
+    date: "2030-01-10",
+    method: "TUNAI",
+    orderId: order.id,
+  } as MockDb["expenses"][number]);
+  return { db, order };
+}
+
+function open(who: Staff | null, db: MockDb, order: Order) {
+  return render(
+    <StaffContext.Provider value={who}>
+      <AntdApp>
+        <InvoiceModal db={db} order={order} open onClose={() => undefined} />
+      </AntdApp>
+    </StaffContext.Provider>,
+  );
+}
+
+const printRoot = () =>
+  document.querySelector<HTMLElement>(".invoice-print-root")!;
+
+describe("the faktur's P&L view", () => {
+  it("shows a finance account the sale's statement and its headline", async () => {
+    const { db, order } = sale();
+    const r = saleProfitLoss(db, order.id)!;
+    open(staff(true), db, order);
+
+    await userEvent.click(screen.getByText("Profit & loss"));
+    const view = await screen.findByTestId("sale-pnl");
+    const headline = within(view).getByTestId("sale-pnl-headline");
+    expect(headline.textContent).toContain("Net profit");
+    expect(headline.textContent).toContain(fmtPnl(r.netProfit));
+    expect(headline.textContent).toContain(`${(r.margin * 100).toFixed(1)}%`);
+    expect(headline.textContent).toContain(
+      r.netProfit >= 0 ? "Profit" : "Loss",
+    );
+    // The statement's lines, the sale's courier among its costs.
+    for (const text of [
+      "Sales",
+      "Cost of units sold",
+      "Gross profit",
+      "Shipping / ongkir",
+    ])
+      expect(within(view).getByText(text)).toBeInTheDocument();
+    expect(view.textContent).toContain(fmtPnl(r.grossProfit));
+
+    // The cost of goods opens to each unit's serial and cost.
+    const cogs = within(view).getByRole("button", {
+      name: /Cost of units sold/,
+    });
+    expect(cogs.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(cogs);
+    expect(cogs.getAttribute("aria-expanded")).toBe("true");
+    expect(view.textContent).toContain(order.serials[0]!);
+
+    // Screen only: never on the paper, and the paper is still there to print.
+    expect(view.closest(".no-print")).not.toBeNull();
+    expect(printRoot()).not.toBeNull();
+    expect(printRoot().contains(view)).toBe(false);
+    const paper = printRoot().textContent ?? "";
+    for (const text of ["Net profit", "Gross profit", "Cost of units sold"])
+      expect(paper).not.toContain(text);
+    expect(paper).toContain("FAKTUR PENJUALAN");
+  });
+
+  it("warns when a piece's cost is unknown", async () => {
+    const { db, order } = sale();
+    order.serials.push("NO-SUCH-SERIAL");
+    order.prices["NO-SUCH-SERIAL"] = 1_000_000;
+    open(staff(true), db, order);
+    await userEvent.click(screen.getByText("Profit & loss"));
+    expect(
+      await screen.findByText("Cost missing — profit overstated"),
+    ).toBeInTheDocument();
+  });
+
+  it("is not there for an account without finance access", () => {
+    const { db, order } = sale();
+    open(staff(false), db, order);
+    expect(screen.getByText("FAKTUR PENJUALAN")).toBeInTheDocument();
+    expect(screen.queryByText("Profit & loss")).toBeNull();
+    expect(screen.queryByTestId("sale-pnl")).toBeNull();
+    expect(document.body.textContent).not.toContain("Net profit");
+  });
+
+  it("is not there outside the signed-in shell", () => {
+    const { db, order } = sale();
+    open(null, db, order);
+    expect(screen.queryByText("Profit & loss")).toBeNull();
+  });
+});
+
+describe("printing, with the P&L view showing", () => {
+  it("still prints the faktur, unchanged", async () => {
+    const { db, order } = sale();
+    open(staff(true), db, order);
+    const before = printRoot().innerHTML;
+    await userEvent.click(screen.getByText("Profit & loss"));
+    await screen.findByTestId("sale-pnl");
+    // The sheet stays mounted — only the screen hides it — and is the
+    // same sheet.
+    expect(printRoot().innerHTML.replace(/\d\d:\d\d:\d\d [AP]M/, "")).toBe(
+      before.replace(/\d\d:\d\d:\d\d [AP]M/, ""),
+    );
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    await userEvent.click(
+      screen.getByRole("button", { name: /Print invoice/ }),
+    );
+    expect(print).toHaveBeenCalledTimes(1);
+    print.mockRestore();
+  });
+
+  it("hides the sheet on screen only — print never reads that rule", () => {
+    const css = readFileSync(
+      join(import.meta.dirname, "..", "src", "styles", "global.css"),
+      "utf8",
+    );
+    const at = css.indexOf(".invoice-screen-hidden");
+    expect(at).toBeGreaterThan(-1);
+    expect(css.indexOf(".invoice-screen-hidden", at + 1)).toBe(-1);
+    expect(css.lastIndexOf("@media", at)).toBe(
+      css.lastIndexOf("@media screen", at),
+    );
+  });
+});

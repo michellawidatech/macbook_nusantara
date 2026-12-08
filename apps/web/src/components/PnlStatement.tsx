@@ -1,0 +1,190 @@
+/**
+ * The pieces a Profit & Loss statement is drawn with — shared by the period
+ * report (`routes/finance/ProfitLossPage`) and one sale's own statement on
+ * its faktur (`SaleProfitLossView`, owner ask 2026-12-08), so the two read
+ * alike: the same line names, the same brackets round what is taken off,
+ * the same row.
+ *
+ * Lifted out of ProfitLossPage the same day rather than imported from it:
+ * the page opens the faktur (`InvoiceModal`), and the faktur importing the
+ * page back would be a cycle.
+ */
+import type { CSSProperties, ReactNode } from "react";
+import { Button } from "antd";
+import { DownOutlined, RightOutlined } from "@ant-design/icons";
+import { useTranslation } from "react-i18next";
+import { fmtRp } from "../lib/format.js";
+import type { PnlItem } from "../lib/profitLoss.js";
+import { SPACE } from "../theme/tokens";
+
+/** What is taken off prints in brackets, as on Olsera's report. */
+export const fmtPnl = (n: number): string =>
+  n < 0 ? `(${fmtRp(-n)})` : fmtRp(Math.abs(n));
+
+/** One printed row of the statement — on screen and in the export alike. */
+export interface PnlRow {
+  readonly kind: "heading" | "line" | "total" | "grand";
+  readonly key?: string;
+  readonly label: string;
+  readonly amount?: number;
+  readonly items?: readonly PnlItem[];
+}
+
+/** A line's name, as literal `t()` calls — the i18n test reads them. */
+export function usePnlLineLabel(): (key: string) => string {
+  const { t } = useTranslation();
+  return (key) => {
+    switch (key) {
+      case "sales":
+        return t("pnl.sales", "Sales");
+      case "outsideSales":
+        return t("pnl.outsideSales", "Sales recorded outside the app");
+      case "charges":
+        return t("pnl.charges", "Delivery & extra charges");
+      case "discounts":
+        return t("pnl.discounts", "Sales discounts");
+      case "returns":
+        return t("pnl.returns", "Sales returns");
+      case "cogsSold":
+        return t("pnl.cogsSold", "Cost of units sold");
+      case "cogsReturned":
+        return t("pnl.cogsReturned", "Cost of units returned to stock");
+      case "OPERATIONAL":
+        return t("pnl.operational", "Operational");
+      case "PAYROLL":
+        return t("pnl.payroll", "Payroll");
+      case "MARKETING":
+        return t("pnl.marketing", "Marketing & advertisement");
+      case "RENT":
+        return t("pnl.rent", "Rent and facilities");
+      case "PROFESSIONAL":
+        return t("pnl.professional", "Professional services");
+      case "SOFTWARE":
+        return t("pnl.software", "Software & technology");
+      case "BIAYA_ADMIN":
+        return t("pnl.bankFees", "Bank & marketplace fees");
+      case "ONGKIR":
+        return t("pnl.shipping", "Shipping / ongkir");
+      case "interestIn":
+        return t("pnl.interestIn", "Interest received");
+      case "mismatchIn":
+        return t("pnl.mismatchIn", "Balance above the books");
+      case "dpForfeited":
+        return t("pnl.dpForfeited", "DP hangus (kept DPs)");
+      case "interestOut":
+        return t("pnl.interestOut", "Interest and bank charges");
+      case "mismatchOut":
+        return t("pnl.mismatchOut", "Balance short of the books");
+      case "compensation":
+        return t("pnl.compensation", "Customer compensation");
+      case "stockAdjust":
+        return t("pnl.stockAdjust", "Stock adjustments");
+      case "writeDown":
+        return t("pnl.writeDown", "Unit value write-downs");
+      default:
+        return key;
+    }
+  };
+}
+
+/**
+ * One row of a statement. A line may be PICKED (the period report lists its
+ * transactions beside the statement) or OPENED (one sale's statement lists
+ * what the line was added up from under it): `onPick` makes the row the
+ * control; `onToggle` puts a real button in its label cell carrying
+ * `aria-expanded`, so the list is reachable by keyboard and named for a
+ * screen reader — never hover-only.
+ */
+export function StatementRow({
+  row,
+  border,
+  selected = false,
+  selectedBg,
+  onPick,
+  expanded,
+  onToggle,
+  controls,
+}: {
+  readonly row: PnlRow;
+  readonly border: string;
+  readonly selected?: boolean;
+  readonly selectedBg?: string;
+  readonly onPick?: () => void;
+  /** With `onToggle`: whether the line's items are showing. */
+  readonly expanded?: boolean;
+  readonly onToggle?: () => void;
+  /** The id of the element `onToggle` shows and hides. */
+  readonly controls?: string;
+}) {
+  const strong = row.kind !== "line";
+  const cell = (child: ReactNode, style?: CSSProperties) => (
+    <div role="cell" style={style}>
+      {child}
+    </div>
+  );
+  const label =
+    onToggle === undefined ? (
+      row.label
+    ) : (
+      <Button
+        type="text"
+        size="small"
+        aria-expanded={expanded === true}
+        {...(controls === undefined ? {} : { "aria-controls": controls })}
+        icon={expanded ? <DownOutlined /> : <RightOutlined />}
+        onClick={onToggle}
+        style={{
+          height: "auto",
+          paddingInline: SPACE.xs,
+          marginInlineStart: -SPACE.xs,
+          fontWeight: "inherit",
+          textAlign: "left",
+          whiteSpace: "normal",
+        }}
+      >
+        {row.label}
+      </Button>
+    );
+  return (
+    <div
+      role="row"
+      tabIndex={onPick ? 0 : undefined}
+      aria-selected={onPick ? selected : undefined}
+      onClick={onPick}
+      onKeyDown={
+        onPick
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onPick();
+              }
+            }
+          : undefined
+      }
+      style={{
+        display: "grid",
+        gridTemplateColumns: "1fr 180px",
+        gap: SPACE.sm,
+        alignItems: "center",
+        padding: "6px 8px",
+        borderRadius: 6,
+        lineHeight: 1.5,
+        cursor: onPick ? "pointer" : undefined,
+        background: selected ? selectedBg : undefined,
+        fontWeight: strong ? 600 : 400,
+        marginTop: row.kind === "heading" ? SPACE.sm : 0,
+        borderTop:
+          row.kind === "total" || row.kind === "grand"
+            ? `1px solid ${border}`
+            : undefined,
+        borderBottom: row.kind === "grand" ? `3px double ${border}` : undefined,
+      }}
+    >
+      {cell(label, { paddingLeft: row.kind === "line" ? SPACE.md : 0 })}
+      {cell(row.amount === undefined ? "" : fmtPnl(row.amount), {
+        textAlign: "right",
+        fontVariantNumeric: "tabular-nums",
+      })}
+    </div>
+  );
+}

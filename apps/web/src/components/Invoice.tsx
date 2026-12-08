@@ -55,16 +55,22 @@
  * is not a receipt.
  */
 import { SHOP_ADDRESS, SHOP_PHONE } from "@nusantara/domain";
-import type { CSSProperties } from "react";
-import { Button, Modal, Typography } from "antd";
+import { useEffect, useState, type CSSProperties } from "react";
+import { Button, Modal, Segmented, Typography } from "antd";
 import { PrinterOutlined } from "@ant-design/icons";
+import { useTranslation } from "react-i18next";
+import { useStaff } from "../hooks/useStaff.js";
 import { customerLabel } from "../lib/customers.js";
 import { paymentsOf } from "../lib/salePayments.js";
 import { paymentRefOf } from "../lib/saleStatus.js";
 import { currentStaffName } from "../mock/store.js";
-// No `t` on purpose: the faktur is a print template and is deliberately
-// outside the language switch — it is in Indonesian, like B2Soft's.
+// No `t` on the SHEET, on purpose: the faktur is a print template and is
+// deliberately outside the language switch — it is in Indonesian, like
+// B2Soft's. Only the modal's screen-only P&L switch (2026-12-08) is
+// translated, and it never prints.
 import type { MockDb, Order, OrderFee } from "../mock/seed.js";
+import { SaleProfitLossView } from "./SaleProfitLossView";
+import { SPACE } from "../theme/tokens";
 
 /**
  * What the header prints when the shop has not said otherwise.
@@ -417,7 +423,27 @@ export interface InvoiceModalProps extends Partial<InvoiceProps> {
   readonly headline?: string;
 }
 
-/** The preview, with the one button that matters. */
+/** Which face of the sale the modal shows. */
+type InvoiceView = "faktur" | "pnl";
+
+/**
+ * The preview, with the one button that matters.
+ *
+ * ## The sale's P&L (owner ask 2026-12-08)
+ *
+ * *"Add a feature to see the PnL per invoice."* An account with finance
+ * access for this store (`Staff.canViewFinance`, from `useStaff` — outside
+ * the signed-in shell there is no staff and so no P&L) gets a switch over
+ * the sheet: *Invoice | Profit & loss*. Everybody else sees the modal as it
+ * always was. Every place that opens a faktur — Transaction History, the
+ * P&L Statement's transaction numbers, Receivable, a debt payment, the till
+ * after a sale — gets it from here.
+ *
+ * Printing is untouched: the P&L sits outside `.invoice-print-root` and
+ * carries `no-print`, and the sheet stays MOUNTED while the P&L shows —
+ * hidden on screen only (`.invoice-screen-hidden`, global.css) — so *Print
+ * invoice* prints the faktur, exactly as before, from either view.
+ */
 export function InvoiceModal({
   db,
   order,
@@ -425,6 +451,13 @@ export function InvoiceModal({
   onClose,
   headline,
 }: InvoiceModalProps) {
+  const { t } = useTranslation();
+  const finance = useStaff()?.canViewFinance === true;
+  const [view, setView] = useState<InvoiceView>("faktur");
+  // Every sale opens on its faktur.
+  const orderId = order?.id;
+  useEffect(() => setView("faktur"), [orderId, open]);
+  const showPnl = finance && view === "pnl";
   return (
     <Modal
       title={order ? `Invoice ${order.code}` : "Invoice"}
@@ -453,9 +486,28 @@ export function InvoiceModal({
           {headline}
         </Typography.Paragraph>
       )}
+      {finance && db && order && (
+        <div className="no-print" style={{ marginBottom: SPACE.md }}>
+          <Segmented<InvoiceView>
+            value={view}
+            onChange={setView}
+            aria-label={t("invoicePnl.switch", "Invoice or profit & loss")}
+            options={[
+              { value: "faktur", label: t("invoicePnl.viewFaktur", "Invoice") },
+              { value: "pnl", label: t("invoicePnl.viewPnl", "Profit & loss") },
+            ]}
+          />
+        </div>
+      )}
+      {showPnl && db && order && (
+        <div className="no-print">
+          <SaleProfitLossView db={db} order={order} />
+        </div>
+      )}
       {db && order && (
         <div
           data-testid="invoice-preview"
+          className={showPnl ? "invoice-screen-hidden" : undefined}
           style={{
             border: "1px solid #d9d9d9",
             borderRadius: 4,

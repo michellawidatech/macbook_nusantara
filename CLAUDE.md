@@ -4013,6 +4013,21 @@ Decisions that outlived those documents:
   opens its faktur, and an **Invoice profit** column (profit, margin under
   it, from `invoiceProfits`) spans each sale's lines once — so the list
   keeps an invoice's lines together and has no pages (one 560px scroll).
+- **A sale's own P&L is on its faktur — 2026-12-08.** *"Add a feature to see
+  the PnL per invoice."* A full small statement for one sale
+  (`saleProfitLoss`, lib/profitLoss.ts): revenue at the asking price,
+  discounts, charges, returns; HPP per piece and pieces back; gross profit;
+  the costs naming the sale (its payout's marketplace fees in BIAYA_ADMIN,
+  expenses with its `orderId` — ONGKIR, KOMPENSASI…); net and margin.
+  `profitLoss`, `invoiceProfits` and it share one set of pieces
+  (`saleContext`, `addSale`, `returnItem`, …), so Invoice profit IS the
+  sale's gross profit (it no longer reads `billAfterReturns`; differs only
+  on pre-2026-10-31 netted trade-ins and taken-back returns).
+  `InvoiceModal` shows *Invoice | Profit & loss* only when
+  `useStaff()?.canViewFinance` (outside the shell: never); the view is
+  `no-print` and outside `.invoice-print-root`, and the sheet stays mounted
+  (`.invoice-screen-hidden`, `@media screen` only) so Print is unchanged.
+  `test/saleProfitLoss.test.ts`, `test/invoicePnl.test.tsx`.
 - **Photos on request, a short list of hand-overs, and lists answered per
   question — 2026-11-16** (owner). Three changes, both bots.
   - **Photos go only when the customer asks** (`asksForPhotos`, policy.ts).
