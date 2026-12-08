@@ -925,37 +925,42 @@ export function ProfitLossPage() {
             sortValue: (r) => r.date,
             render: (_, r) => fmtDate(r.date),
           },
+          // 2026-12-08: nine columns, so the row fits a 1512px screen —
+          // the count over its money in each pair, the margin under the
+          // profit. The export keeps every figure in a column of its own.
           {
             title: t("inboundPnl.bought", "Bought"),
             key: "bought",
             align: "right",
-            width: COLUMN.qty,
-            sortValue: (r) => r.unitsBought,
-            render: (_, r) => boughtText(r),
-          },
-          {
-            title: t("inboundPnl.totalCost", "Total cost"),
-            key: "totalCost",
-            align: "right",
             width: COLUMN.money,
             sortValue: (r) => r.totalCost,
-            render: (_, r) => fmtRp(r.totalCost),
+            render: (_, r) => (
+              <Flex vertical gap={0} align="flex-end">
+                <Typography.Text>{fmtRp(r.totalCost)}</Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+                  {boughtText(r)}
+                </Typography.Text>
+              </Flex>
+            ),
           },
           {
             title: t("pnl.sold", "Sold"),
-            key: "sold",
-            align: "right",
-            width: COLUMN.qty,
-            sortValue: (r) => r.unitsSold,
-            render: (_, r) => r.unitsSold,
-          },
-          {
-            title: t("pnl.revenue", "Revenue"),
             key: "revenue",
             align: "right",
             width: COLUMN.money,
             sortValue: (r) => r.soldRevenue,
-            render: (_, r) => fmtRp(r.soldRevenue),
+            render: (_, r) => (
+              <Flex vertical gap={0} align="flex-end">
+                <Typography.Text>{fmtRp(r.soldRevenue)}</Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+                  {r.unitsSold === 1
+                    ? t("inboundPnl.oneUnit", "1 unit")
+                    : t("inboundPnl.unitsCount", "{{n}} units", {
+                        n: r.unitsSold,
+                      })}
+                </Typography.Text>
+              </Flex>
+            ),
           },
           {
             title: t("pnl.cost", "Cost"),
@@ -963,47 +968,57 @@ export function ProfitLossPage() {
             align: "right",
             width: COLUMN.money,
             sortValue: (r) => r.soldCost,
-            render: (_, r) => fmtRp(r.soldCost),
-          },
-          {
-            title: t("inboundPnl.losses", "Written down & lost"),
-            key: "losses",
-            align: "right",
-            width: COLUMN.money,
-            sortValue: (r) => r.losses,
-            render: (_, r) => fmtRp(r.losses),
+            render: (_, r) => (
+              <Flex vertical gap={0} align="flex-end">
+                <Typography.Text>{fmtRp(r.soldCost)}</Typography.Text>
+                {r.losses !== 0 && (
+                  <Typography.Text
+                    type="secondary"
+                    style={{ fontSize: TYPE.sm }}
+                  >
+                    {t("inboundPnl.lossesNote", "+ {{amount}} written down", {
+                      amount: fmtRp(r.losses),
+                    })}
+                  </Typography.Text>
+                )}
+              </Flex>
+            ),
           },
           {
             title: t("inboundPnl.netProfit", "Net realised profit"),
             key: "net",
             align: "right",
-            width: COLUMN.money,
+            width: COLUMN.money + 8,
             sortValue: (r) => r.netProfit,
-            render: (_, r) => <strong>{fmtPnl(r.netProfit)}</strong>,
-          },
-          {
-            title: t("pnl.margin", "Margin"),
-            key: "margin",
-            align: "right",
-            width: COLUMN.qty,
-            sortValue: (r) => r.margin,
-            render: (_, r) => pct(r.margin),
+            render: (_, r) => (
+              <Flex vertical gap={0} align="flex-end">
+                <strong>{fmtPnl(r.netProfit)}</strong>
+                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+                  {t("inboundPnl.marginNote", "margin {{pct}}", {
+                    pct: pct(r.margin),
+                  })}
+                </Typography.Text>
+              </Flex>
+            ),
           },
           {
             title: t("inboundPnl.inStock", "In stock"),
             key: "held",
             align: "right",
-            width: COLUMN.qty,
-            sortValue: (r) => r.unitsInStock,
-            render: (_, r) => r.unitsInStock,
-          },
-          {
-            title: t("pnl.stockCost", "Stock at cost"),
-            key: "heldCost",
-            align: "right",
             width: COLUMN.money,
             sortValue: (r) => r.inStockCost,
-            render: (_, r) => fmtRp(r.inStockCost),
+            render: (_, r) => (
+              <Flex vertical gap={0} align="flex-end">
+                <Typography.Text>{fmtRp(r.inStockCost)}</Typography.Text>
+                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+                  {r.unitsInStock === 1
+                    ? t("inboundPnl.oneUnit", "1 unit")
+                    : t("inboundPnl.unitsCount", "{{n}} units", {
+                        n: r.unitsInStock,
+                      })}
+                </Typography.Text>
+              </Flex>
+            ),
           },
           {
             title: t("pnl.earnedBack", "Earned back"),

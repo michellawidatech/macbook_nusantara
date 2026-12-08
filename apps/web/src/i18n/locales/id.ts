@@ -5684,6 +5684,11 @@ export const id: Record<string, string> = {
   "inboundPnl.countedNotAttributedHint":
     "Stoknya dihitung dengan modal rata-rata dari semua pembelian, dan penjualan tidak mencatat dari pembelian mana barangnya — jadi penjualannya tidak bisa ditelusuri ke inbound ini. Yang tampil: yang dibeli, dan stok sekarang dari semua pembelian dengan modal rata-rata.",
   "inboundPnl.bought": "Dibeli",
+  "inboundPnl.unitsCount": "{{n}} unit",
+  "inboundPnl.oneUnit": "1 unit",
+  "inboundPnl.lossesNote": "+ {{amount}} diturunkan",
+  "inboundPnl.marginNote": "margin {{pct}}",
+  "inboundPnl.soldForLessCode": "{{price}} dikurangi kode {{share}}",
   "inboundPnl.costEach": "Modal per pcs",
   "inboundPnl.returnedQty": "Retur ke supplier",
   "inboundPnl.onHand": "Stok (semua pembelian)",

@@ -239,57 +239,72 @@ export function InboundProfitLossView({
           emptyText: t("inboundPnl.noSales", "No sales from this inbound yet."),
         }}
         columns={[
+          // 2026-12-08: seven columns, so the profit stays on a 1512px
+          // screen — the serial under the product, the date under the sale,
+          // and the discount-code share under the revenue it came off.
           {
-            title: t("inboundPnl.serial", "Serial"),
-            dataIndex: "serial",
-            width: COLUMN.serial,
+            title: t("pnl.product", "Product"),
+            key: "name",
+            render: (_, s) => (
+              <Flex vertical gap={0}>
+                <Typography.Text>{s.name}</Typography.Text>
+                <Typography.Text
+                  type="secondary"
+                  style={{ fontFamily: "monospace", fontSize: TYPE.sm }}
+                >
+                  {s.serial}
+                </Typography.Text>
+              </Flex>
+            ),
           },
-          { title: t("pnl.product", "Product"), dataIndex: "name" },
           {
             title: t("inboundPnl.sale", "Sale"),
             key: "code",
             width: COLUMN.code,
             render: (_, s) => (
-              <Button
-                type="link"
-                size="small"
-                style={{ paddingInline: 0 }}
-                aria-label={t(
-                  "inboundPnl.openSale",
-                  "Open the P&L of {{code}}",
-                  {
-                    code: s.code,
-                  },
-                )}
-                onClick={() => setSaleOf(s.orderId)}
-              >
-                {s.code}
-              </Button>
+              <Flex vertical gap={0} align="flex-start">
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ paddingInline: 0 }}
+                  aria-label={t(
+                    "inboundPnl.openSale",
+                    "Open the P&L of {{code}}",
+                    {
+                      code: s.code,
+                    },
+                  )}
+                  onClick={() => setSaleOf(s.orderId)}
+                >
+                  {s.code}
+                </Button>
+                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+                  {fmtDate(s.at)}
+                </Typography.Text>
+              </Flex>
             ),
-          },
-          {
-            title: t("pnl.date", "Date"),
-            key: "at",
-            width: COLUMN.date,
-            render: (_, s) => fmtDate(s.at),
-          },
-          {
-            title: t("inboundPnl.price", "Sold for"),
-            key: "price",
-            ...num,
-            render: (_, s) => fmtRp(s.price),
-          },
-          {
-            title: t("inboundPnl.codeShare", "Discount code share"),
-            key: "codeShare",
-            ...num,
-            render: (_, s) => fmtPnl(-s.codeShare),
           },
           {
             title: t("pnl.revenue", "Revenue"),
             key: "revenue",
             ...num,
-            render: (_, s) => fmtRp(s.revenue),
+            render: (_, s) => (
+              <Flex vertical gap={0} align="flex-end">
+                <Typography.Text>{fmtRp(s.revenue)}</Typography.Text>
+                {s.codeShare !== 0 && (
+                  <Typography.Text
+                    type="secondary"
+                    style={{ fontSize: TYPE.sm }}
+                  >
+                    {t(
+                      "inboundPnl.soldForLessCode",
+                      "{{price}} less {{share}} code",
+                      { price: fmtRp(s.price), share: fmtRp(s.codeShare) },
+                    )}
+                  </Typography.Text>
+                )}
+              </Flex>
+            ),
           },
           {
             title: t("pnl.cost", "Cost"),
