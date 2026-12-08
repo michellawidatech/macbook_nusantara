@@ -971,16 +971,31 @@ export function TransactionsPage() {
               {
                 title: t("transactions.orderNumber", "Order number"),
                 key: "order",
-                width: COLUMN.code,
+                // 2026-12-08 (owner, at 100% zoom: "very hard to see"): the
+                // number on one line, and the marketplace's reference ID
+                // under it instead of a column of its own that mostly said
+                // "None" — the room goes to the products.
+                width: 176,
                 // Newest first, by when it was sold — which is also the order
                 // the SI codes run in.
                 defaultSortOrder: "descend",
                 sortValue: (r) => Date.parse(r.at),
                 searchable: true,
-                searchValue: (r) => `${r.code} ${r.salesperson ?? ""}`,
+                searchValue: (r) =>
+                  `${r.code} ${r.salesperson ?? ""} ${r.ref ?? ""}`,
                 render: (_, r) => (
                   <Flex vertical gap={2} align="flex-start">
-                    <Typography.Text strong>{r.code}</Typography.Text>
+                    <Typography.Text strong style={{ whiteSpace: "nowrap" }}>
+                      {r.code}
+                    </Typography.Text>
+                    {r.ref !== undefined && (
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontFamily: "monospace", fontSize: TYPE.sm }}
+                      >
+                        {r.ref}
+                      </Typography.Text>
+                    )}
                     <ChangeRequestedTag
                       requests={pendingFor(pending.requests, {
                         orderId: r.order.id,
@@ -990,25 +1005,9 @@ export function TransactionsPage() {
                 ),
               },
               {
-                title: t("transactions.referenceId", "Reference ID"),
-                key: "ref",
-                width: COLUMN.code,
-                searchable: true,
-                searchValue: (r) => r.ref ?? "",
-                sortValue: (r) => r.ref ?? "",
-                render: (_, r) => (
-                  <Typography.Text
-                    type={r.ref === undefined ? "secondary" : undefined}
-                    style={{ fontFamily: "monospace", fontSize: TYPE.sm }}
-                  >
-                    {r.ref ?? fmtNone()}
-                  </Typography.Text>
-                ),
-              },
-              {
                 title: t("transactions.date", "Date"),
                 key: "at",
-                width: COLUMN.date,
+                width: 112,
                 dateRange: true,
                 facetLabel: t("transactions.date", "Date"),
                 sortValue: (r) => Date.parse(r.at),
@@ -1017,7 +1016,7 @@ export function TransactionsPage() {
               {
                 title: t("transactions.channel", "Channel"),
                 key: "channel",
-                width: COLUMN.tag,
+                width: 112,
                 facet: true,
                 facetLabel: t("transactions.channel", "Channel"),
                 facetValue: (r) => r.channel,
@@ -1027,6 +1026,7 @@ export function TransactionsPage() {
               {
                 title: t("transactions.customer", "Customer"),
                 key: "customer",
+                width: 136,
                 searchable: true,
                 searchValue: (r) => r.customer,
                 sortValue: (r) => r.customer,
@@ -1035,9 +1035,15 @@ export function TransactionsPage() {
               {
                 title: t("transactions.unit", "Unit"),
                 key: "unit",
+                // The products are the point of the row (2026-12-08): the
+                // widest column, wrapping between words, never inside one
+                // ("MAGSAF E"), each with its serial under it — the Serial
+                // number column is folded in here.
+                minWidth: 200,
                 searchable: true,
                 sortValue: (r) => r.detail,
-                searchValue: (r) => r.detail,
+                searchValue: (r) =>
+                  `${r.detail} ${r.lines.map((l) => l.serial).join(" ")}`,
                 render: (_, r) =>
                   r.lines.length === 0 ? (
                     <Typography.Text type="secondary">
@@ -1046,19 +1052,32 @@ export function TransactionsPage() {
                   ) : (
                     <Flex vertical gap={SPACE.xs}>
                       {r.lines.map((line, i) => (
-                        <Flex
-                          key={`${i}-${line.serial}`}
-                          gap={SPACE.sm}
-                          align="baseline"
-                          wrap
-                        >
-                          <Typography.Text>
-                            {line.product ?? fmtNone()}
-                          </Typography.Text>
-                          {line.returned && (
-                            <Tag color="purple">
-                              {t("transactions.stReturned", "Returned")}
-                            </Tag>
+                        <Flex key={`${i}-${line.serial}`} vertical gap={0}>
+                          <Flex gap={SPACE.sm} align="baseline" wrap>
+                            <Typography.Text
+                              style={{
+                                wordBreak: "normal",
+                                overflowWrap: "normal",
+                              }}
+                            >
+                              {line.product ?? fmtNone()}
+                            </Typography.Text>
+                            {line.returned && (
+                              <Tag color="purple">
+                                {t("transactions.stReturned", "Returned")}
+                              </Tag>
+                            )}
+                          </Flex>
+                          {line.serial !== "" && (
+                            <Typography.Text
+                              type="secondary"
+                              style={{
+                                fontFamily: "monospace",
+                                fontSize: TYPE.sm,
+                              }}
+                            >
+                              {line.serial}
+                            </Typography.Text>
                           )}
                         </Flex>
                       ))}
@@ -1066,37 +1085,9 @@ export function TransactionsPage() {
                   ),
               },
               {
-                title: t("transactions.serialNumber", "Serial number"),
-                key: "serial",
-                width: COLUMN.serial,
-                searchable: true,
-                searchValue: (r) => r.lines.map((l) => l.serial).join(" "),
-                render: (_, r) =>
-                  r.lines.length === 0 ? (
-                    <Typography.Text type="secondary">
-                      {fmtNone()}
-                    </Typography.Text>
-                  ) : (
-                    <Flex vertical gap={SPACE.xs}>
-                      {r.lines.map((line, i) => (
-                        <Typography.Text
-                          key={`${i}-${line.serial}`}
-                          type="secondary"
-                          style={{
-                            fontFamily: "monospace",
-                            fontSize: TYPE.sm,
-                          }}
-                        >
-                          {line.serial}
-                        </Typography.Text>
-                      ))}
-                    </Flex>
-                  ),
-              },
-              {
                 title: t("transactions.paymentStatus", "Payment status"),
                 key: "payStatus",
-                width: COLUMN.status,
+                width: 128,
                 facet: true,
                 facetLabel: t("transactions.paymentStatus", "Payment status"),
                 facetValue: (r) => rowPayLabel(r),
@@ -1112,7 +1103,7 @@ export function TransactionsPage() {
                 title: t("transactions.received", "Received"),
                 key: "received",
                 align: "right",
-                width: COLUMN.money,
+                width: 168,
                 sortValue: (r) => netReceived(r),
                 render: (_, r) => (
                   <Flex vertical align="flex-end" gap={0}>
