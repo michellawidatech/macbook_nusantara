@@ -162,11 +162,17 @@ describe("the inbound page's P&L", () => {
     // Its sold unit, with the sale it went on.
     expect(view.textContent).toContain(SERIAL);
     expect(view.textContent).toContain(SALE_CODE);
-    // The purchase expands, as the faktur's statement does.
-    const bought = within(view).getByRole("button", { name: /Units bought/ });
-    expect(bought.getAttribute("aria-expanded")).toBe("false");
-    await userEvent.click(bought);
-    expect(bought.getAttribute("aria-expanded")).toBe("true");
+    // 2026-12-08 (owner: "make this like a table, and mark which one is
+    // already sold and not"): a summary by where the units are, then every
+    // unit on its own row, its status said in words.
+    const summary = within(view).getByTestId("inbound-pnl-summary");
+    expect(summary.textContent).toContain("Sold");
+    expect(summary.textContent).toContain("In stock");
+    expect(summary.textContent).toContain("Total");
+    const units = within(view).getByTestId("inbound-pnl-units");
+    expect(units.textContent).toContain(SERIAL);
+    expect(units.textContent).toContain(SALE_CODE);
+    expect(within(units).getAllByText("Sold").length).toBeGreaterThan(0);
   });
 
   it("is not there for an account without finance access", async () => {

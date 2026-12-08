@@ -1199,3 +1199,8 @@ body {
 .nusantara-stat-grid .ant-statistic-content {
   font-size: 18px;
 }
+
+/* The inbound P&L's summary (2026-12-08): its Total row reads as a total. */
+.pnl-total-row > td {
+  border-top: 2px solid var(--ant-color-border, #d9d9d9);
+}
