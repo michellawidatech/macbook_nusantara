@@ -4,12 +4,19 @@
  * is taken off in brackets, and a total under each. No account codes (owner,
  * the same day). The arithmetic is `lib/profitLoss.ts`; this file draws it.
  *
- * Three tabs (owner, the same day):
+ * The tabs (owner, the same day, and since):
  * - **Statement** — click a line and the transactions behind it are listed on
- *   the right.
+ *   the right; a sale's lines carry its Invoice profit (2026-11-16).
  * - **Profit per unit** — per product, what one piece made on average.
- * - **Profit per invoice** (2026-11-13) — each sale's revenue, cost, profit
- *   and margin; its number opens the faktur (`InvoiceModal`).
+ * - **Per invoice** (2026-12-08) — each sale of the period with its own P&L's
+ *   figures (`invoiceProfits` = `saleProfitLoss`); its number opens the faktur
+ *   on its *Profit & loss*. A per-invoice tab existed 2026-11-13 and was folded
+ *   into the Statement on 2026-11-16 at the owner's request; on 2026-12-08 the
+ *   owner asked for it back as its own tab (*"have a tab to see the inbound and
+ *   invoice in the PnL page"*). The Statement's Invoice profit column stays.
+ * - **Per inbound** (2026-12-08) — each purchase invoice dated in the period
+ *   with every sale of its units TO DATE (`inboundProfits`); its number opens
+ *   the inbound's P&L (`InboundProfitLossView`).
  * - **By month** — twelve months of revenue, gross and net profit, as a graph
  *   and a table.
  *
@@ -23,6 +30,7 @@ import {
   Col,
   DatePicker,
   Flex,
+  Dropdown,
   Modal,
   Radio,
   Row as AntRow,
@@ -32,10 +40,12 @@ import {
   Typography,
   theme,
 } from "antd";
-import { DownloadOutlined } from "@ant-design/icons";
+import { DownloadOutlined, WarningOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { useTranslation } from "react-i18next";
-import { InvoiceModal } from "../../components/Invoice";
+import { useNavigate } from "react-router-dom";
+import { InboundProfitLossView } from "../../components/InboundProfitLossView";
+import { InvoiceModal, type InvoiceView } from "../../components/Invoice";
 // The statement's pieces are shared with one sale's own statement on its
 // faktur (2026-12-08), so they live in components/PnlStatement.
 import {
@@ -50,7 +60,12 @@ import { TimeSeriesChart } from "../../components/TimeSeriesChart";
 import { useDb } from "../../mock/store.js";
 import { fmtDate, fmtRp } from "../../lib/format.js";
 import {
+  inboundProfits,
+  type InboundProfitRow,
+} from "../../lib/inboundProfit.js";
+import {
   invoiceProfits,
+  type InvoiceProfitRow,
   monthPeriod,
   monthlyProfitLoss,
   profitLoss,
@@ -75,7 +90,9 @@ const fmtShort = (n: number): string =>
     : fmtRp(n);
 
 type Mode = "month" | "range";
-type Tab = "statement" | "units" | "months";
+type Tab = "statement" | "units" | "invoices" | "inbounds" | "months";
+
+const pct = (x: number): string => `${(x * 100).toFixed(1)}%`;
 
 /** One printed row of the statement — on screen and in the export alike. */
 type Row = PnlRow;
@@ -92,6 +109,15 @@ export function ProfitLossPage() {
   const [exporting, setExporting] = useState(false);
   /** The sale whose faktur is open — a transaction number pressed. */
   const [invoiceOf, setInvoiceOf] = useState<string | null>(null);
+  /** Which face it opens on: Per invoice opens a sale on its P&L. */
+  const [invoiceFace, setInvoiceFace] = useState<InvoiceView>("faktur");
+  /** The purchase invoice whose P&L is open — Per inbound. */
+  const [inboundOf, setInboundOf] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const openInvoice = (orderId: string, face: InvoiceView) => {
+    setInvoiceFace(face);
+    setInvoiceOf(orderId);
+  };
 
   const period: Period = useMemo(() => {
     if (mode === "range" && range !== null)
@@ -110,10 +136,18 @@ export function ProfitLossPage() {
    * clickable, add a column to see the profit per invoice"*). The per-invoice
    * tab is gone; the statement's transactions carry the figure instead.
    */
+  const invoiceRows = useMemo(() => invoiceProfits(db, period), [db, period]);
   const perInvoice = useMemo(
-    () => new Map(invoiceProfits(db, period).map((r) => [r.code, r])),
-    [db, period],
+    () => new Map(invoiceRows.map((r) => [r.code, r])),
+    [invoiceRows],
   );
+  // Read only while its tab shows: every unit of every invoice of the period.
+  const inboundRows = useMemo(
+    () => (tab === "inbounds" ? inboundProfits(db, period) : []),
+    [db, period, tab],
+  );
+  const inboundPo =
+    inboundOf === null ? undefined : db.pos.find((p) => p.id === inboundOf);
   const invoiceOrder =
     invoiceOf === null ? undefined : db.orders.find((o) => o.id === invoiceOf);
   // Twelve months ending with the one the period ends in.
@@ -385,7 +419,7 @@ export function ProfitLossPage() {
                           "Open the invoice {{code}}",
                           { code: ref },
                         )}
-                        onClick={() => setInvoiceOf(sale.orderId)}
+                        onClick={() => openInvoice(sale.orderId, "faktur")}
                       >
                         {ref}
                       </Button>
@@ -512,6 +546,478 @@ export function ProfitLossPage() {
     />
   );
 
+  /** A table's rows, written as .xlsx or .pdf — what the list shows. */
+  const exportRows = <R,>(
+    fmt: "xlsx" | "pdf",
+    name: string,
+    title: string,
+    rows: readonly R[],
+    columns: TableExportOptions<R>["columns"],
+  ) =>
+    (fmt === "xlsx" ? exportXlsx<R> : exportPdf<R>)({
+      title,
+      sheetName: title,
+      filename: `${name}-${stamp}.${fmt}`,
+      headLines: headLines(),
+      landscape: true,
+      columns,
+      rows,
+    });
+
+  const invoicesTab = (
+    <ProTable<InvoiceProfitRow>
+      lazy
+      persistKey="pnl.perInvoice"
+      rowKey="orderId"
+      dataSource={invoiceRows}
+      searchPlaceholder={t("pnl.searchInvoice", "Search a sale or customer")}
+      locale={{
+        emptyText: t("pnl.noSales", "No sale was recorded in this period."),
+      }}
+      extra={(_, shown) => (
+        <ExportMenu
+          disabled={shown.length === 0}
+          onExport={(fmt) =>
+            exportRows(
+              fmt,
+              "laba-rugi-per-faktur",
+              t("pnl.tabInvoices", "Per invoice"),
+              shown,
+              [
+                {
+                  key: "code",
+                  title: t("pnl.ref", "Transaction"),
+                  width: 22,
+                  value: (r) => r.code,
+                },
+                {
+                  key: "at",
+                  title: t("pnl.date", "Date"),
+                  width: 14,
+                  value: (r) => fmtDate(r.at),
+                },
+                {
+                  key: "customer",
+                  title: t("pnl.customer", "Customer"),
+                  width: 24,
+                  pdfWeight: 1.4,
+                  value: (r) => r.customer,
+                },
+                {
+                  key: "revenue",
+                  title: t("pnl.revenue", "Revenue"),
+                  numeric: true,
+                  value: (r) => fmtRp(r.revenue),
+                },
+                {
+                  key: "cost",
+                  title: t("pnl.cost", "Cost"),
+                  numeric: true,
+                  value: (r) => fmtRp(r.cost),
+                },
+                {
+                  key: "profit",
+                  title: t("pnl.grossProfit", "Gross profit"),
+                  numeric: true,
+                  value: (r) => fmtPnl(r.profit),
+                },
+                {
+                  key: "costs",
+                  title: t("invoicePnl.costs", "Costs of this sale"),
+                  numeric: true,
+                  value: (r) => fmtRp(r.costs),
+                },
+                {
+                  key: "net",
+                  title: t("pnl.netProfit", "Net profit"),
+                  numeric: true,
+                  value: (r) => fmtPnl(r.netProfit),
+                },
+                {
+                  key: "margin",
+                  title: t("pnl.margin", "Margin"),
+                  numeric: true,
+                  width: 10,
+                  value: (r) => pct(r.netMargin),
+                },
+              ],
+            )
+          }
+        />
+      )}
+      columns={[
+        {
+          title: t("pnl.ref", "Transaction"),
+          key: "code",
+          dataIndex: "code",
+          width: COLUMN.code,
+          searchable: true,
+          sortValue: (r) => r.code,
+          render: (_, r) => (
+            <Button
+              type="link"
+              size="small"
+              style={{ paddingInline: 0 }}
+              aria-label={t("inboundPnl.openSale", "Open the P&L of {{code}}", {
+                code: r.code,
+              })}
+              onClick={() => openInvoice(r.orderId, "pnl")}
+            >
+              {r.code}
+            </Button>
+          ),
+        },
+        {
+          title: t("pnl.date", "Date"),
+          key: "at",
+          width: COLUMN.date,
+          defaultSortOrder: "descend",
+          sortValue: (r) => Date.parse(r.at),
+          render: (_, r) => fmtDate(r.at),
+        },
+        {
+          title: t("pnl.customer", "Customer"),
+          key: "customer",
+          dataIndex: "customer",
+          searchable: true,
+          sortValue: (r) => r.customer,
+        },
+        {
+          title: t("pnl.revenue", "Revenue"),
+          key: "revenue",
+          align: "right",
+          width: COLUMN.money,
+          sortValue: (r) => r.revenue,
+          render: (_, r) => fmtRp(r.revenue),
+        },
+        {
+          title: t("pnl.cost", "Cost"),
+          key: "cost",
+          align: "right",
+          width: COLUMN.money,
+          sortValue: (r) => r.cost,
+          render: (_, r) => fmtRp(r.cost),
+        },
+        {
+          title: t("pnl.grossProfit", "Gross profit"),
+          key: "profit",
+          align: "right",
+          width: COLUMN.money,
+          sortValue: (r) => r.profit,
+          render: (_, r) => fmtPnl(r.profit),
+        },
+        {
+          title: t("invoicePnl.costs", "Costs of this sale"),
+          key: "costs",
+          align: "right",
+          width: COLUMN.money,
+          sortValue: (r) => r.costs,
+          render: (_, r) => fmtRp(r.costs),
+        },
+        {
+          title: t("pnl.netProfit", "Net profit"),
+          key: "net",
+          align: "right",
+          width: COLUMN.money,
+          sortValue: (r) => r.netProfit,
+          render: (_, r) => <strong>{fmtPnl(r.netProfit)}</strong>,
+        },
+        {
+          title: t("pnl.margin", "Margin"),
+          key: "margin",
+          align: "right",
+          width: COLUMN.qty,
+          sortValue: (r) => r.netMargin,
+          render: (_, r) => pct(r.netMargin),
+        },
+      ]}
+    />
+  );
+
+  /** "3 units", or "3 units · 10 pcs" when the invoice had counted lines. */
+  const boughtText = (r: InboundProfitRow) =>
+    r.piecesBought > 0
+      ? t("pnl.unitsAndPieces", "{{units}} units · {{pieces}} pcs", {
+          units: r.unitsBought,
+          pieces: r.piecesBought,
+        })
+      : String(r.unitsBought);
+
+  const inboundsTab = (
+    <Flex vertical gap={SPACE.sm}>
+      <Typography.Text type="secondary">
+        {t(
+          "pnl.inboundRule",
+          "Inbounds dated in this period, with every sale of their units to date. Revenue is each unit's price less its share of the discount code; a sale's charges and fees are not split per unit, and counted products' sales cannot be traced to a purchase.",
+        )}
+      </Typography.Text>
+      <ProTable<InboundProfitRow>
+        lazy
+        persistKey="pnl.perInbound"
+        rowKey="poId"
+        dataSource={inboundRows}
+        searchPlaceholder={t(
+          "pnl.searchInbound",
+          "Search an inbound or supplier",
+        )}
+        locale={{
+          emptyText: t(
+            "pnl.noInbounds",
+            "No inbound was received in this period.",
+          ),
+        }}
+        extra={(_, shown) => (
+          <ExportMenu
+            disabled={shown.length === 0}
+            onExport={(fmt) =>
+              exportRows(
+                fmt,
+                "laba-rugi-per-inbound",
+                t("pnl.tabInbounds", "Per inbound"),
+                shown,
+                [
+                  {
+                    key: "code",
+                    title: t("pnl.inbound", "Inbound"),
+                    width: 22,
+                    value: (r) => r.code,
+                  },
+                  {
+                    key: "supplier",
+                    title: t("pnl.supplier", "Supplier"),
+                    width: 22,
+                    pdfWeight: 1.4,
+                    value: (r) => r.supplier,
+                  },
+                  {
+                    key: "date",
+                    title: t("pnl.date", "Date"),
+                    width: 14,
+                    value: (r) => fmtDate(r.date),
+                  },
+                  {
+                    key: "bought",
+                    title: t("inboundPnl.bought", "Bought"),
+                    numeric: true,
+                    width: 12,
+                    value: (r) => boughtText(r),
+                  },
+                  {
+                    key: "totalCost",
+                    title: t("inboundPnl.totalCost", "Total cost"),
+                    numeric: true,
+                    value: (r) => fmtRp(r.totalCost),
+                  },
+                  {
+                    key: "sold",
+                    title: t("pnl.sold", "Sold"),
+                    numeric: true,
+                    width: 8,
+                    value: (r) => r.unitsSold,
+                  },
+                  {
+                    key: "revenue",
+                    title: t("pnl.revenue", "Revenue"),
+                    numeric: true,
+                    value: (r) => fmtRp(r.soldRevenue),
+                  },
+                  {
+                    key: "soldCost",
+                    title: t("pnl.cost", "Cost"),
+                    numeric: true,
+                    value: (r) => fmtRp(r.soldCost),
+                  },
+                  {
+                    key: "losses",
+                    title: t("inboundPnl.losses", "Written down & lost"),
+                    numeric: true,
+                    value: (r) => fmtRp(r.losses),
+                  },
+                  {
+                    key: "net",
+                    title: t("inboundPnl.netProfit", "Net realised profit"),
+                    numeric: true,
+                    value: (r) => fmtPnl(r.netProfit),
+                  },
+                  {
+                    key: "margin",
+                    title: t("pnl.margin", "Margin"),
+                    numeric: true,
+                    width: 10,
+                    value: (r) => pct(r.margin),
+                  },
+                  {
+                    key: "held",
+                    title: t("inboundPnl.inStock", "In stock"),
+                    numeric: true,
+                    width: 8,
+                    value: (r) => r.unitsInStock,
+                  },
+                  {
+                    key: "heldCost",
+                    title: t("pnl.stockCost", "Stock at cost"),
+                    numeric: true,
+                    value: (r) => fmtRp(r.inStockCost),
+                  },
+                  {
+                    key: "earned",
+                    title: t("pnl.earnedBack", "Earned back"),
+                    numeric: true,
+                    width: 10,
+                    value: (r) => pct(r.earnedBack),
+                  },
+                ],
+              )
+            }
+          />
+        )}
+        columns={[
+          {
+            title: t("pnl.inbound", "Inbound"),
+            key: "code",
+            dataIndex: "code",
+            width: COLUMN.code,
+            searchable: true,
+            searchValue: (r) => `${r.code} ${r.invoice}`,
+            sortValue: (r) => r.code,
+            render: (_, r) => (
+              <Flex vertical gap={0} align="flex-start">
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ paddingInline: 0 }}
+                  aria-label={t("pnl.openInbound", "Open the P&L of {{code}}", {
+                    code: r.code,
+                  })}
+                  onClick={() => setInboundOf(r.poId)}
+                >
+                  {r.code}
+                </Button>
+                {r.missingCost > 0 && (
+                  <Typography.Text type="warning" style={{ fontSize: TYPE.sm }}>
+                    <WarningOutlined />{" "}
+                    {t("pnl.inboundCostMissing", "Cost missing")}
+                  </Typography.Text>
+                )}
+                {r.hasCounted && (
+                  <Typography.Text
+                    type="secondary"
+                    style={{ fontSize: TYPE.sm }}
+                  >
+                    {t("pnl.inboundCounted", "Counted products not attributed")}
+                  </Typography.Text>
+                )}
+              </Flex>
+            ),
+          },
+          {
+            title: t("pnl.supplier", "Supplier"),
+            key: "supplier",
+            dataIndex: "supplier",
+            searchable: true,
+            sortValue: (r) => r.supplier,
+          },
+          {
+            title: t("pnl.date", "Date"),
+            key: "date",
+            width: COLUMN.date,
+            defaultSortOrder: "descend",
+            sortValue: (r) => r.date,
+            render: (_, r) => fmtDate(r.date),
+          },
+          {
+            title: t("inboundPnl.bought", "Bought"),
+            key: "bought",
+            align: "right",
+            width: COLUMN.qty,
+            sortValue: (r) => r.unitsBought,
+            render: (_, r) => boughtText(r),
+          },
+          {
+            title: t("inboundPnl.totalCost", "Total cost"),
+            key: "totalCost",
+            align: "right",
+            width: COLUMN.money,
+            sortValue: (r) => r.totalCost,
+            render: (_, r) => fmtRp(r.totalCost),
+          },
+          {
+            title: t("pnl.sold", "Sold"),
+            key: "sold",
+            align: "right",
+            width: COLUMN.qty,
+            sortValue: (r) => r.unitsSold,
+            render: (_, r) => r.unitsSold,
+          },
+          {
+            title: t("pnl.revenue", "Revenue"),
+            key: "revenue",
+            align: "right",
+            width: COLUMN.money,
+            sortValue: (r) => r.soldRevenue,
+            render: (_, r) => fmtRp(r.soldRevenue),
+          },
+          {
+            title: t("pnl.cost", "Cost"),
+            key: "soldCost",
+            align: "right",
+            width: COLUMN.money,
+            sortValue: (r) => r.soldCost,
+            render: (_, r) => fmtRp(r.soldCost),
+          },
+          {
+            title: t("inboundPnl.losses", "Written down & lost"),
+            key: "losses",
+            align: "right",
+            width: COLUMN.money,
+            sortValue: (r) => r.losses,
+            render: (_, r) => fmtRp(r.losses),
+          },
+          {
+            title: t("inboundPnl.netProfit", "Net realised profit"),
+            key: "net",
+            align: "right",
+            width: COLUMN.money,
+            sortValue: (r) => r.netProfit,
+            render: (_, r) => <strong>{fmtPnl(r.netProfit)}</strong>,
+          },
+          {
+            title: t("pnl.margin", "Margin"),
+            key: "margin",
+            align: "right",
+            width: COLUMN.qty,
+            sortValue: (r) => r.margin,
+            render: (_, r) => pct(r.margin),
+          },
+          {
+            title: t("inboundPnl.inStock", "In stock"),
+            key: "held",
+            align: "right",
+            width: COLUMN.qty,
+            sortValue: (r) => r.unitsInStock,
+            render: (_, r) => r.unitsInStock,
+          },
+          {
+            title: t("pnl.stockCost", "Stock at cost"),
+            key: "heldCost",
+            align: "right",
+            width: COLUMN.money,
+            sortValue: (r) => r.inStockCost,
+            render: (_, r) => fmtRp(r.inStockCost),
+          },
+          {
+            title: t("pnl.earnedBack", "Earned back"),
+            key: "earned",
+            align: "right",
+            width: COLUMN.qty,
+            sortValue: (r) => r.earnedBack,
+            render: (_, r) => pct(r.earnedBack),
+          },
+        ]}
+      />
+    </Flex>
+  );
+
   const monthsTab = (
     <Flex vertical gap={SPACE.md}>
       <Card>
@@ -602,6 +1108,16 @@ export function ProfitLossPage() {
               children: unitsTab,
             },
             {
+              key: "invoices",
+              label: t("pnl.tabInvoices", "Per invoice"),
+              children: invoicesTab,
+            },
+            {
+              key: "inbounds",
+              label: t("pnl.tabInbounds", "Per inbound"),
+              children: inboundsTab,
+            },
+            {
               key: "months",
               label: t("pnl.tabMonths", "By month"),
               children: monthsTab,
@@ -613,8 +1129,29 @@ export function ProfitLossPage() {
         db={db}
         {...(invoiceOrder ? { order: invoiceOrder } : {})}
         open={invoiceOrder !== undefined}
+        initialView={invoiceFace}
         onClose={() => setInvoiceOf(null)}
       />
+      <Modal
+        open={inboundPo !== undefined}
+        title={inboundPo?.code}
+        width={1120}
+        onCancel={() => setInboundOf(null)}
+        footer={[
+          <Button key="close" onClick={() => setInboundOf(null)}>
+            {t("pnl.close", "Close")}
+          </Button>,
+          <Button
+            key="open"
+            type="primary"
+            onClick={() => inboundPo && navigate(`/inbound/${inboundPo.id}`)}
+          >
+            {t("inbound.openInvoice", "Open the invoice")}
+          </Button>,
+        ]}
+      >
+        {inboundPo && <InboundProfitLossView db={db} poId={inboundPo.id} />}
+      </Modal>
       <ExportDialog
         open={exporting}
         onClose={() => setExporting(false)}
@@ -624,6 +1161,34 @@ export function ProfitLossPage() {
         }}
       />
     </PageContainer>
+  );
+}
+
+/** A tab's own Export: what its list shows, as .xlsx or .pdf. */
+function ExportMenu({
+  disabled,
+  onExport,
+}: {
+  readonly disabled: boolean;
+  readonly onExport: (fmt: "xlsx" | "pdf") => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Dropdown
+      disabled={disabled}
+      trigger={["click"]}
+      menu={{
+        items: [
+          { key: "xlsx", label: t("pnl.formatXlsx", "Excel (.xlsx)") },
+          { key: "pdf", label: t("pnl.formatPdf", "PDF (.pdf)") },
+        ],
+        onClick: ({ key }) => onExport(key as "xlsx" | "pdf"),
+      }}
+    >
+      <Button icon={<DownloadOutlined />} disabled={disabled}>
+        {t("pnl.exportShown", "Export what is shown")}
+      </Button>
+    </Dropdown>
   );
 }
 

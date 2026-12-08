@@ -4028,6 +4028,38 @@ Decisions that outlived those documents:
   `no-print` and outside `.invoice-print-root`, and the sheet stays mounted
   (`.invoice-screen-hidden`, `@media screen` only) so Print is unchanged.
   `test/saleProfitLoss.test.ts`, `test/invoicePnl.test.tsx`.
+- **P&L per invoice and per inbound — 2026-12-08.** *"Have a tab to see the
+  inbound and invoice in the PnL page, then in inbound, and then in sales
+  transaction only."* No schema change.
+  - Profit & Loss gained **Per invoice** (`invoiceProfits`, now also carrying
+    the sale's costs, net profit and net margin from `saleProfitLoss`; the
+    number opens `InvoiceModal` on *Profit & loss* via its new `initialView`)
+    and **Per inbound** (`inboundProfits`, lib/inboundProfit.ts). ⚠️ This
+    brings back the per-invoice TAB that 2026-11-16 folded into the Statement
+    — the owner asked for it again; the Statement's Invoice profit column
+    stays as it is.
+  - **Per inbound's period rule:** a purchase invoice RECEIVED and DATED
+    (`Po.date`) in the period, with every sale of its units TO DATE — "in
+    stock" is today's shelf, so the sales beside it are today's too. Said on
+    the tab.
+  - `/inbound/:id` has *Invoice | Profit & loss* for `canViewFinance` only
+    (`InboundProfitLossView`): net realised profit (profit on the units sold
+    − their write-downs − counted losses), margin, earned back (revenue of
+    the units sold ÷ total cost: buy + shipping/tax share + repairs + counted
+    lines at arrival cost); then sold / in stock / returned to supplier
+    (credit shown, not profit) / lost, and the counted lines.
+  - A sold unit is its LAST sale since its last buy-back, unless a standing
+    customer return follows; revenue = price − its discount-code share
+    (`netOfCode`, Profit per unit's split), cost = the Statement's
+    `costAt`, so its profit IS its gross profit there. A sale's charges and
+    marketplace fees are NOT split per unit (they stay on the sale's own
+    P&L). Losses come from `unitLosses` (the units' half of
+    `stockWriteOffs`, `countsAsLoss`-aware).
+  - ⚠️ **Counted products are not attributed**: the moving-average stock
+    model cannot tell which purchase a sold piece came from, so a counted
+    line shows bought / cost each / back to supplier / on hand (all
+    purchases) at average cost, with a note, and is in no realised figure.
+  - `test/inboundProfitLoss.test.ts`, `test/inboundPnl.test.tsx`.
 - **Photos on request, a short list of hand-overs, and lists answered per
   question — 2026-11-16** (owner). Three changes, both bots.
   - **Photos go only when the customer asks** (`asksForPhotos`, policy.ts).

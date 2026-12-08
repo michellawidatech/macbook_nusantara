@@ -122,6 +122,20 @@ function arrivalCost(
 }
 
 /**
+ * What one piece of a move in cost — an arrival at its invoice line's price
+ * plus its share of the invoice's expenses, as the moving average takes it
+ * in. One purchase invoice's P&L (2026-12-08) prices its counted lines here.
+ */
+export function pieceCostIn(store: StockSources, move: StockMove): number {
+  return arrivalCost(
+    move,
+    store.pos.find((p) => p.id === move.poId),
+    new Map(),
+    store,
+  );
+}
+
+/**
  * The moving average cost of one piece of a variant, over the ledger up to
  * (and excluding) `before` — or all of it. Zero when nothing was ever bought.
  */

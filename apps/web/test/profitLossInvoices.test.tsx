@@ -34,7 +34,9 @@ describe("profit per invoice", () => {
         </MemoryRouter>
       </AntdApp>,
     );
-    // The tab is gone; the statement's Sales line is where it lives.
+    // The 2026-11-13 tab is gone; the statement's Sales line still carries
+    // each invoice's profit. (Its own tab is back as "Per invoice" since
+    // 2026-12-08 — test/inboundPnl.test.tsx.)
     expect(
       screen.queryByRole("tab", { name: "Profit per invoice" }),
     ).toBeNull();

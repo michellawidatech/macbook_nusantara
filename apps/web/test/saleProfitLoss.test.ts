@@ -173,6 +173,10 @@ describe("saleProfitLoss", () => {
     expect(row!.revenue).toBe(r.totalRevenue);
     expect(row!.cost).toBe(r.totalCogs);
     expect(row!.profit).toBe(r.grossProfit);
+    // The Per invoice tab's net figures are the faktur P&L's (2026-12-08).
+    expect(row!.costs).toBe(r.totalCosts);
+    expect(row!.netProfit).toBe(r.netProfit);
+    expect(row!.netMargin).toBe(r.margin);
   });
 
   it("agrees with what the month's statement attributes to the sale", () => {

@@ -81,6 +81,7 @@ import {
   Input,
   Modal,
   Result,
+  Segmented,
   Select,
   Switch,
   Table,
@@ -239,6 +240,8 @@ import {
   type InvoiceMoneyEdits,
 } from "./InvoiceMoneyRequestModal.js";
 import { useCanApprove } from "../../hooks/useCanApprove.js";
+import { useStaff } from "../../hooks/useStaff.js";
+import { InboundProfitLossView } from "../../components/InboundProfitLossView";
 import {
   pendingFor,
   usePendingChangeRequests,
@@ -602,6 +605,15 @@ export function InboundDetailPage({
   const canApprove = useCanApprove();
   const pendingRequests = usePendingChangeRequests();
   const [askingMoney, setAskingMoney] = useState(false);
+  /**
+   * The invoice's own P&L (owner ask 2026-12-08: *"have a tab to see the
+   * inbound and invoice in the PnL page, then in inbound"*): what its units
+   * have earned, cost and lost (`InboundProfitLossView`). Finance accounts
+   * only — the faktur's P&L check (`canViewFinance`); outside the signed-in
+   * shell there is no staff, so never. Every visit opens on the invoice.
+   */
+  const finance = useStaff()?.canViewFinance === true;
+  const [face, setFace] = useState<"invoice" | "pnl">("invoice");
 
   /**
    * Arriving from the list's *Add payment* (owner brief 2026-09-19): the
@@ -4822,9 +4834,32 @@ export function InboundDetailPage({
          * pinned with the code and the two buttons rather than left here to
          * scroll away.
          */}
-        {header}
-        {unitsCard}
-        {money}
+        {finance && (
+          <Segmented<"invoice" | "pnl">
+            value={face}
+            onChange={setFace}
+            aria-label={t("inboundPnl.switch", "Invoice or profit & loss")}
+            options={[
+              {
+                value: "invoice",
+                label: t("invoicePnl.viewFaktur", "Invoice"),
+              },
+              { value: "pnl", label: t("invoicePnl.viewPnl", "Profit & loss") },
+            ]}
+            style={{ alignSelf: "flex-start" }}
+          />
+        )}
+        {finance && face === "pnl" ? (
+          <Card>
+            <InboundProfitLossView db={storeDb} poId={po.id} />
+          </Card>
+        ) : (
+          <>
+            {header}
+            {unitsCard}
+            {money}
+          </>
+        )}
       </Flex>
 
       {detailsModal}
