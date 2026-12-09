@@ -31,7 +31,6 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Button,
   Card,
-  Descriptions,
   Flex,
   Result,
   Segmented,
@@ -84,6 +83,24 @@ interface PaymentRow {
   readonly state: "SETTLED" | "PENDING" | "DUE" | "REFUND";
   readonly dueAt?: string;
   readonly amount: number;
+}
+
+/** One field of the invoice details: a small label over its value. */
+function DetailField({
+  label,
+  children,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+}) {
+  return (
+    <Flex vertical gap={2} style={{ minWidth: 0 }}>
+      <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+        {label}
+      </Typography.Text>
+      <div style={{ lineHeight: 1.5 }}>{children}</div>
+    </Flex>
+  );
 }
 
 export function SaleDetailPage() {
@@ -239,54 +256,77 @@ export function SaleDetailPage() {
   const invoice = (
     <Flex vertical gap={SPACE.md} data-testid="sale-detail-invoice">
       <Card size="small" title={t("saleDetail.details", "Invoice details")}>
-        <Descriptions
-          size="small"
-          column={{ xs: 1, sm: 2, lg: 3 }}
-          items={[
-            {
-              key: "at",
-              label: t("saleDetail.date", "Date"),
-              children: fmtDateTime(order.ts),
-            },
-            {
-              key: "customer",
-              label: t("transactions.customer", "Customer"),
-              children: customer
-                ? `${customerLabel(customer)}${
-                    customer.phone ? ` · ${customer.phone}` : ""
-                  }`
-                : t("piutang.walkIn", "Walk-in"),
-            },
-            {
-              key: "salesperson",
-              label: t("saleDetail.salesperson", "Salesperson"),
-              children: salesperson?.name ?? fmtNone(),
-            },
-            {
-              key: "channel",
-              label: t("transactions.channel", "Channel"),
-              children: labelOf(ORDER_SOURCE, order.source, t),
-            },
-            ...(ref === undefined
-              ? []
-              : [
-                  {
-                    key: "ref",
-                    label: t("transactions.referenceId", "Reference ID"),
-                    children: ref,
-                  },
-                ]),
-            ...(order.shippingAddress
-              ? [
-                  {
-                    key: "ship",
-                    label: t("saleDetail.shipTo", "Shipping address"),
-                    children: order.shippingAddress,
-                  },
-                ]
-              : []),
-          ]}
-        />
+        {/*
+         * 2026-12-09 (owner: "pls fix this layout"): label above value on a
+         * regular grid — short values (date, reference) stay on one line,
+         * the customer's phone sits under the name, and the shipping address
+         * takes a full row instead of squeezing the other fields.
+         */}
+        <div
+          data-testid="sale-detail-fields"
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
+            columnGap: SPACE.lg,
+            rowGap: SPACE.md,
+          }}
+        >
+          <DetailField label={t("saleDetail.date", "Date")}>
+            <span
+              style={{
+                whiteSpace: "nowrap",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {fmtDateTime(order.ts)}
+            </span>
+          </DetailField>
+          <DetailField label={t("transactions.customer", "Customer")}>
+            {customer ? (
+              <Flex vertical gap={0}>
+                <span>{customerLabel(customer)}</span>
+                {customer.phone && (
+                  <Typography.Text
+                    type="secondary"
+                    style={{
+                      fontSize: TYPE.sm,
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {customer.phone}
+                  </Typography.Text>
+                )}
+              </Flex>
+            ) : (
+              t("piutang.walkIn", "Walk-in")
+            )}
+          </DetailField>
+          <DetailField label={t("saleDetail.salesperson", "Salesperson")}>
+            {salesperson?.name ?? fmtNone()}
+          </DetailField>
+          <DetailField label={t("transactions.channel", "Channel")}>
+            {labelOf(ORDER_SOURCE, order.source, t)}
+          </DetailField>
+          {ref !== undefined && (
+            <DetailField label={t("transactions.referenceId", "Reference ID")}>
+              <Typography.Text
+                copyable
+                style={{ fontFamily: "monospace", whiteSpace: "nowrap" }}
+              >
+                {ref}
+              </Typography.Text>
+            </DetailField>
+          )}
+          {order.shippingAddress && (
+            <div style={{ gridColumn: "1 / -1" }}>
+              <DetailField label={t("saleDetail.shipTo", "Shipping address")}>
+                <span style={{ maxWidth: 720, display: "inline-block" }}>
+                  {order.shippingAddress}
+                </span>
+              </DetailField>
+            </div>
+          )}
+        </div>
         {requests.length > 0 && <ChangeRequestedTag requests={requests} />}
       </Card>
 
