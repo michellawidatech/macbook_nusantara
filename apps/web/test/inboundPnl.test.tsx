@@ -12,7 +12,6 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { StaffContext } from "../src/hooks/useStaff.js";
 import type { Staff } from "../src/lib/session.js";
-import { fmtRp } from "../src/lib/format.js";
 import { getDb, mutate } from "../src/mock/store.js";
 import type { MockDb, Order } from "../src/mock/seed.js";
 import { ProfitLossPage } from "../src/routes/finance/ProfitLossPage.js";
@@ -143,46 +142,26 @@ async function codeButton(code: string) {
   return text!.closest("button")!;
 }
 
-describe("the P&L page's Per invoice tab", () => {
+// 2026-12-09: the tabs are Statement, Sales (one row per invoice), Inbound,
+// By month — test/salesProfitTab.test.tsx has the tables' figures.
+describe("the P&L page's Sales tab", () => {
   it("lists each sale and opens its faktur on its P&L", async () => {
     page();
-    await userEvent.click(screen.getByRole("tab", { name: "Per invoice" }));
-    // 2026-12-09: realised (collected) beside the projected profit.
-    expect(
-      (await screen.findAllByText("Realised profit (collected)")).length,
-    ).toBeGreaterThan(0);
-    expect(screen.getAllByText("Projected profit").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Sale value").length).toBeGreaterThan(0);
-    const button = await codeButton(SALE_CODE);
-    expect(button.getAttribute("aria-label")).toBe(
-      `Open the P&L of ${SALE_CODE}`,
-    );
-    await userEvent.click(button);
+    await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
+    await userEvent.click(await codeButton(SALE_CODE));
     expect(await screen.findByTestId("sale-pnl")).toBeInTheDocument();
-  });
-
-  it("notes a sale's collected money that is in a marketplace balance", async () => {
-    page();
-    await userEvent.click(screen.getByRole("tab", { name: "Per invoice" }));
-    expect(
-      (await screen.findAllByText(`${fmtRp(3_300_000)} in Shopee balance`))
-        .length,
-    ).toBeGreaterThan(0);
   });
 });
 
-describe("the P&L page's Per inbound tab", () => {
+describe("the P&L page's Inbound tab", () => {
   it("lists each inbound and opens its P&L", async () => {
     page();
-    await userEvent.click(screen.getByRole("tab", { name: "Per inbound" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Inbound" }));
     // The rule the figures follow is said on the tab.
     expect(
-      await screen.findByText(/Inbounds dated in this period/),
+      await screen.findByText(/Purchases dated in this period/),
     ).toBeInTheDocument();
-    // 2026-12-09: the projection beside the realised profit.
-    expect(screen.getAllByText("Realised profit").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Projected profit").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Capital recovered").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Potential profit").length).toBeGreaterThan(0);
     const button = await codeButton(PO_CODE);
     await userEvent.click(button);
     const view = await screen.findByTestId("inbound-pnl");
