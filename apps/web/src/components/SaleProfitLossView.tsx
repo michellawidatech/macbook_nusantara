@@ -37,15 +37,29 @@
  * goods sold and Gross profit (`SaleProfitLoss.items`); then the selling
  * costs, and the net profit and margin. Same numbers; the quiet table style
  * of the design pass the same day (`PnlTableTheme`).
+ *
+ * ## Six lines first (owner 2026-12-09)
+ *
+ * *"Make sure the PnL covers these: Revenue, COGS, GP, Opex, EBIT, Net
+ * income — in order. Then the detail can be seen below these 6 lines."* The
+ * gross → net block that closed the view became the period statement's
+ * six-line summary (`PnlSummary`, `salePnlSummary`), under the KPI strip and
+ * ABOVE the tables. The sale's selling costs are its Operating expenses (the
+ * costs table is headed so), and with no non-operating result its EBIT and
+ * Net income are the same figure — both shown, so it reads as the main P&L.
  */
 import { Alert, Flex, Typography, theme } from "antd";
 import { ClockCircleOutlined, RollbackOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "../i18n/translate.js";
 import { fmtRp } from "../lib/format.js";
-import { saleProfitLoss, type SaleProfitLoss } from "../lib/profitLoss.js";
+import {
+  saleProfitLoss,
+  salePnlSummary,
+  type SaleProfitLoss,
+} from "../lib/profitLoss.js";
 import type { MockDb, Order } from "../mock/seed.js";
-import { COLUMN, SPACE, TYPE, WEIGHT } from "../theme/tokens";
+import { COLUMN, SPACE, TYPE } from "../theme/tokens";
 import { DataTable, type DataTableProps } from "./DataTable";
 import { QuietNotice } from "./QuietNotice";
 import {
@@ -53,6 +67,7 @@ import {
   PnlFootnote,
   PnlKpiRow,
   PnlSectionHeading,
+  PnlSummary,
   PnlTableTheme,
   StatusDot,
   useMarketplaceNotes,
@@ -278,32 +293,6 @@ export function SaleProfitLossView({
     token,
   );
 
-  const sumLine = (
-    label: string,
-    value: string,
-    opts: { strong?: boolean; rule?: boolean; testId?: string } = {},
-  ) => (
-    <Flex
-      justify="space-between"
-      gap={SPACE.md}
-      data-testid={opts.testId}
-      style={{
-        paddingBlock: SPACE.xs + 2,
-        borderTop: opts.rule
-          ? `1px solid ${token.colorTextQuaternary}`
-          : undefined,
-        fontWeight: opts.strong ? WEIGHT.strong : undefined,
-      }}
-    >
-      <span>{label}</span>
-      <span
-        style={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
-      >
-        {value}
-      </span>
-    </Flex>
-  );
-
   return (
     <Flex
       vertical
@@ -350,7 +339,7 @@ export function SaleProfitLossView({
               label: t("pnl.projectedProfit", "Projected profit"),
               info: t(
                 "invoicePnl.projectedInfo",
-                "Net profit once the invoice is paid in full.",
+                "Net income once the invoice is paid in full.",
               ),
               value: fmtPnl(r.netProfit),
               profit: r.netProfit >= 0,
@@ -369,6 +358,17 @@ export function SaleProfitLossView({
           ]}
         />
       </div>
+
+      <Flex vertical gap={SPACE.sm} style={{ width: "100%", maxWidth: 680 }}>
+        <PnlSectionHeading>{t("pnl.summary", "Summary")}</PnlSectionHeading>
+        <PnlSummary
+          lines={salePnlSummary(r)}
+          netInfo={t(
+            "invoicePnl.netIncomeInfo",
+            "One invoice has no non-operating income or expenses, so its net income equals its EBIT.",
+          )}
+        />
+      </Flex>
 
       {r.missingCost.length > 0 && (
         <Alert
@@ -391,7 +391,7 @@ export function SaleProfitLossView({
           icon={<ClockCircleOutlined />}
           info={t(
             "invoicePnl.feesPendingHint",
-            "Net profit will decrease once the payout report is uploaded.",
+            "Net income will decrease once the payout report is uploaded.",
           )}
         >
           {t("invoicePnl.feesPending", "Marketplace fees pending")}
@@ -427,8 +427,10 @@ export function SaleProfitLossView({
           </Flex>
 
           <Flex vertical gap={SPACE.sm} data-testid="sale-pnl-costs">
-            <PnlSectionHeading>
-              {t("invoicePnl.costs", "Selling costs")}
+            <PnlSectionHeading
+              counts={t("invoicePnl.costsNote", "This invoice's selling costs")}
+            >
+              {t("pnl.operating", "Operating expenses")}
             </PnlSectionHeading>
             {costs.length === 0 ? (
               <Typography.Text type="secondary">
@@ -466,27 +468,6 @@ export function SaleProfitLossView({
           </Flex>
         </Flex>
       </PnlTableTheme>
-
-      <div
-        data-testid="sale-pnl-net"
-        style={{ width: "100%", maxWidth: 360, marginInlineStart: "auto" }}
-      >
-        {sumLine(t("pnl.grossProfit", "Gross profit"), fmtPnl(r.grossProfit))}
-        {sumLine(
-          t("invoicePnl.totalCosts", "Total selling costs"),
-          fmtPnl(-r.totalCosts),
-        )}
-        {sumLine(t("pnl.netProfit", "Net profit"), fmtPnl(r.netProfit), {
-          strong: true,
-          rule: true,
-        })}
-        <Typography.Text
-          type="secondary"
-          style={{ display: "block", textAlign: "right", fontSize: 13 }}
-        >
-          {t("invoicePnl.margin", "Margin {{pct}}", { pct: margin })}
-        </Typography.Text>
-      </div>
 
       {r.items.some((x) => x.codeShare !== 0) && (
         <PnlFootnote>

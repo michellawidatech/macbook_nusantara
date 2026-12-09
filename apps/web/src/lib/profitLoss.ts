@@ -2,11 +2,17 @@
  * Profit & Loss — Laba Rugi (owner ask 2026-10-23: *"add a PnL page / report
  * … it has to follow templates like the one Olsera uses"*).
  *
- * The layout is Olsera Akunting's *Laporan Laba Rugi*: Pendapatan, Biaya
- * pokok penjualan, Laba kotor, Biaya operasional, Pendapatan bersih
- * operasional, the non-operating income and costs, and Laba bersih, with
- * what is taken off in brackets. Olsera's account codes are left off (owner,
- * the same day: *"the number on the left … I don't think I need to see it"*).
+ * The layout is Olsera Akunting's *Laporan Laba Rugi*: Pendapatan, Harga
+ * pokok penjualan, Laba kotor, Beban operasional, EBIT (laba operasional),
+ * the non-operating income and expenses, and Laba bersih, with what is taken
+ * off in brackets. Olsera's account codes are left off (owner, the same day:
+ * *"the number on the left … I don't think I need to see it"*).
+ *
+ * Six lines summarise it (owner 2026-12-09: *"Make sure the PnL covers
+ * these: Revenue, COGS, GP, Opex, EBIT, Net income — in order. Then the
+ * detail can be seen below these 6 lines."*) — `pnlSummary`. EBIT is
+ * `operatingProfit`; net income − EBIT is the non-operating result, which
+ * is explained on the net income line rather than made a seventh.
  *
  * Every line carries the transactions it was added up from (`items`) — the
  * page lists them beside the statement and exports them.
@@ -100,6 +106,7 @@ export interface ProfitLoss {
   readonly grossProfit: number;
   readonly operating: readonly PnlLine[];
   readonly totalOperating: number;
+  /** EBIT: `grossProfit − totalOperating`. */
   readonly operatingProfit: number;
   readonly otherIncome: readonly PnlLine[];
   readonly otherExpense: readonly PnlLine[];
@@ -107,6 +114,69 @@ export interface ProfitLoss {
   readonly netProfit: number;
   /** Sales counted — for the heading, and for "nothing in this period". */
   readonly sales: number;
+}
+
+/** The six summary lines, in the order the owner gave them (2026-12-09). */
+export type PnlSummaryKey =
+  "revenue" | "cogs" | "grossProfit" | "operating" | "ebit" | "netIncome";
+
+/** One line of the six-line summary. */
+export interface PnlSummaryLine {
+  readonly key: PnlSummaryKey;
+  /**
+   * As the statement's total reads: a cost is positive in its own section,
+   * and `deduct` says it is taken off — printed in brackets.
+   */
+  readonly amount: number;
+  /** COGS and operating expenses: taken off revenue. */
+  readonly deduct: boolean;
+  /** Gross profit, EBIT, net income — bold with a rule above. */
+  readonly subtotal: boolean;
+  /**
+   * The line as a share of revenue, signed as it adds up (a cost is
+   * negative); 0 when there is no revenue.
+   */
+  readonly ofRevenue: number;
+}
+
+/** What the summary is worked out from — a period's or one sale's totals. */
+export interface PnlSummaryFigures {
+  readonly totalRevenue: number;
+  readonly totalCogs: number;
+  readonly totalOperating: number;
+  /** Non-operating income less non-operating expenses. */
+  readonly totalOther: number;
+}
+
+/**
+ * Revenue, COGS, Gross profit, Operating expenses, EBIT, Net income — in
+ * that order (owner 2026-12-09). EBIT = gross profit − operating expenses;
+ * net income = EBIT + the non-operating result. For a `ProfitLoss` these are
+ * its `grossProfit`, `operatingProfit` and `netProfit`.
+ */
+export function pnlSummary(f: PnlSummaryFigures): readonly PnlSummaryLine[] {
+  const grossProfit = f.totalRevenue - f.totalCogs;
+  const ebit = grossProfit - f.totalOperating;
+  const share = (n: number) => (f.totalRevenue === 0 ? 0 : n / f.totalRevenue);
+  const line = (
+    key: PnlSummaryKey,
+    amount: number,
+    kind: "line" | "deduct" | "subtotal",
+  ): PnlSummaryLine => ({
+    key,
+    amount,
+    deduct: kind === "deduct",
+    subtotal: kind === "subtotal",
+    ofRevenue: share(kind === "deduct" ? -amount : amount),
+  });
+  return [
+    line("revenue", f.totalRevenue, "line"),
+    line("cogs", f.totalCogs, "deduct"),
+    line("grossProfit", grossProfit, "subtotal"),
+    line("operating", f.totalOperating, "deduct"),
+    line("ebit", ebit, "subtotal"),
+    line("netIncome", ebit + f.totalOther, "subtotal"),
+  ];
 }
 
 /** Expense kinds that are the cost of running the shop, in report order. */
@@ -480,7 +550,7 @@ export function profitLoss(db: MockDb, p: Period): ProfitLoss {
   const totalCogs = sum(cogs);
   const grossProfit = totalRevenue - totalCogs;
 
-  // ── Biaya operasional ─────────────────────────────────────────────────
+  // ── Beban operasional ─────────────────────────────────────────────────
   // What a marketplace kept, on the sales of this period. Only where somebody
   // itemised the payout — an unitemised one is still inside the sale. Since
   // 2026-10-30 it is on the SAME line as a bank's fees (owner: "why have
@@ -721,12 +791,19 @@ export function monthPeriod(d: Date): Period {
   };
 }
 
-/** One month of the trend: the three figures a graph and its table need. */
+/**
+ * One month of the trend: the six summary figures, in the summary's order
+ * (owner 2026-12-09), for a graph and its table.
+ */
 export interface MonthFigures {
   /** First day of the month. */
   readonly month: Date;
   readonly revenue: number;
+  readonly cogs: number;
   readonly grossProfit: number;
+  readonly operating: number;
+  /** `operatingProfit`. */
+  readonly ebit: number;
   readonly netProfit: number;
 }
 
@@ -743,7 +820,10 @@ export function monthlyProfitLoss(
     out.push({
       month,
       revenue: r.totalRevenue,
+      cogs: r.totalCogs,
       grossProfit: r.grossProfit,
+      operating: r.totalOperating,
+      ebit: r.operatingProfit,
       netProfit: r.netProfit,
     });
   }
@@ -1050,6 +1130,21 @@ export function saleProfitLoss(
 ): SaleProfitLoss | undefined {
   const o = db.orders.find((x) => x.id === orderId);
   return o === undefined ? undefined : saleStatement(saleContext(db), o);
+}
+
+/**
+ * One sale in the period statement's six lines (owner 2026-12-09): its
+ * selling costs (`costs` — marketplace fees, the courier, a compensation)
+ * are its operating expenses, and a single sale has no non-operating result,
+ * so EBIT and net income are both its `netProfit`.
+ */
+export function salePnlSummary(r: SaleProfitLoss): readonly PnlSummaryLine[] {
+  return pnlSummary({
+    totalRevenue: r.totalRevenue,
+    totalCogs: r.totalCogs,
+    totalOperating: r.totalCosts,
+    totalOther: 0,
+  });
 }
 
 /**

@@ -5,8 +5,14 @@
  * the same day). The arithmetic is `lib/profitLoss.ts`; this file draws it.
  *
  * The tabs (owner, the same day, and since):
- * - **Statement** — click a line and the transactions behind it are listed on
- *   the right; a sale's lines carry its Invoice profit (2026-11-16).
+ * - **Statement** — six lines first (owner 2026-12-09: *"Make sure the PnL
+ *   covers these: Revenue, COGS, GP, Opex, EBIT, Net income — in order. Then
+ *   the detail can be seen below these 6 lines."*): `PnlSummary`, each with
+ *   its share of revenue. Under it, *Details* — the full statement in the
+ *   same order, its sections named as the six (Revenue → COGS → Gross profit
+ *   → Operating expenses → EBIT → Non-operating income & expenses → Net
+ *   income). Click a line and the transactions behind it are listed on the
+ *   right; a sale's lines carry its Invoice profit (2026-11-16).
  * - **Profit per unit** — per product, what one piece made on average.
  * - **Per invoice** (2026-12-08) — each sale of the period with its own P&L's
  *   figures (`invoiceProfits` = `saleProfitLoss`); its number opens the faktur
@@ -27,11 +33,13 @@
  *   marketplace holds, so the realised figure says how much of it is in a
  *   seller balance or awaiting release (owner 2026-12-09: *"Collected, but
  *   give note still in Shopee balance"*), and the export carries it.
- * - **By month** — twelve months of revenue, gross and net profit, as a graph
- *   and a table.
+ * - **By month** — twelve months of the six summary figures, as a graph and a
+ *   table, in the summary's order (2026-12-09). The graph starts with COGS
+ *   and Opex switched off: four lines is what it labels legibly, and the
+ *   table under it has all six.
  *
- * *Export* asks what to write — the statement, or every transaction behind
- * it — and as .xlsx or .pdf.
+ * *Export* asks what to write — the statement (the six lines, then the
+ * details), or every transaction behind it — and as .xlsx or .pdf.
  */
 import { DataTable } from "../../components/DataTable";
 import { useMemo, useState } from "react";
@@ -60,9 +68,14 @@ import { InvoiceModal, type InvoiceView } from "../../components/Invoice";
 // faktur (2026-12-08), so they live in components/PnlStatement.
 import {
   fmtPnl,
+  fmtPnlPct,
+  PnlSectionHeading,
+  PnlSummary,
+  PnlTableTheme,
   StatementRow,
   useMarketplaceNotes,
   usePnlLineLabel,
+  usePnlSummaryLabel,
   type PnlRow,
 } from "../../components/PnlStatement";
 import { PageContainer } from "../../components/PageContainer";
@@ -78,12 +91,15 @@ import {
   invoiceProfits,
   type InvoiceProfitRow,
   monthPeriod,
+  type MonthFigures,
   monthlyProfitLoss,
+  pnlSummary,
   profitLoss,
   unitProfits,
   type Period,
   type PnlItem,
   type PnlLine,
+  type PnlSummaryKey,
   type ProfitLoss,
   type UnitProfitRow,
 } from "../../lib/profitLoss.js";
@@ -104,6 +120,20 @@ type Mode = "month" | "range";
 type Tab = "statement" | "units" | "invoices" | "inbounds" | "months";
 
 const pct = (x: number): string => `${(x * 100).toFixed(1)}%`;
+
+/** By month's figures, in the summary's order (2026-12-09). */
+const monthFigures: readonly {
+  readonly key: PnlSummaryKey;
+  readonly value: (m: MonthFigures) => number;
+  readonly deduct: boolean;
+}[] = [
+  { key: "revenue", value: (m) => m.revenue, deduct: false },
+  { key: "cogs", value: (m) => m.cogs, deduct: true },
+  { key: "grossProfit", value: (m) => m.grossProfit, deduct: false },
+  { key: "operating", value: (m) => m.operating, deduct: true },
+  { key: "ebit", value: (m) => m.ebit, deduct: false },
+  { key: "netIncome", value: (m) => m.netProfit, deduct: false },
+];
 
 /** One printed row of the statement — on screen and in the export alike. */
 type Row = PnlRow;
@@ -144,6 +174,9 @@ export function ProfitLossPage() {
   }, [mode, month, range]);
 
   const report = useMemo(() => profitLoss(db, period), [db, period]);
+  /** Revenue, COGS, Gross profit, Opex, EBIT, Net income (2026-12-09). */
+  const summary = useMemo(() => pnlSummary(report), [report]);
+  const summaryLabel = usePnlSummaryLabel();
   const perUnit = useMemo(() => unitProfits(db, period), [db, period]);
   /**
    * Each sale's profit, by its number (owner ask 2026-11-16: *"Statement and
@@ -237,7 +270,21 @@ export function ProfitLossPage() {
     const write = <R,>(opts: TableExportOptions<R>) =>
       fmt === "xlsx" ? exportXlsx(opts) : exportPdf(opts);
     if (what === "statement") {
-      write<Row>({
+      // The six lines first, then the details — the screen's order
+      // (2026-12-09). A summary line carries its share of revenue.
+      type Out = Row & { readonly share?: string };
+      const out: Out[] = [
+        { kind: "heading", label: t("pnl.summary", "Summary") },
+        ...summary.map((l): Out => ({
+          kind: l.subtotal ? "total" : "line",
+          label: summaryLabel(l.key),
+          amount: l.deduct ? -l.amount : l.amount,
+          share: report.totalRevenue === 0 ? "" : fmtPnlPct(l.ofRevenue),
+        })),
+        { kind: "heading", label: t("pnl.details", "Details") },
+        ...rows,
+      ];
+      write<Out>({
         title: t("pnl.reportTitle", "Profit & Loss Statement"),
         sheetName: t("pnl.title", "Profit & Loss"),
         filename: `laba-rugi-${stamp}.${fmt}`,
@@ -249,7 +296,13 @@ export function ProfitLossPage() {
             width: 48,
             pdfWeight: 3,
             value: (r) =>
-              r.kind === "line" ? `    ${r.label}` : r.label.toUpperCase(),
+              r.kind === "line"
+                ? `    ${r.label}`
+                : r.kind === "subheading"
+                  ? `  ${r.label}`
+                  : r.kind === "heading"
+                    ? r.label.toUpperCase()
+                    : r.label,
           },
           {
             key: "amount",
@@ -259,8 +312,16 @@ export function ProfitLossPage() {
             numeric: true,
             value: (r) => (r.amount === undefined ? "" : fmtPnl(r.amount)),
           },
+          {
+            key: "share",
+            title: t("pnl.ofRevenue", "% of revenue"),
+            width: 14,
+            pdfWeight: 1,
+            numeric: true,
+            value: (r) => r.share ?? "",
+          },
         ],
-        rows,
+        rows: out,
       });
       return;
     }
@@ -356,19 +417,25 @@ export function ProfitLossPage() {
             </Typography.Title>
             <Typography.Text type="secondary">{periodText}</Typography.Text>
           </Flex>
-          <div role="table" aria-label={t("pnl.title", "Profit & Loss")}>
-            {rows.map((r, i) => (
-              <StatementRow
-                key={`${r.kind}-${r.key ?? r.label}-${i}`}
-                row={r}
-                border={token.colorBorderSecondary}
-                selected={r.kind === "line" && r.key === picked}
-                selectedBg={token.colorPrimaryBg}
-                onPick={
-                  r.kind === "line" ? () => setPicked(r.key ?? null) : undefined
-                }
-              />
-            ))}
+          <PnlSummary lines={summary} />
+          <div data-testid="pnl-details" style={{ marginTop: SPACE.xl }}>
+            <PnlSectionHeading>{t("pnl.details", "Details")}</PnlSectionHeading>
+            <div role="table" aria-label={t("pnl.title", "Profit & Loss")}>
+              {rows.map((r, i) => (
+                <StatementRow
+                  key={`${r.kind}-${r.key ?? r.label}-${i}`}
+                  row={r}
+                  border={token.colorBorderSecondary}
+                  selected={r.kind === "line" && r.key === picked}
+                  selectedBg={token.colorPrimaryBg}
+                  onPick={
+                    r.kind === "line"
+                      ? () => setPicked(r.key ?? null)
+                      : undefined
+                  }
+                />
+              ))}
+            </div>
           </div>
           {report.sales === 0 && (
             <Typography.Paragraph
@@ -1159,59 +1226,44 @@ export function ProfitLossPage() {
       <Card>
         <TimeSeriesChart
           categories={months.map((m) => dayjs(m.month).format("MMM YY"))}
-          series={[
-            {
-              key: "revenue",
-              label: t("pnl.totalRevenue", "Total revenue"),
-              values: months.map((m) => m.revenue),
-            },
-            {
-              key: "gross",
-              label: t("pnl.grossProfit", "Gross profit"),
-              values: months.map((m) => m.grossProfit),
-            },
-            {
-              key: "net",
-              label: t("pnl.netProfit", "Net profit"),
-              values: months.map((m) => m.netProfit),
-            },
-          ]}
+          // The summary's six, in its order (2026-12-09); the two costs
+          // start switched off (see the file's head).
+          series={monthFigures.map((f) => ({
+            key: f.key,
+            label: summaryLabel(f.key),
+            values: months.map(f.value),
+          }))}
+          defaultHidden={["cogs", "operating"]}
           format={fmtRp}
           formatTick={fmtShort}
           height={320}
         />
       </Card>
-      <DataTable
-        size="small"
-        rowKey={(m) => m.month.toISOString()}
-        paginated={false}
-        dataSource={[...months].reverse()}
-        columns={[
-          {
-            title: t("pnl.month", "Month"),
-            key: "month",
-            render: (_, m) => dayjs(m.month).format("MMMM YYYY"),
-          },
-          {
-            title: t("pnl.totalRevenue", "Total revenue"),
-            key: "revenue",
-            align: "right",
-            render: (_, m) => fmtRp(m.revenue),
-          },
-          {
-            title: t("pnl.grossProfit", "Gross profit"),
-            key: "gross",
-            align: "right",
-            render: (_, m) => fmtPnl(m.grossProfit),
-          },
-          {
-            title: t("pnl.netProfit", "Net profit"),
-            key: "net",
-            align: "right",
-            render: (_, m) => fmtPnl(m.netProfit),
-          },
-        ]}
-      />
+      <div data-testid="pnl-months-table">
+        <PnlTableTheme>
+          <DataTable
+            size="small"
+            rowKey={(m) => m.month.toISOString()}
+            paginated={false}
+            dataSource={[...months].reverse()}
+            columns={[
+              {
+                title: t("pnl.month", "Month"),
+                key: "month",
+                render: (_, m) => dayjs(m.month).format("MMMM YYYY"),
+              },
+              ...monthFigures.map((f) => ({
+                title: summaryLabel(f.key),
+                key: f.key,
+                align: "right" as const,
+                // Costs in brackets, as on the statement.
+                render: (_: unknown, m: MonthFigures) =>
+                  fmtPnl(f.deduct ? -f.value(m) : f.value(m)),
+              })),
+            ]}
+          />
+        </PnlTableTheme>
+      </div>
     </Flex>
   );
 
@@ -1398,7 +1450,12 @@ function ExportDialog({
   );
 }
 
-/** The statement, top to bottom, in Olsera's order. */
+/**
+ * The details, top to bottom, in Olsera's order — which is the summary's
+ * (2026-12-09): Revenue → COGS → Gross profit → Operating expenses → EBIT →
+ * Non-operating income & expenses → Net income, each section named as its
+ * summary line.
+ */
 function statementRows(
   r: ProfitLoss,
   label: (key: string) => string,
@@ -1423,7 +1480,7 @@ function statementRows(
       label: t("pnl.totalRevenue", "Total revenue"),
       amount: r.totalRevenue,
     },
-    { kind: "heading", label: t("pnl.cogs", "Cost of goods sold") },
+    { kind: "heading", label: t("pnl.cogs", "Cost of goods sold (COGS)") },
     ...lines(r.cogs),
     {
       kind: "total",
@@ -1444,24 +1501,31 @@ function statementRows(
     },
     {
       kind: "grand",
-      label: t("pnl.operatingProfit", "Net operating income"),
+      label: t("pnl.operatingProfit", "EBIT"),
       amount: r.operatingProfit,
     },
-    { kind: "heading", label: t("pnl.otherIncome", "Non-operating income") },
-    ...lines(r.otherIncome),
     {
       kind: "heading",
+      label: t("pnl.nonOperating", "Non-operating income & expenses"),
+    },
+    {
+      kind: "subheading",
+      label: t("pnl.otherIncome", "Non-operating income"),
+    },
+    ...lines(r.otherIncome),
+    {
+      kind: "subheading",
       label: t("pnl.otherExpense", "Non-operating expenses"),
     },
     ...lines(r.otherExpense),
     {
       kind: "total",
-      label: t("pnl.totalOther", "Total non-operating"),
+      label: t("pnl.totalOther", "Total non-operating income & expenses"),
       amount: r.totalOther,
     },
     {
       kind: "grand",
-      label: t("pnl.netProfit", "Net profit"),
+      label: t("pnl.netProfit", "Net income"),
       amount: r.netProfit,
     },
   ];
