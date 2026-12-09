@@ -11,6 +11,7 @@ import {
   monthPeriod,
   profitLoss,
   saleProfitLoss,
+  salePnlSummary,
   type SaleProfitLoss,
 } from "../src/lib/profitLoss.js";
 import { salePnlRows } from "../src/components/SaleProfitLossView.js";
@@ -215,6 +216,23 @@ describe("saleProfitLoss", () => {
     expect(r.feesPending).toBe(false);
     expect(r.missingCost).toEqual([]);
     expect(r.returned).toBe("COMPLETED");
+  });
+
+  it("summarises in the period statement's six lines, EBIT equal to net income (owner 2026-12-09)", () => {
+    const { db } = shopeeSale();
+    const r = saleProfitLoss(db, "o-sale-pnl")!;
+    const s = salePnlSummary(r);
+    expect(s.map((l) => [l.key, l.amount])).toEqual([
+      ["revenue", r.totalRevenue],
+      ["cogs", r.totalCogs],
+      ["grossProfit", r.grossProfit],
+      // The sale's selling costs are its operating expenses.
+      ["operating", r.totalCosts],
+      // One sale has no non-operating result: EBIT IS the net income.
+      ["ebit", r.netProfit],
+      ["netIncome", r.netProfit],
+    ]);
+    expect(s.at(-1)!.ofRevenue).toBeCloseTo(r.margin, 10);
   });
 
   it("agrees with Profit per invoice on revenue, cost and gross profit", () => {

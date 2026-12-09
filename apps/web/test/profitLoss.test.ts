@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   monthPeriod,
   monthlyProfitLoss,
+  pnlSummary,
   profitLoss,
   unitProfits,
 } from "../src/lib/profitLoss.js";
@@ -567,8 +568,117 @@ describe("profit & loss", () => {
     const months = monthlyProfitLoss(db, now, 12);
     expect(months).toHaveLength(12);
     expect(months.at(-1)!.month.getMonth()).toBe(now.getMonth());
-    expect(months.at(-1)!.netProfit).toBe(
-      profitLoss(db, monthPeriod(now)).netProfit,
-    );
+    const r = profitLoss(db, monthPeriod(now));
+    // The six summary figures, in the summary's order (owner 2026-12-09).
+    const { revenue, cogs, grossProfit, operating, ebit, netProfit } =
+      months.at(-1)!;
+    expect([revenue, cogs, grossProfit, operating, ebit, netProfit]).toEqual([
+      r.totalRevenue,
+      r.totalCogs,
+      r.grossProfit,
+      r.totalOperating,
+      r.operatingProfit,
+      r.netProfit,
+    ]);
+  });
+
+  describe("the six-line summary (owner 2026-12-09)", () => {
+    // "Make sure the PnL covers these: Revenue, COGS, GP, Opex, EBIT, Net
+    // income — in order."
+    function month(): MockDb {
+      const db = empty();
+      const unit = db.units[0]!;
+      db.orders.push({
+        id: "o-six",
+        code: "SI-2030/01-000006",
+        ts: IN,
+        customerId: null,
+        serials: [unit.serial],
+        prices: { [unit.serial]: 12_000_000 },
+        listPrices: { [unit.serial]: 12_000_000 },
+        discount: 0,
+        source: "OFFLINE" as never,
+        payMethod: "TUNAI",
+        settled: true,
+        total: 12_000_000,
+      } as MockDb["orders"][number]);
+      const exp = (kind: string, amount: number) =>
+        db.expenses.push({
+          id: `e-${kind}`,
+          kind: kind as never,
+          amount,
+          date: "2030-01-20",
+          method: "TUNAI",
+        } as MockDb["expenses"][number]);
+      exp("PAYROLL", 1_500_000);
+      exp("RENT", 500_000);
+      exp("BUNGA", 30_000);
+      db.incomes.push({
+        id: "i-bunga",
+        reason: "BUNGA",
+        amount: 10_000,
+        date: "2030-01-20",
+        method: "TRANSFER",
+      } as MockDb["incomes"][number]);
+      return db;
+    }
+
+    it("is Revenue, COGS, Gross profit, Opex, EBIT and Net income, in order, as the totals", () => {
+      const r = profitLoss(month(), MONTH);
+      const s = pnlSummary(r);
+      expect(s.map((l) => l.key)).toEqual([
+        "revenue",
+        "cogs",
+        "grossProfit",
+        "operating",
+        "ebit",
+        "netIncome",
+      ]);
+      expect(s.map((l) => l.amount)).toEqual([
+        r.totalRevenue,
+        r.totalCogs,
+        r.grossProfit,
+        r.totalOperating,
+        r.operatingProfit,
+        r.netProfit,
+      ]);
+      // COGS and Opex are taken off (printed in brackets); the three results
+      // are subtotals.
+      expect(s.filter((l) => l.deduct).map((l) => l.key)).toEqual([
+        "cogs",
+        "operating",
+      ]);
+      expect(s.filter((l) => l.subtotal).map((l) => l.key)).toEqual([
+        "grossProfit",
+        "ebit",
+        "netIncome",
+      ]);
+    });
+
+    it("has EBIT = gross profit − Opex and net income = EBIT + other income − other expense", () => {
+      const r = profitLoss(month(), MONTH);
+      const by = Object.fromEntries(pnlSummary(r).map((l) => [l.key, l]));
+      expect(r.totalOperating).toBe(2_000_000);
+      expect(by.ebit!.amount).toBe(r.grossProfit - r.totalOperating);
+      const otherIn = r.otherIncome.reduce((n, l) => n + l.amount, 0);
+      const otherOut = r.otherExpense.reduce((n, l) => n + l.amount, 0);
+      expect(otherIn).toBe(10_000);
+      expect(otherOut).toBe(30_000);
+      expect(by.netIncome!.amount).toBe(by.ebit!.amount + otherIn - otherOut);
+    });
+
+    it("gives each line as a share of revenue", () => {
+      const r = profitLoss(month(), MONTH);
+      // Signed as it adds up: a cost takes its share off.
+      for (const l of pnlSummary(r))
+        expect(l.ofRevenue).toBeCloseTo(
+          (l.deduct ? -l.amount : l.amount) / r.totalRevenue,
+          10,
+        );
+      expect(pnlSummary(r)[0]!.ofRevenue).toBe(1);
+      expect(
+        pnlSummary(profitLoss(empty(), MONTH)).every((l) => l.ofRevenue === 0),
+      ).toBe(true);
+    });
   });
 });

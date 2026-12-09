@@ -4119,6 +4119,37 @@ Decisions that outlived those documents:
     shown row has some. Copy via `useMarketplaceNotes` (PnlStatement).
   - `test/marketplacePot.test.ts`, `test/invoicePnl.test.tsx`,
     `test/saleDetailPage.test.tsx`, `test/inboundPnl.test.tsx`.
+- **Six lines first on every P&L but the inbound's — 2026-12-09.** Owner:
+  *"Make sure the PnL covers these: Revenue, COGS, GP, Opex, EBIT, Net
+  income — in order. Then the detail can be seen below these 6 lines."* No
+  schema change; figures unchanged.
+  - `pnlSummary` (lib/profitLoss.ts) gives the six from a period's totals —
+    revenue, COGS, gross profit, operating expenses, EBIT (=
+    `operatingProfit`), net income — each with `ofRevenue` (signed; a cost
+    negative). `salePnlSummary` does one sale: its selling costs (`costs`)
+    are its Opex and EBIT = net income (both shown, so it reads as the main
+    P&L). `PnlSummary` (components/PnlStatement) draws them: amount (COGS
+    and Opex bracketed), *% of revenue*, GP/EBIT/Net bold over a rule, a
+    loss bracketed + error colour + "Loss". ⚠️ Net income − EBIT is the
+    non-operating result: NOT a seventh line, an info tip on Net income.
+  - **Statement tab:** the six, then *Details* — the full statement in the
+    same order, sections named as the six; non-operating is one section
+    (*Non-operating income & expenses*) parted by two `subheading` rows.
+    Lines still pick their transactions. The Statement export writes the six
+    (with % of revenue) and then the details. **By month:** six columns in
+    that order; the graph has six series with COGS and Opex off by default
+    (`TimeSeriesChart` `defaultHidden`; slots 5–6 magenta/green, validated
+    both modes). **Sale P&L:** the six under the KPI strip, ABOVE the item
+    table; the costs table is headed *Operating expenses*; the old gross →
+    net block is gone. Inbound P&L unchanged (no Opex).
+  - Labels EN / ID: Revenue / Pendapatan · Cost of goods sold (COGS) /
+    Harga pokok penjualan (HPP) · Gross profit / Laba kotor · Operating
+    expenses / Beban operasional · EBIT / EBIT (laba operasional) · Net
+    income / Laba bersih. "Net operating income"/"Pendapatan bersih
+    operasional" and "Net profit" are gone from the statements; "Biaya …
+    operasional" → "Beban …".
+  - `test/profitLoss.test.ts`, `test/saleProfitLoss.test.ts`,
+    `test/profitLossSummary.test.tsx`, `test/invoicePnl.test.tsx`.
 - **Photos on request, a short list of hand-overs, and lists answered per
   question — 2026-11-16** (owner). Three changes, both bots.
   - **Photos go only when the customer asks** (`asksForPhotos`, policy.ts).

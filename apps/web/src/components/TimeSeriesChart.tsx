@@ -29,7 +29,13 @@
  * - **Categorical hues in fixed order, never cycled.** Slots 1–4 are blue,
  *   orange, aqua, yellow, in that order, and a series keeps its slot when the
  *   others are switched off — colour follows the entity, not its rank, so
- *   hiding "Income" must not repaint "Expenses" in Income's blue.
+ *   hiding "Income" must not repaint "Expenses" in Income's blue. Slots 5–6
+ *   (magenta, green) arrived 2026-12-09 for P&L's six summary figures; the
+ *   six were run through the validator in both modes (CVD and normal-vision
+ *   separation pass; three light hues under 3:1, relieved by the end labels
+ *   and the table). A caller with more than four series starts the extra
+ *   ones switched off (`defaultHidden`), so no more than four are drawn and
+ *   labelled until somebody asks for them.
  * - **Both palettes are chosen, not flipped.** The dark column is the same four
  *   hues re-stepped for a dark surface and validated against it.
  * - **Direct labels are mandatory at four series**, and two of the light-mode
@@ -49,8 +55,8 @@ import { ColorSchemeContext } from "../theme/context";
 
 /** Categorical slots 1–4, light and dark, from the validated house palette. */
 const SERIES_COLORS = {
-  light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"],
-  dark: ["#3987e5", "#d95926", "#199e70", "#c98500"],
+  light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#ee7fac", "#008a17"],
+  dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#e24d8b", "#0aac23"],
 } as const;
 
 export interface ChartSeries {
@@ -69,6 +75,8 @@ export interface TimeSeriesChartProps {
   /** Compact axis text for the y ticks; falls back to `format`. */
   formatTick?: (n: number) => string;
   height?: number;
+  /** Series keys that start switched off; the reader can tick them on. */
+  defaultHidden?: readonly string[];
 }
 
 const PAD = { top: 16, right: 92, bottom: 28, left: 76 };
@@ -92,6 +100,7 @@ export function TimeSeriesChart({
   format,
   formatTick,
   height = 280,
+  defaultHidden = [],
 }: TimeSeriesChartProps) {
   // Light outside a ThemeProvider (a page rendered bare in a test) rather
   // than a throw: a chart is never the reason a screen should fail.
@@ -109,7 +118,7 @@ export function TimeSeriesChart({
 
   // Hidden rather than filtered: a series keeps its slot index while off, which
   // is what stops the remaining lines changing colour when one is unticked.
-  const [hidden, setHidden] = useState<string[]>([]);
+  const [hidden, setHidden] = useState<string[]>(() => [...defaultHidden]);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 

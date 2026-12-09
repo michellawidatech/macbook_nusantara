@@ -22,6 +22,10 @@
  *   secondary headers, tabular figures, a total row with one top rule
  *   (`withTotalRow`).
  * - **Status as a dot and a word** (`StatusDot`), not a filled tag.
+ * - **Six lines first** (`PnlSummary`, owner 2026-12-09: *"Revenue, COGS,
+ *   GP, Opex, EBIT, Net income — in order. Then the detail can be seen
+ *   below these 6 lines."*) — the period report and one sale's P&L open
+ *   with the same compact summary, the detail under it.
  * - **Section headings** (`PnlSectionHeading`) carry their counts in
  *   secondary text, and explanations live in a focusable info tip
  *   (`InfoTip`) or one footnote (`PnlFootnote`) at the foot of the view —
@@ -40,7 +44,11 @@ import { labelOf, ORDER_SOURCE } from "../i18n/enumLabels.js";
 import { useLayoutMode } from "../layouts/useLayoutMode";
 import { fmtRp } from "../lib/format.js";
 import type { SaleMarketplaceMoney } from "../lib/marketplacePot.js";
-import type { PnlItem } from "../lib/profitLoss.js";
+import type {
+  PnlItem,
+  PnlSummaryKey,
+  PnlSummaryLine,
+} from "../lib/profitLoss.js";
 import { SPACE, TYPE, WEIGHT } from "../theme/tokens";
 
 /** Labels and secondary lines in the P&L views: between `TYPE.sm` and `md`. */
@@ -50,9 +58,16 @@ const CAPTION = 13;
 export const fmtPnl = (n: number): string =>
   n < 0 ? `(${fmtRp(-n)})` : fmtRp(Math.abs(n));
 
-/** One printed row of the statement — on screen and in the export alike. */
+/** A share of revenue, bracketed when it is taken off: "62.5%", "(37.5%)". */
+export const fmtPnlPct = (x: number): string =>
+  x < 0 ? `(${(-x * 100).toFixed(1)}%)` : `${(x * 100).toFixed(1)}%`;
+
+/**
+ * One printed row of the statement — on screen and in the export alike. A
+ * `subheading` parts a section in two (non-operating income | expenses).
+ */
 export interface PnlRow {
-  readonly kind: "heading" | "line" | "total" | "grand";
+  readonly kind: "heading" | "subheading" | "line" | "total" | "grand";
   readonly key?: string;
   readonly label: string;
   readonly amount?: number;
@@ -129,6 +144,178 @@ export function usePnlLineLabel(): (key: string) => string {
   };
 }
 
+/** A summary line's name (2026-12-09), as literal `t()` calls. */
+export function usePnlSummaryLabel(): (key: PnlSummaryKey) => string {
+  const { t } = useTranslation();
+  return (key) => {
+    switch (key) {
+      case "revenue":
+        return t("pnl.revenue", "Revenue");
+      case "cogs":
+        return t("pnl.cogs", "Cost of goods sold (COGS)");
+      case "grossProfit":
+        return t("pnl.grossProfit", "Gross profit");
+      case "operating":
+        return t("pnl.operating", "Operating expenses");
+      case "ebit":
+        return t("pnl.operatingProfit", "EBIT");
+      case "netIncome":
+        return t("pnl.netProfit", "Net income");
+    }
+  };
+}
+
+/**
+ * The six-line summary a P&L opens with (owner 2026-12-09): Revenue, COGS,
+ * Gross profit, Operating expenses, EBIT, Net income — in that order, from
+ * `pnlSummary` / `salePnlSummary`. Each with its amount (what is taken off in
+ * brackets) and its share of revenue, right-aligned and tabular; the three
+ * results bold over a rule. A result below zero is in brackets, in the error
+ * colour AND says "Loss". Net income − EBIT is the non-operating result: not
+ * a seventh line, but said in an info tip on Net income (`netInfo`).
+ */
+export function PnlSummary({
+  lines,
+  netInfo,
+  testId = "pnl-summary",
+}: {
+  readonly lines: readonly PnlSummaryLine[];
+  /** What Net income is made of; the period statement's by default. */
+  readonly netInfo?: string;
+  readonly testId?: string;
+}) {
+  const { t } = useTranslation();
+  const { token } = theme.useToken();
+  const label = usePnlSummaryLabel();
+  const noRevenue = (lines.find((l) => l.key === "revenue")?.amount ?? 0) === 0;
+  // ONE grid, the rows `display: contents`: the two figure columns are as
+  // wide as their widest figure in every row, so they line up, and the
+  // names take the rest (a fixed width wrapped "Cost of goods sold (COGS)"
+  // in the Statement's column). Padding and rules are therefore the cells'.
+  const cell = (style?: CSSProperties): CSSProperties => ({
+    padding: "6px 8px",
+    lineHeight: 1.5,
+    ...style,
+  });
+  // A figure needs no gutter of its own on the left: the column before it
+  // ends in text, never in a figure.
+  const figure: CSSProperties = {
+    textAlign: "right",
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+    paddingInlineStart: 4,
+  };
+  const info =
+    netInfo ??
+    t(
+      "pnl.netIncomeInfo",
+      "EBIT plus non-operating income less non-operating expenses (see details)",
+    );
+  const head = cell({
+    ...figure,
+    paddingBlock: 2,
+    fontSize: CAPTION,
+    fontWeight: 500,
+    color: token.colorTextSecondary,
+  });
+  return (
+    <div
+      role="table"
+      aria-label={t("pnl.summary", "Summary")}
+      data-testid={testId}
+      style={{
+        display: "grid",
+        gridTemplateColumns: "minmax(0, 1fr) auto auto",
+        alignItems: "center",
+      }}
+    >
+      <div role="row" style={{ display: "contents" }}>
+        <div
+          role="columnheader"
+          aria-label={t("pnl.account", "Account")}
+          style={head}
+        />
+        <div role="columnheader" style={head}>
+          {t("pnl.amount", "Amount")}
+        </div>
+        <div role="columnheader" style={head}>
+          {t("pnl.ofRevenue", "% of revenue")}
+        </div>
+      </div>
+      {lines.map((l) => {
+        const shown = l.deduct ? -l.amount : l.amount;
+        const loss = l.subtotal && l.amount < 0;
+        const color = loss ? token.colorErrorText : undefined;
+        const ruled: CSSProperties = {
+          alignSelf: "stretch",
+          display: "flex",
+          alignItems: "center",
+          borderTop: l.subtotal
+            ? `1px solid ${token.colorTextQuaternary}`
+            : undefined,
+        };
+        return (
+          <div
+            key={l.key}
+            role="row"
+            data-testid="pnl-summary-line"
+            data-key={l.key}
+            style={{
+              display: "contents",
+              fontWeight: l.subtotal ? WEIGHT.strong : WEIGHT.regular,
+            }}
+          >
+            <div role="rowheader" style={cell({ ...ruled, gap: SPACE.xs })}>
+              <span>{label(l.key)}</span>
+              {l.key === "netIncome" && <InfoTip text={info} />}
+              {/* Said beside the figure, but in this cell: in the figure's
+                  it widened the column and wrapped the names. */}
+              {loss && (
+                <span
+                  style={{
+                    marginInlineStart: "auto",
+                    paddingInlineStart: SPACE.sm,
+                    fontSize: CAPTION,
+                    fontWeight: 500,
+                    color: token.colorErrorText,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {t("invoicePnl.loss", "Loss")}
+                </span>
+              )}
+            </div>
+            <div
+              role="cell"
+              style={cell({
+                ...figure,
+                ...ruled,
+                justifyContent: "flex-end",
+                color,
+              })}
+            >
+              {fmtPnl(shown)}
+            </div>
+            <div
+              role="cell"
+              style={cell({
+                ...figure,
+                ...ruled,
+                justifyContent: "flex-end",
+                minWidth: 72,
+                color: color ?? token.colorTextSecondary,
+                fontWeight: l.subtotal ? 500 : WEIGHT.regular,
+              })}
+            >
+              {noRevenue ? "—" : fmtPnlPct(l.ofRevenue)}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * One row of a statement. A line may be PICKED (the period report lists its
  * transactions beside the statement) or OPENED (one sale's statement lists
@@ -159,8 +346,9 @@ export function StatementRow({
   readonly controls?: string;
 }) {
   const { token } = theme.useToken();
-  const strong = row.kind !== "line";
-  const heading = row.kind === "heading";
+  const sub = row.kind === "subheading";
+  const strong = row.kind !== "line" && !sub;
+  const heading = row.kind === "heading" || sub;
   const cell = (child: ReactNode, style?: CSSProperties) => (
     <div role="cell" style={style}>
       {child}
@@ -220,7 +408,7 @@ export function StatementRow({
         fontWeight: strong ? WEIGHT.strong : WEIGHT.regular,
         fontSize: heading ? CAPTION : undefined,
         color: heading ? token.colorTextSecondary : undefined,
-        marginTop: heading ? SPACE.sm : 0,
+        marginTop: row.kind === "heading" ? SPACE.sm : 0,
         borderTop:
           row.kind === "total" || row.kind === "grand"
             ? `1px solid ${border}`
@@ -228,7 +416,9 @@ export function StatementRow({
         borderBottom: row.kind === "grand" ? `3px double ${border}` : undefined,
       }}
     >
-      {cell(label, { paddingLeft: row.kind === "line" ? SPACE.md : 0 })}
+      {cell(label, {
+        paddingLeft: row.kind === "line" ? SPACE.md : sub ? SPACE.sm : 0,
+      })}
       {cell(row.amount === undefined ? "" : fmtPnl(row.amount), {
         textAlign: "right",
         fontVariantNumeric: "tabular-nums",

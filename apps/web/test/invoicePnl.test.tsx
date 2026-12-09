@@ -112,21 +112,51 @@ describe("the faktur's P&L view", () => {
     expect(items.textContent).toContain("Total");
     for (const figure of [r.totalRevenue, r.totalCogs, r.grossProfit])
       expect(items.textContent).toContain(fmtPnl(figure));
+    // The selling costs are the sale's operating expenses (2026-12-09).
     const costs = within(view).getByTestId("sale-pnl-costs");
+    expect(costs.textContent).toContain("Operating expenses");
     expect(costs.textContent).toContain("Shipping / ongkir");
     expect(costs.textContent).toContain(fmtPnl(40_000));
-    const net = within(view).getByTestId("sale-pnl-net");
-    expect(net.textContent).toContain("Gross profit");
-    expect(net.textContent).toContain(fmtPnl(r.grossProfit));
-    expect(net.textContent).toContain("Net profit");
-    expect(net.textContent).toContain(fmtPnl(r.netProfit));
+
+    // 2026-12-09 (owner: "Revenue, COGS, GP, Opex, EBIT, Net income — in
+    // order"): the six lines under the KPI strip, ABOVE the item table.
+    const summary = within(view).getByTestId("pnl-summary");
+    const lines = within(summary).getAllByTestId("pnl-summary-line");
+    expect(lines.map((l) => l.getAttribute("data-key"))).toEqual([
+      "revenue",
+      "cogs",
+      "grossProfit",
+      "operating",
+      "ebit",
+      "netIncome",
+    ]);
+    const shown = [
+      ["Revenue", fmtPnl(r.totalRevenue)],
+      ["Cost of goods sold (COGS)", fmtPnl(-r.totalCogs)],
+      ["Gross profit", fmtPnl(r.grossProfit)],
+      ["Operating expenses", fmtPnl(-r.totalCosts)],
+      ["EBIT", fmtPnl(r.netProfit)],
+      ["Net income", fmtPnl(r.netProfit)],
+    ];
+    lines.forEach((l, i) => {
+      expect(l.textContent).toContain(shown[i]![0]);
+      expect(l.textContent).toContain(shown[i]![1]);
+    });
+    expect(lines[5]!.textContent).toContain(`${(r.margin * 100).toFixed(1)}%`);
+    const before = (a: Element, b: Element) =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(before(kpis, summary)).toBe(true);
+    expect(before(summary, items)).toBe(true);
+    expect(before(summary, costs)).toBe(true);
+    // The old gross → net block under the tables is gone.
+    expect(within(view).queryByTestId("sale-pnl-net")).toBeNull();
 
     // Screen only: never on the paper, and the paper is still there to print.
     expect(view.closest(".no-print")).not.toBeNull();
     expect(printRoot()).not.toBeNull();
     expect(printRoot().contains(view)).toBe(false);
     const paper = printRoot().textContent ?? "";
-    for (const text of ["Net profit", "Gross profit", "Cost of units sold"])
+    for (const text of ["Net income", "Gross profit", "Cost of units sold"])
       expect(paper).not.toContain(text);
     expect(paper).toContain("FAKTUR PENJUALAN");
   });
@@ -234,7 +264,7 @@ describe("the faktur's P&L view", () => {
     expect(screen.getByText("FAKTUR PENJUALAN")).toBeInTheDocument();
     expect(screen.queryByText("Profit & loss")).toBeNull();
     expect(screen.queryByTestId("sale-pnl")).toBeNull();
-    expect(document.body.textContent).not.toContain("Net profit");
+    expect(document.body.textContent).not.toContain("Net income");
   });
 
   it("is not there outside the signed-in shell", () => {
