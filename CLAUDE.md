@@ -4101,6 +4101,24 @@ Decisions that outlived those documents:
   - `test/inboundProfitLoss.test.ts`, `test/saleProfitLoss.test.ts`,
     `test/inboundPnl.test.tsx`, `test/invoicePnl.test.tsx`,
     `test/saleDetailPage.test.tsx`.
+- **Collected, with a note of what a marketplace holds — 2026-12-09.**
+  Owner: *"Collected, but give note still in Shopee balance."* Collected and
+  realised profit are UNCHANGED (they keep counting marketplace money); a
+  secondary line says how much of it is not in the shop's cash or bank.
+  - `saleMarketplaceMoney(db, order)` (lib/marketplacePot.ts), per channel:
+    `inBalance` (released — `marketplacePotOf`; only "went into" the balance,
+    withdrawals are pooled) and `awaiting` (`awaitingChannelOf`). Same inputs
+    as `cashflowRows`: cutoff `settings.marketplacePotFrom`, released =
+    `isRecordedPayout` of the payment's settlement, `inBalance` false in no
+    pot, DUE skipped. Gross payment amounts (the part of Collected), not net
+    of the fee. Settled before the cutoff = bank = no note.
+  - Shown on the sale P&L's Realised profit and Outstanding cards
+    (`PnlKpi.more`), under Collected on the sale page's Payments card, and
+    under the realised figure on Per invoice (short form); Per invoice's
+    export gains *In marketplace balance*, and *Awaiting release* when any
+    shown row has some. Copy via `useMarketplaceNotes` (PnlStatement).
+  - `test/marketplacePot.test.ts`, `test/invoicePnl.test.tsx`,
+    `test/saleDetailPage.test.tsx`, `test/inboundPnl.test.tsx`.
 - **Photos on request, a short list of hand-overs, and lists answered per
   question — 2026-11-16** (owner). Three changes, both bots.
   - **Photos go only when the customer asks** (`asksForPhotos`, policy.ts).

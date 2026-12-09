@@ -20,8 +20,10 @@
  * The invoice face is the sale on screen, in antd rather than the paper's
  * plain HTML so it reads on a phone: details, items with serials (the
  * returned ones marked), the totals, payments with their state and what is
- * collected and outstanding (`saleCollection`, the P&L's own figures), and
- * the returns. A sale not in this store's data — another store's, or none —
+ * collected and outstanding (`saleCollection`, the P&L's own figures) —
+ * with what of Collected is in, or awaiting release from, a marketplace's
+ * balance under it (owner 2026-12-09: *"Collected, but give note still in
+ * Shopee balance"*) — and the returns. A sale not in this store's data — another store's, or none —
  * is the usual 404.
  */
 import { useState, type ReactNode } from "react";
@@ -41,6 +43,7 @@ import { useTranslation } from "react-i18next";
 import { DataTable } from "../../components/DataTable";
 import { InvoiceModal } from "../../components/Invoice";
 import { PageContainer } from "../../components/PageContainer";
+import { useMarketplaceNotes } from "../../components/PnlStatement";
 import { SaleProfitLossView } from "../../components/SaleProfitLossView";
 import { ChangeRequestedTag } from "../../components/ChangeRequestParts";
 import { useCanApprove } from "../../hooks/useCanApprove.js";
@@ -52,6 +55,7 @@ import { useStaff } from "../../hooks/useStaff.js";
 import { labelOf, ORDER_SOURCE } from "../../i18n/enumLabels.js";
 import { customerLabel } from "../../lib/customers.js";
 import { fmtDate, fmtDateTime, fmtNone, fmtRp } from "../../lib/format.js";
+import { saleMarketplaceMoney } from "../../lib/marketplacePot.js";
 import { saleCollection } from "../../lib/profitLoss.js";
 import { paymentsOf } from "../../lib/salePayments.js";
 import { paymentRefOf, returnedSerials } from "../../lib/saleStatus.js";
@@ -96,6 +100,7 @@ export function SaleDetailPage() {
   );
   const [printing, setPrinting] = useState(false);
   const [editing, setEditing] = useState(false);
+  const marketplaceNotes = useMarketplaceNotes();
 
   const order = db.orders.find((o) => o.id === orderId);
   if (order === undefined)
@@ -172,6 +177,7 @@ export function SaleDetailPage() {
         : [];
   const returns = (order.adjustments ?? []).filter((a) => a.type === "RETUR");
   const { bill, collected, outstanding } = saleCollection(order);
+  const held = marketplaceNotes(saleMarketplaceMoney(db, order));
 
   const methodName = (code: string) =>
     db.paymentMethods.find((m) => m.code === code)?.label ?? code;
@@ -411,6 +417,21 @@ export function SaleDetailPage() {
         />
         <div style={{ maxWidth: 420, marginInlineStart: "auto" }}>
           {sumLine(t("pnl.collected", "Collected"), fmtRp(collected))}
+          {held.map((line) => (
+            <Typography.Text
+              key={line}
+              type="secondary"
+              data-testid="sale-detail-marketplace-note"
+              style={{
+                display: "block",
+                textAlign: "right",
+                fontSize: TYPE.sm,
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {line}
+            </Typography.Text>
+          ))}
           {sumLine(
             t("invoicePnl.outstanding", "Outstanding"),
             fmtRp(outstanding),

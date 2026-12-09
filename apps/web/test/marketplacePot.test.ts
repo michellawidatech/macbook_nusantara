@@ -13,6 +13,7 @@ import {
   marketplacePotOf,
   marketplacePots,
   potBasesOf,
+  saleMarketplaceMoney,
   withdrawalChannel,
 } from "../src/lib/marketplacePot.js";
 import {
@@ -462,5 +463,76 @@ describe("profit per invoice", () => {
     expect(row!.revenue).toBe(100_000);
     expect(row!.cost).toBe(0);
     expect(row!.profit).toBe(100_000);
+  });
+});
+
+/*
+ * "Collected, but give note still in Shopee balance" (owner 2026-12-09): a
+ * sale's Collected counts what a marketplace holds for it, so every screen
+ * that shows it says how much of it is in a seller balance, or not released
+ * yet — by the same rule as the pots above.
+ */
+describe("a sale's money a marketplace holds", () => {
+  it("is in Shopee's balance, whole, once the payout is recorded", () => {
+    const db = empty();
+    const o = sale(db, "o-note-released", [
+      shopee("p-note-released", 5_200_000, "PENDING"),
+    ]);
+    deduct(db, o.id, "p-note-released", 200_000);
+    expect(saleMarketplaceMoney(db, o)).toEqual([
+      { channel: "SHOPEE", inBalance: 5_200_000, awaiting: 0 },
+    ]);
+  });
+
+  it("is awaiting release while no payout is recorded", () => {
+    const db = empty();
+    const o = sale(db, "o-note-waiting", [
+      shopee("p-note-waiting", 5_200_000, "PENDING"),
+    ]);
+    expect(saleMarketplaceMoney(db, o)).toEqual([
+      { channel: "SHOPEE", inBalance: 0, awaiting: 5_200_000 },
+    ]);
+  });
+
+  it("is nothing on a cash sale", () => {
+    const db = empty();
+    const o = sale(db, "o-note-cash", [
+      {
+        id: "p-note-cash",
+        method: "TUNAI",
+        amount: 3_000_000,
+        state: "SETTLED",
+        at: AT,
+      },
+    ]);
+    expect(saleMarketplaceMoney(db, o)).toEqual([]);
+  });
+
+  it("is nothing for a payment settled before the cutoff — that is bank money", () => {
+    const db = empty();
+    db.settings.marketplacePotFrom = LATER;
+    const o = sale(db, "o-note-old", [
+      shopee("p-note-old", 4_000_000, "SETTLED"),
+    ]);
+    expect(saleMarketplaceMoney(db, o)).toEqual([]);
+  });
+
+  it("counts only the marketplace part of a split sale, per state", () => {
+    const db = empty();
+    const o = sale(db, "o-note-mixed", [
+      {
+        id: "p-note-mixed-cash",
+        method: "TUNAI",
+        amount: 1_000_000,
+        state: "SETTLED",
+        at: AT,
+      },
+      shopee("p-note-mixed-in", 3_000_000, "PENDING"),
+      shopee("p-note-mixed-wait", 2_000_000, "PENDING"),
+    ]);
+    deduct(db, o.id, "p-note-mixed-in", 100_000);
+    expect(saleMarketplaceMoney(db, o)).toEqual([
+      { channel: "SHOPEE", inBalance: 3_000_000, awaiting: 2_000_000 },
+    ]);
   });
 });

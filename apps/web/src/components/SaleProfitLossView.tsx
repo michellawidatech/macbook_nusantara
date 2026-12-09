@@ -28,6 +28,10 @@
  * profit once the sale is paid) and **Outstanding**, with "Collected Rp X of
  * Rp Y" under it while the bill is open. Profit figures say Profit/Loss in
  * words and by sign. Copy reworded to standard finance terms the same day.
+ *
+ * Collected counts money a marketplace holds for the sale; the Realised
+ * profit and Outstanding cards say how much of it (owner 2026-12-09:
+ * *"Collected, but give note still in Shopee balance"* — `useMarketplaceNotes`).
  */
 import { Alert, Flex, Typography, theme } from "antd";
 import { useTranslation } from "react-i18next";
@@ -40,6 +44,7 @@ import {
   PnlKpiRow,
   PnlLineRows,
   StatementRow,
+  useMarketplaceNotes,
   usePnlLineLabel,
 } from "./PnlStatement";
 
@@ -53,8 +58,10 @@ export function SaleProfitLossView({
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const lineLabel = usePnlLineLabel();
+  const marketplaceNotes = useMarketplaceNotes();
   const r = saleProfitLoss(db, order.id);
   if (r === undefined) return null;
+  const held = marketplaceNotes(r.marketplace);
 
   const border = token.colorBorderSecondary;
   const paid = r.outstanding <= 0;
@@ -109,6 +116,7 @@ export function SaleProfitLossView({
                       bill: fmtRp(r.bill),
                     },
                   ),
+              more: held,
             },
             {
               key: "projected",
@@ -131,6 +139,7 @@ export function SaleProfitLossView({
                       bill: fmtRp(r.bill),
                     },
                   ),
+              more: held,
             },
           ]}
         />

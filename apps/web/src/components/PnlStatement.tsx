@@ -18,7 +18,9 @@ import {
   RiseOutlined,
 } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
+import { labelOf, ORDER_SOURCE } from "../i18n/enumLabels.js";
 import { fmtRp } from "../lib/format.js";
+import type { SaleMarketplaceMoney } from "../lib/marketplacePot.js";
 import type { PnlItem, PnlLine } from "../lib/profitLoss.js";
 import { SPACE, TYPE } from "../theme/tokens";
 
@@ -350,6 +352,51 @@ export interface PnlKpi {
   readonly profit?: boolean;
   /** One short secondary line under the figure. */
   readonly note?: ReactNode;
+  /** Further secondary lines under the note — the marketplace's share. */
+  readonly more?: readonly string[];
+}
+
+/**
+ * "Incl. Rp 5.200.000 in Shopee balance", "Rp 1.000.000 awaiting release
+ * from Shopee" — what of a sale's Collected a marketplace holds (owner
+ * 2026-12-09: *"Collected, but give note still in Shopee balance"*).
+ * `short` drops the "Incl." for a table cell. One line per channel and state.
+ */
+export function useMarketplaceNotes() {
+  const { t } = useTranslation();
+  return (money: readonly SaleMarketplaceMoney[], short = false): string[] =>
+    money.flatMap((m) => {
+      const channel = labelOf(ORDER_SOURCE, m.channel, t);
+      return [
+        ...(m.inBalance > 0
+          ? [
+              short
+                ? t(
+                    "pnl.inChannelBalance",
+                    "{{amount}} in {{channel}} balance",
+                    {
+                      amount: fmtRp(m.inBalance),
+                      channel,
+                    },
+                  )
+                : t(
+                    "pnl.inclChannelBalance",
+                    "Incl. {{amount}} in {{channel}} balance",
+                    { amount: fmtRp(m.inBalance), channel },
+                  ),
+            ]
+          : []),
+        ...(m.awaiting > 0
+          ? [
+              t(
+                "pnl.awaitingRelease",
+                "{{amount}} awaiting release from {{channel}}",
+                { amount: fmtRp(m.awaiting), channel },
+              ),
+            ]
+          : []),
+      ];
+    });
 }
 
 /**
@@ -431,6 +478,15 @@ export function PnlKpiRow({
               {k.note}
             </Typography.Text>
           )}
+          {k.more?.map((line) => (
+            <Typography.Text
+              key={line}
+              type="secondary"
+              style={{ fontSize: TYPE.sm, fontVariantNumeric: "tabular-nums" }}
+            >
+              {line}
+            </Typography.Text>
+          ))}
         </div>
       ))}
     </div>

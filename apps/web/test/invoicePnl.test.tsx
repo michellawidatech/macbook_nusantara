@@ -162,6 +162,60 @@ describe("the faktur's P&L view", () => {
     expect(kpi("realised")).toContain(fmtPnl(r.netProfit - 6_000_000));
   });
 
+  it("notes what of the collected money a marketplace holds", async () => {
+    const { db, order } = sale();
+    delete db.settings.marketplacePotFrom;
+    order.source = "SHOPEE";
+    order.settled = false;
+    order.payments = [
+      {
+        id: "p-in-balance",
+        method: "MARKETPLACE",
+        amount: 5_000_000,
+        state: "PENDING",
+        channel: "SHOPEE",
+        at: IN,
+      },
+      {
+        id: "p-awaiting",
+        method: "MARKETPLACE",
+        amount: 4_050_000,
+        state: "PENDING",
+        channel: "SHOPEE",
+        at: IN,
+      },
+    ];
+    db.settlements.push({
+      id: "stl-in-balance",
+      paymentId: "p-in-balance",
+      orderId: order.id,
+      channel: "SHOPEE",
+      gross: 5_000_000,
+      fees: [{ id: "f", kind: "OTHER", label: "Komisi", amount: 100_000 }],
+      received: 4_900_000,
+      at: IN,
+      staff: "t",
+    } as MockDb["settlements"][number]);
+    open(staff(true), db, order);
+    await userEvent.click(screen.getByText("Profit & loss"));
+    const kpis = await screen.findByTestId("sale-pnl-kpis");
+    for (const key of ["realised", "outstanding"]) {
+      const text = within(kpis).getByTestId(`pnl-kpi-${key}`).textContent;
+      expect(text).toContain(`Incl. ${fmtRp(5_000_000)} in Shopee balance`);
+      expect(text).toContain(
+        `${fmtRp(4_050_000)} awaiting release from Shopee`,
+      );
+    }
+  });
+
+  it("has no marketplace note on a cash sale", async () => {
+    const { db, order } = sale();
+    open(staff(true), db, order);
+    await userEvent.click(screen.getByText("Profit & loss"));
+    const kpis = await screen.findByTestId("sale-pnl-kpis");
+    expect(kpis.textContent).not.toMatch(/balance|awaiting release/);
+  });
+
   it("warns when a piece's cost is unknown", async () => {
     const { db, order } = sale();
     order.serials.push("NO-SUCH-SERIAL");

@@ -54,7 +54,12 @@
 import type { MockDb } from "../mock/seed.js";
 import { customerLabel } from "./customers.js";
 import { keptDps } from "./dp.js";
-import { isRecordedPayout, POT_CHANNELS } from "./marketplacePot.js";
+import {
+  isRecordedPayout,
+  POT_CHANNELS,
+  saleMarketplaceMoney,
+  type SaleMarketplaceMoney,
+} from "./marketplacePot.js";
 import { customerDebtOf } from "./payableReceivable.js";
 import { billAfterReturns, paymentsOf } from "./salePayments.js";
 import { saleReturnStatus, type SaleReturnStatus } from "./saleStatus.js";
@@ -865,6 +870,8 @@ export interface InvoiceProfitRow {
   readonly outstanding: number;
   /** `netProfit − outstanding` (`SaleProfitLoss.realisedProfit`). */
   readonly realisedProfit: number;
+  /** What of `collected` a marketplace holds (`SaleProfitLoss.marketplace`). */
+  readonly marketplace: readonly SaleMarketplaceMoney[];
 }
 
 /**
@@ -911,6 +918,7 @@ export function invoiceProfits(db: MockDb, p: Period): InvoiceProfitRow[] {
         collected: s.collected,
         outstanding: s.outstanding,
         realisedProfit: s.realisedProfit,
+        marketplace: s.marketplace,
       };
     })
     .sort((a, b) => b.at.localeCompare(a.at));
@@ -972,6 +980,13 @@ export interface SaleProfitLoss {
    * once the sale is paid; below zero while most of it is not.
    */
   readonly realisedProfit: number;
+  /**
+   * What of `collected` is with Shopee or Tokopedia rather than in the
+   * shop's cash or bank (owner 2026-12-09: *"Collected, but give note still
+   * in Shopee balance"*) — `saleMarketplaceMoney`. A note; `collected` and
+   * `realisedProfit` count it either way.
+   */
+  readonly marketplace: readonly SaleMarketplaceMoney[];
 }
 
 /**
@@ -1110,5 +1125,6 @@ function saleStatement(ctx: SaleContext, o: Order): SaleProfitLoss {
     collected,
     outstanding,
     realisedProfit: netProfit - outstanding,
+    marketplace: saleMarketplaceMoney(db, o),
   };
 }
