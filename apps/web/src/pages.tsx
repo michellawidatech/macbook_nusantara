@@ -29,6 +29,7 @@ import { DiscountFormPage } from "./routes/discounts/DiscountFormPage.js";
 import { DiscountsPage } from "./routes/discounts/DiscountsPage.js";
 import { IncomeExpensePage } from "./routes/finance/CashflowPage.js";
 import { TransactionsPage } from "./routes/finance/TransactionsPage.js";
+import { SaleDetailPage } from "./routes/finance/SaleDetailPage.js";
 import { ProfitLossPage } from "./routes/finance/ProfitLossPage.js";
 import { ReconciliationPage } from "./routes/finance/ReconciliationPage.js";
 import { ApprovalsPage } from "./routes/finance/ApprovalsPage.js";
@@ -72,6 +73,8 @@ export const PAGE_ROUTES: readonly PageRoute[] = [
   { path: "/finance/reconciliation", element: <ReconciliationPage /> },
   { path: "/finance/approvals", element: <ApprovalsPage /> },
   { path: "/finance/transactions", element: <TransactionsPage /> },
+  // A sales invoice's own page (owner ask 2026-12-09), like an inbound's.
+  { path: "/finance/transactions/:orderId", element: <SaleDetailPage /> },
   { path: "/finance/receivable", element: <ReceivablePage /> },
   { path: "/finance/payable", element: <PayablePage /> },
   { path: "/chat", element: <ChatbotPage /> },

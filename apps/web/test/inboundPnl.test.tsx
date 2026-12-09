@@ -110,6 +110,12 @@ describe("the P&L page's Per invoice tab", () => {
   it("lists each sale and opens its faktur on its P&L", async () => {
     page();
     await userEvent.click(screen.getByRole("tab", { name: "Per invoice" }));
+    // 2026-12-09: realised (collected) beside the projected profit.
+    expect(
+      (await screen.findAllByText("Realised profit (collected)")).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText("Projected profit").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Sale value").length).toBeGreaterThan(0);
     const button = await codeButton(SALE_CODE);
     expect(button.getAttribute("aria-label")).toBe(
       `Open the P&L of ${SALE_CODE}`,
@@ -127,6 +133,10 @@ describe("the P&L page's Per inbound tab", () => {
     expect(
       await screen.findByText(/Inbounds dated in this period/),
     ).toBeInTheDocument();
+    // 2026-12-09: the projection beside the realised profit.
+    expect(screen.getAllByText("Realised profit").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Projected profit").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Capital recovered").length).toBeGreaterThan(0);
     const button = await codeButton(PO_CODE);
     await userEvent.click(button);
     const view = await screen.findByTestId("inbound-pnl");
@@ -155,10 +165,19 @@ describe("the inbound page's P&L", () => {
     detail(staff(true));
     await userEvent.click(await screen.findByText("Profit & loss"));
     const view = await screen.findByTestId("inbound-pnl");
-    const headline = within(view).getByTestId("inbound-pnl-headline");
-    expect(headline.textContent).toContain("Net realised profit");
-    expect(headline.textContent).toContain("Profit");
-    expect(headline.textContent).toContain("Earned back");
+    // 2026-12-09: four figures — what was bought, made and in the making,
+    // and how much of the cost has come back.
+    const kpis = within(view).getByTestId("inbound-pnl-kpis");
+    const kpi = (key: string) =>
+      within(kpis).getByTestId(`pnl-kpi-${key}`).textContent ?? "";
+    expect(kpi("cost")).toContain("Purchase cost");
+    expect(kpi("cost")).toContain("Rp");
+    expect(kpi("realised")).toContain("Realised profit");
+    expect(kpi("realised")).toMatch(/Profit|Loss/);
+    expect(kpi("projected")).toContain("Projected profit");
+    expect(kpi("projected")).toContain("Projected margin");
+    expect(kpi("recovered")).toContain("Capital recovered");
+    expect(kpi("recovered")).toContain("%");
     // Its sold unit, with the sale it went on.
     expect(view.textContent).toContain(SERIAL);
     expect(view.textContent).toContain(SALE_CODE);

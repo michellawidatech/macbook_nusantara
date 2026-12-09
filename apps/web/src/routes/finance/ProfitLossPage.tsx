@@ -17,6 +17,13 @@
  * - **Per inbound** (2026-12-08) — each purchase invoice dated in the period
  *   with every sale of its units TO DATE (`inboundProfits`); its number opens
  *   the inbound's P&L (`InboundProfitLossView`).
+ * - **Made and making** (owner ask 2026-12-09): Per invoice gained *Realised
+ *   profit (collected)* beside the projected (net) profit, with what is
+ *   outstanding under it; Per inbound gained *Projected profit* (units in
+ *   stock at their asking price) beside the realised. Secondary figures sit
+ *   under their primary so the rows still fit 1512px (Per invoice's margin
+ *   under its projected profit, Per inbound's date under its code); the
+ *   exports carry every figure as its own column.
  * - **By month** — twelve months of revenue, gross and net profit, as a graph
  *   and a table.
  *
@@ -605,13 +612,13 @@ export function ProfitLossPage() {
                 },
                 {
                   key: "revenue",
-                  title: t("pnl.revenue", "Revenue"),
+                  title: t("invoicePnl.saleValue", "Sale value"),
                   numeric: true,
                   value: (r) => fmtRp(r.revenue),
                 },
                 {
                   key: "cost",
-                  title: t("pnl.cost", "Cost"),
+                  title: t("pnl.cogsShort", "COGS"),
                   numeric: true,
                   value: (r) => fmtRp(r.cost),
                 },
@@ -623,13 +630,13 @@ export function ProfitLossPage() {
                 },
                 {
                   key: "costs",
-                  title: t("invoicePnl.costs", "Costs of this sale"),
+                  title: t("invoicePnl.costs", "Selling costs"),
                   numeric: true,
                   value: (r) => fmtRp(r.costs),
                 },
                 {
                   key: "net",
-                  title: t("pnl.netProfit", "Net profit"),
+                  title: t("pnl.projectedProfit", "Projected profit"),
                   numeric: true,
                   value: (r) => fmtPnl(r.netProfit),
                 },
@@ -639,6 +646,24 @@ export function ProfitLossPage() {
                   numeric: true,
                   width: 10,
                   value: (r) => pct(r.netMargin),
+                },
+                {
+                  key: "collected",
+                  title: t("pnl.collected", "Collected"),
+                  numeric: true,
+                  value: (r) => fmtRp(r.collected),
+                },
+                {
+                  key: "outstanding",
+                  title: t("invoicePnl.outstanding", "Outstanding"),
+                  numeric: true,
+                  value: (r) => fmtRp(r.outstanding),
+                },
+                {
+                  key: "realised",
+                  title: t("pnl.realisedProfit", "Realised profit"),
+                  numeric: true,
+                  value: (r) => fmtPnl(r.realisedProfit),
                 },
               ],
             )
@@ -683,7 +708,7 @@ export function ProfitLossPage() {
           sortValue: (r) => r.customer,
         },
         {
-          title: t("pnl.revenue", "Revenue"),
+          title: t("invoicePnl.saleValue", "Sale value"),
           key: "revenue",
           align: "right",
           width: COLUMN.money,
@@ -691,7 +716,7 @@ export function ProfitLossPage() {
           render: (_, r) => fmtRp(r.revenue),
         },
         {
-          title: t("pnl.cost", "Cost"),
+          title: t("pnl.cogsShort", "COGS"),
           key: "cost",
           align: "right",
           width: COLUMN.money,
@@ -707,7 +732,7 @@ export function ProfitLossPage() {
           render: (_, r) => fmtPnl(r.profit),
         },
         {
-          title: t("invoicePnl.costs", "Costs of this sale"),
+          title: t("invoicePnl.costs", "Selling costs"),
           key: "costs",
           align: "right",
           width: COLUMN.money,
@@ -715,20 +740,40 @@ export function ProfitLossPage() {
           render: (_, r) => fmtRp(r.costs),
         },
         {
-          title: t("pnl.netProfit", "Net profit"),
+          title: t("pnl.projectedProfit", "Projected profit"),
           key: "net",
           align: "right",
-          width: COLUMN.money,
+          width: COLUMN.money + 8,
           sortValue: (r) => r.netProfit,
-          render: (_, r) => <strong>{fmtPnl(r.netProfit)}</strong>,
+          render: (_, r) => (
+            <Flex vertical gap={0} align="flex-end">
+              <strong>{fmtPnl(r.netProfit)}</strong>
+              <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+                {t("inboundPnl.marginNote", "margin {{pct}}", {
+                  pct: pct(r.netMargin),
+                })}
+              </Typography.Text>
+            </Flex>
+          ),
         },
         {
-          title: t("pnl.margin", "Margin"),
-          key: "margin",
+          title: t("pnl.realisedCollected", "Realised profit (collected)"),
+          key: "realised",
           align: "right",
-          width: COLUMN.qty,
-          sortValue: (r) => r.netMargin,
-          render: (_, r) => pct(r.netMargin),
+          width: COLUMN.money + 8,
+          sortValue: (r) => r.realisedProfit,
+          render: (_, r) => (
+            <Flex vertical gap={0} align="flex-end">
+              <strong>{fmtPnl(r.realisedProfit)}</strong>
+              <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+                {r.outstanding > 0
+                  ? t("pnl.outstandingNote", "{{amount}} outstanding", {
+                      amount: fmtRp(r.outstanding),
+                    })
+                  : t("invoicePnl.paidInFull", "Paid in full")}
+              </Typography.Text>
+            </Flex>
+          ),
         },
       ]}
     />
@@ -748,7 +793,7 @@ export function ProfitLossPage() {
       <Typography.Text type="secondary">
         {t(
           "pnl.inboundRule",
-          "Inbounds dated in this period, with every sale of their units to date. Revenue is each unit's price less its share of the discount code; a sale's charges and fees are not split per unit, and counted products' sales cannot be traced to a purchase.",
+          "Inbounds dated in this period, with all sales of their units to date; projected profit values units in stock at their current selling price.",
         )}
       </Typography.Text>
       <ProTable<InboundProfitRow>
@@ -797,20 +842,20 @@ export function ProfitLossPage() {
                   },
                   {
                     key: "bought",
-                    title: t("inboundPnl.bought", "Bought"),
+                    title: t("inboundPnl.qtyPurchased", "Qty purchased"),
                     numeric: true,
                     width: 12,
                     value: (r) => boughtText(r),
                   },
                   {
                     key: "totalCost",
-                    title: t("inboundPnl.totalCost", "Total cost"),
+                    title: t("inboundPnl.purchaseCost", "Purchase cost"),
                     numeric: true,
                     value: (r) => fmtRp(r.totalCost),
                   },
                   {
                     key: "sold",
-                    title: t("pnl.sold", "Sold"),
+                    title: t("pnl.unitsSold", "Units sold"),
                     numeric: true,
                     width: 8,
                     value: (r) => r.unitsSold,
@@ -823,19 +868,19 @@ export function ProfitLossPage() {
                   },
                   {
                     key: "soldCost",
-                    title: t("pnl.cost", "Cost"),
+                    title: t("pnl.cogsShort", "COGS"),
                     numeric: true,
                     value: (r) => fmtRp(r.soldCost),
                   },
                   {
                     key: "losses",
-                    title: t("inboundPnl.losses", "Written down & lost"),
+                    title: t("inboundPnl.losses", "Write-downs & write-offs"),
                     numeric: true,
                     value: (r) => fmtRp(r.losses),
                   },
                   {
                     key: "net",
-                    title: t("inboundPnl.netProfit", "Net realised profit"),
+                    title: t("pnl.realisedProfit", "Realised profit"),
                     numeric: true,
                     value: (r) => fmtPnl(r.netProfit),
                   },
@@ -847,8 +892,31 @@ export function ProfitLossPage() {
                     value: (r) => pct(r.margin),
                   },
                   {
+                    key: "projected",
+                    title: t("pnl.projectedProfit", "Projected profit"),
+                    numeric: true,
+                    value: (r) => fmtPnl(r.projectedProfit),
+                  },
+                  {
+                    key: "projectedMargin",
+                    title: t("pnl.projectedMargin", "Projected margin"),
+                    numeric: true,
+                    width: 10,
+                    value: (r) => pct(r.projectedMargin),
+                  },
+                  {
+                    key: "unpriced",
+                    title: t(
+                      "pnl.unpricedUnits",
+                      "Units without selling price",
+                    ),
+                    numeric: true,
+                    width: 10,
+                    value: (r) => r.unpriced,
+                  },
+                  {
                     key: "held",
-                    title: t("inboundPnl.inStock", "In stock"),
+                    title: t("pnl.inStock", "In stock"),
                     numeric: true,
                     width: 8,
                     value: (r) => r.unitsInStock,
@@ -861,7 +929,7 @@ export function ProfitLossPage() {
                   },
                   {
                     key: "earned",
-                    title: t("pnl.earnedBack", "Earned back"),
+                    title: t("pnl.capitalRecovered", "Capital recovered"),
                     numeric: true,
                     width: 10,
                     value: (r) => pct(r.earnedBack),
@@ -872,6 +940,8 @@ export function ProfitLossPage() {
           />
         )}
         columns={[
+          // 2026-12-09: nine columns at 1512px — the date under the code
+          // (its sort is the column's), Projected profit beside Realised.
           {
             title: t("pnl.inbound", "Inbound"),
             key: "code",
@@ -879,7 +949,8 @@ export function ProfitLossPage() {
             width: COLUMN.code,
             searchable: true,
             searchValue: (r) => `${r.code} ${r.invoice}`,
-            sortValue: (r) => r.code,
+            defaultSortOrder: "descend",
+            sortValue: (r) => `${r.date} ${r.code}`,
             render: (_, r) => (
               <Flex vertical gap={0} align="flex-start">
                 <Button
@@ -893,10 +964,13 @@ export function ProfitLossPage() {
                 >
                   {r.code}
                 </Button>
+                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+                  {fmtDate(r.date)}
+                </Typography.Text>
                 {r.missingCost > 0 && (
                   <Typography.Text type="warning" style={{ fontSize: TYPE.sm }}>
                     <WarningOutlined />{" "}
-                    {t("pnl.inboundCostMissing", "Cost missing")}
+                    {t("pnl.inboundCostMissing", "Cost not recorded")}
                   </Typography.Text>
                 )}
                 {r.hasCounted && (
@@ -904,7 +978,7 @@ export function ProfitLossPage() {
                     type="secondary"
                     style={{ fontSize: TYPE.sm }}
                   >
-                    {t("pnl.inboundCounted", "Counted products not attributed")}
+                    {t("pnl.inboundCounted", "Counted products excluded")}
                   </Typography.Text>
                 )}
               </Flex>
@@ -918,18 +992,7 @@ export function ProfitLossPage() {
             sortValue: (r) => r.supplier,
           },
           {
-            title: t("pnl.date", "Date"),
-            key: "date",
-            width: COLUMN.date,
-            defaultSortOrder: "descend",
-            sortValue: (r) => r.date,
-            render: (_, r) => fmtDate(r.date),
-          },
-          // 2026-12-08: nine columns, so the row fits a 1512px screen —
-          // the count over its money in each pair, the margin under the
-          // profit. The export keeps every figure in a column of its own.
-          {
-            title: t("inboundPnl.bought", "Bought"),
+            title: t("inboundPnl.purchaseCost", "Purchase cost"),
             key: "bought",
             align: "right",
             width: COLUMN.money,
@@ -944,7 +1007,7 @@ export function ProfitLossPage() {
             ),
           },
           {
-            title: t("pnl.sold", "Sold"),
+            title: t("pnl.revenue", "Revenue"),
             key: "revenue",
             align: "right",
             width: COLUMN.money,
@@ -953,17 +1016,13 @@ export function ProfitLossPage() {
               <Flex vertical gap={0} align="flex-end">
                 <Typography.Text>{fmtRp(r.soldRevenue)}</Typography.Text>
                 <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-                  {r.unitsSold === 1
-                    ? t("inboundPnl.oneUnit", "1 unit")
-                    : t("inboundPnl.unitsCount", "{{n}} units", {
-                        n: r.unitsSold,
-                      })}
+                  {t("pnl.unitsSoldNote", "{{n}} sold", { n: r.unitsSold })}
                 </Typography.Text>
               </Flex>
             ),
           },
           {
-            title: t("pnl.cost", "Cost"),
+            title: t("pnl.cogsShort", "COGS"),
             key: "soldCost",
             align: "right",
             width: COLUMN.money,
@@ -976,7 +1035,7 @@ export function ProfitLossPage() {
                     type="secondary"
                     style={{ fontSize: TYPE.sm }}
                   >
-                    {t("inboundPnl.lossesNote", "+ {{amount}} written down", {
+                    {t("inboundPnl.lossesNote", "+ {{amount}} write-downs", {
                       amount: fmtRp(r.losses),
                     })}
                   </Typography.Text>
@@ -985,7 +1044,7 @@ export function ProfitLossPage() {
             ),
           },
           {
-            title: t("inboundPnl.netProfit", "Net realised profit"),
+            title: t("pnl.realisedProfit", "Realised profit"),
             key: "net",
             align: "right",
             width: COLUMN.money + 8,
@@ -1002,7 +1061,32 @@ export function ProfitLossPage() {
             ),
           },
           {
-            title: t("inboundPnl.inStock", "In stock"),
+            title: t("pnl.projectedProfit", "Projected profit"),
+            key: "projected",
+            align: "right",
+            width: COLUMN.money + 8,
+            sortValue: (r) => r.projectedProfit,
+            render: (_, r) => (
+              <Flex vertical gap={0} align="flex-end">
+                <strong>{fmtPnl(r.projectedProfit)}</strong>
+                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+                  {t("inboundPnl.marginNote", "margin {{pct}}", {
+                    pct: pct(r.projectedMargin),
+                  })}
+                </Typography.Text>
+                {r.unpriced > 0 && (
+                  <Typography.Text type="warning" style={{ fontSize: TYPE.sm }}>
+                    <WarningOutlined />{" "}
+                    {t("pnl.unpricedNote", "{{n}} without selling price", {
+                      n: r.unpriced,
+                    })}
+                  </Typography.Text>
+                )}
+              </Flex>
+            ),
+          },
+          {
+            title: t("pnl.inStock", "In stock"),
             key: "held",
             align: "right",
             width: COLUMN.money,
@@ -1021,7 +1105,7 @@ export function ProfitLossPage() {
             ),
           },
           {
-            title: t("pnl.earnedBack", "Earned back"),
+            title: t("pnl.capitalRecovered", "Capital recovered"),
             key: "earned",
             align: "right",
             width: COLUMN.qty,

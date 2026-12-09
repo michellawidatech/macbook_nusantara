@@ -82,6 +82,7 @@ import {
 } from "../../mock/store.js";
 import type { Order } from "../../mock/seed.js";
 import { EditTransactionModal } from "./EditTransactionModal";
+import { SaleLink } from "../../components/SaleLink";
 import {
   ShopeeSettlementImport,
   pendingShopeePayments,
@@ -819,7 +820,9 @@ export function TransactionsPage() {
             card={(r) => ({
               title: (
                 <Flex vertical gap={2} align="flex-start">
-                  <span style={{ fontFamily: "monospace" }}>{r.code}</span>
+                  <span style={{ fontFamily: "monospace" }}>
+                    <SaleLink orderId={r.order.id} code={r.code} />
+                  </span>
                   <ChangeRequestedTag
                     requests={pendingFor(pending.requests, {
                       orderId: r.order.id,
@@ -985,9 +988,10 @@ export function TransactionsPage() {
                   `${r.code} ${r.salesperson ?? ""} ${r.ref ?? ""}`,
                 render: (_, r) => (
                   <Flex vertical gap={2} align="flex-start">
-                    <Typography.Text strong style={{ whiteSpace: "nowrap" }}>
-                      {r.code}
-                    </Typography.Text>
+                    {/* 2026-12-09 (owner): the number opens the sale's own
+                        page — a real link, so Cmd/Ctrl-click opens a tab.
+                        The receipt icon still opens the printable faktur. */}
+                    <SaleLink orderId={r.order.id} code={r.code} strong />
                     {r.ref !== undefined && (
                       <Typography.Text
                         type="secondary"

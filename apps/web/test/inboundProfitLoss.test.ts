@@ -444,6 +444,118 @@ describe("inboundProfitLoss", () => {
   });
 });
 
+/**
+ * Made and making (owner ask 2026-12-09): *"how much they are making, and how
+ * much they have made"*. Made = the realised profit above; making = the
+ * projected profit — realised, plus every unit still in stock at its asking
+ * price less what it costs now. A unit with no asking price is left out and
+ * named.
+ */
+function fourUnits() {
+  const { db, serials, sku } = invoice();
+  const d = "PNLD0000004";
+  const po = db.pos.find((p) => p.id === "po-pnl")!;
+  po.items.push({
+    id: "poi-pnl-3",
+    skuId: sku.id,
+    serial: d,
+    qty: 1,
+    unitCost: 5_000_000,
+  } as (typeof po.items)[number]);
+  db.units.push({
+    serial: d,
+    skuId: sku.id,
+    status: "TERJUAL",
+    locationId: "wh-1",
+    buy: 5_000_000,
+    description: "",
+    poId: "po-pnl",
+  } as Unit);
+  db.events.push({
+    id: "ev-pnl-in-3",
+    serial: d,
+    seq: 1,
+    type: "DITERIMA",
+    at: BOUGHT,
+    fromStatus: "",
+    toStatus: "QC",
+    locationId: "wh-1",
+    staff: "Test",
+  });
+  db.orders.push({
+    id: "o-pnl-d",
+    code: "SI-2030/01-000102",
+    ts: RESOLD,
+    customerId: null,
+    serials: [d],
+    prices: { [d]: 6_000_000 },
+    discount: 0,
+    source: "OFFLINE",
+    payMethod: "TUNAI",
+    settled: true,
+    total: 6_000_000,
+  } as Order);
+  // B asks Rp6.200.000 of its own; C has none, and its variant asks nothing.
+  sku.price = 0;
+  db.units.find((u) => u.serial === serials[1])!.price = 6_200_000;
+  return { db, serials, d };
+}
+
+describe("projected profit", () => {
+  it("adds the units in stock at their asking price, and names the ones with none", () => {
+    const { db, serials } = fourUnits();
+    const r = inboundProfitLoss(db, "po-pnl")!;
+    // Four machines at 5jt; 450k of shipping and tax, 112.5k each.
+    expect(r.totalCost).toBe(20_450_000);
+    // Two sold: A (5.7jt after its code share) and D (6jt), 5.1125jt each.
+    expect(r.sold.map((s) => s.serial)).toEqual([serials[0], "PNLD0000004"]);
+    expect(r.soldRevenue).toBe(11_700_000);
+    expect(r.soldCost).toBe(10_225_000);
+    // Less C's 400k write-down: the realised profit — what it has made.
+    expect(r.netProfit).toBe(1_075_000);
+
+    // B at 6.2jt against 5.1125jt; C (4.7125jt after its write-down) has no
+    // asking price, so it is out of the projection and flagged.
+    expect(r.inStock.map((u) => [u.serial, u.asking])).toEqual([
+      [serials[1], 6_200_000],
+      [serials[2], undefined],
+    ]);
+    expect(r.unpriced).toEqual([serials[2]]);
+    expect(r.projectedRevenue).toBe(17_900_000);
+    expect(r.projectedProfit).toBe(1_075_000 + 1_087_500);
+    expect(r.projectedMargin).toBeCloseTo(2_162_500 / 17_900_000, 10);
+    // Capital recovered: revenue of the units sold over the purchase cost.
+    expect(r.earnedBack).toBeCloseTo(11_700_000 / 20_450_000, 10);
+  });
+
+  it("uses the variant's asking price for a unit with none of its own", () => {
+    const { db, serials, sku } = invoice();
+    sku.price = 5_500_000;
+    const r = inboundProfitLoss(db, "po-pnl")!;
+    expect(r.unpriced).toEqual([]);
+    // B at 5.5jt − 5.15jt, C at 5.5jt − 4.75jt.
+    expect(r.inStock.map((u) => [u.serial, u.asking])).toEqual([
+      [serials[1], 5_500_000],
+      [serials[2], 5_500_000],
+    ]);
+    expect(r.projectedProfit).toBe(r.netProfit + 350_000 + 750_000);
+    expect(r.projectedRevenue).toBe(r.soldRevenue + 11_000_000);
+  });
+
+  it("carries the projection onto the Per inbound row", () => {
+    const { db } = fourUnits();
+    const one = inboundProfitLoss(db, "po-pnl")!;
+    const [row] = inboundProfits(db, MONTH);
+    expect(row).toEqual(
+      expect.objectContaining({
+        projectedProfit: one.projectedProfit,
+        projectedMargin: one.projectedMargin,
+        unpriced: 1,
+      }),
+    );
+  });
+});
+
 describe("inboundProfits", () => {
   it("is a row per purchase invoice dated in the period", () => {
     const { db } = invoice();

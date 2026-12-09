@@ -4060,6 +4060,47 @@ Decisions that outlived those documents:
     line shows bought / cost each / back to supplier / on hand (all
     purchases) at average cost, with a note, and is in no realised figure.
   - `test/inboundProfitLoss.test.ts`, `test/inboundPnl.test.tsx`.
+- **Made and making on both P&Ls — 2026-12-09.** *"The P&L should show, per
+  invoice: what they buy, how much they are making, and how much they have
+  made … both for invoice and inbound"*, and *"make the copywriting more
+  professional"*. Decided: **made = realised profit, making = projected
+  profit**. No schema change.
+  - **Inbound:** realised = the net realised profit as before; projected =
+    realised + Σ over units in stock of (asking − cost now), asking =
+    `priceOf(unit, Sku.price)` (lib/unitPrice.ts). A unit in stock whose
+    asking is 0/none is OUT of the projection and named (`unpriced`, a
+    warning on the view). Projected margin = projected ÷ (sold revenue +
+    priced stock at asking). Capital recovered = the old *earned back*.
+    Counted products stay out. ⚠️ "In stock" includes units at QC, service
+    or adjusted out for internal use (as the table always did).
+  - **Sale:** projected = net profit; realised = net profit − outstanding
+    (`saleProfitLoss.realisedProfit`), outstanding = `customerDebtOf` capped
+    at the bill after returns (`saleCollection`) — so collected = settled net
+    of refunds + money a marketplace holds + the trade-in's TUKAR_TAMBAH
+    share. Equals projected once paid; below zero while mostly unpaid.
+  - Both views open with a KPI row (`PnlKpiRow`, components/PnlStatement):
+    Purchase cost · Realised · Projected · Capital recovered, and Sale value
+    · Realised · Projected · Outstanding ("Collected X of Y"). Per invoice
+    gained *Realised profit (collected)* (margin now under Projected); Per
+    inbound gained *Projected profit* (date now under the code); both exports
+    carry every figure as its own column. Copy: Laba terealisasi, Proyeksi
+    laba, Modal pembelian, Nilai penjualan, Modal kembali, Sisa tagihan,
+    Sudah dibayar, HPP, Posisi persediaan, Dihapusbukukan.
+  - **A sale has its own page** (owner, same day: *"click it in the history
+    of transaction, and it will actually open up a new page like inbound,
+    not like a popup"*): `/finance/transactions/:orderId`
+    (routes/finance/SaleDetailPage.tsx) — back arrow + code, Print invoice
+    (the faktur popup, printing unchanged) and Edit transaction / Request
+    edit (`EditTransactionModal`, `requestMode` as on the list); *Invoice |
+    Profit & loss* for `canViewFinance`, `?view=pnl` opens on the P&L. The
+    order number in Transaction History is a `SaleLink` (a real anchor); the
+    receipt icon still opens the popup, and a phone card tap still opens the
+    full-screen sheet. The inbound page's P&L links its sales to the page
+    (`saleLinks`); the P&L page's Statement lists and Per invoice tab KEEP the
+    popup — navigating away would drop the period and tab being read.
+  - `test/inboundProfitLoss.test.ts`, `test/saleProfitLoss.test.ts`,
+    `test/inboundPnl.test.tsx`, `test/invoicePnl.test.tsx`,
+    `test/saleDetailPage.test.tsx`.
 - **Photos on request, a short list of hand-overs, and lists answered per
   question — 2026-11-16** (owner). Three changes, both bots.
   - **Photos go only when the customer asks** (`asksForPhotos`, policy.ts).

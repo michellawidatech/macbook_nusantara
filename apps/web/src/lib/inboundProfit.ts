@@ -55,6 +55,19 @@
  * Every sale counted is every sale TO DATE: "in stock" is today's shelf, so
  * the sales beside it have to be today's too.
  *
+ * ## Made and making (owner ask 2026-12-09)
+ *
+ * *"The P&L should show … how much they are making, and how much they have
+ * made."* Decided the same day: **made = realised profit** (`netProfit`
+ * above); **making = projected profit** = realised + every unit still in
+ * stock at its asking price less what it costs now (`priceOf`: the unit's
+ * own price, else its variant's — what the till would quote). A unit in
+ * stock with no asking price (Rp 0 or none) is left OUT of the projection
+ * and named in `unpriced`, so the screen can say so rather than project a
+ * giveaway. Counted products stay out, as above. The projected margin is
+ * that profit over the projected revenue (units sold + priced units in
+ * stock at asking); *capital recovered* is `earnedBack`.
+ *
  * Pure: no React, no store. `test/inboundProfitLoss.test.ts` is the spec.
  */
 import type { MockDb } from "../mock/seed.js";
@@ -73,6 +86,7 @@ import {
 } from "./profitLoss.js";
 import { costIndex, isBuyBack, type UnitCost } from "./service.js";
 import { averageCost, onHand, pieceCostIn } from "./stock.js";
+import { priceOf } from "./unitPrice.js";
 
 type Unit = MockDb["units"][number];
 type Order = MockDb["orders"][number];
@@ -108,6 +122,11 @@ export interface InboundHeldUnit {
   readonly status: string;
   /** What it costs now (after write-downs). */
   readonly cost: number;
+  /**
+   * What the shop asks for it now (`priceOf`: its own price, else its
+   * variant's); undefined when neither is set — then it is not projected.
+   */
+  readonly asking?: number;
 }
 
 /** A unit of the invoice that went back to the supplier. */
@@ -180,8 +199,19 @@ export interface InboundProfitLoss {
   readonly netProfit: number;
   /** `netProfit / soldRevenue`; 0 when nothing has sold. */
   readonly margin: number;
-  /** `soldRevenue / totalCost`; 0 when nothing cost anything. */
+  /**
+   * Capital recovered: `soldRevenue / totalCost`; 0 when nothing cost
+   * anything.
+   */
   readonly earnedBack: number;
+  /** `soldRevenue` + the asking price of every priced unit in stock. */
+  readonly projectedRevenue: number;
+  /** `netProfit` + Σ (asking − cost) over the priced units in stock. */
+  readonly projectedProfit: number;
+  /** `projectedProfit / projectedRevenue`; 0 when there is no revenue. */
+  readonly projectedMargin: number;
+  /** Serials in stock with no asking price — outside the projection. */
+  readonly unpriced: readonly string[];
   readonly sold: readonly InboundSoldUnit[];
   readonly inStock: readonly InboundHeldUnit[];
   readonly inStockCost: number;
@@ -206,6 +236,8 @@ interface InboundContext {
   readonly unitsOf: ReadonlyMap<string, readonly Unit[]>;
   /** Each sale's pieces with the code shared out, built on first ask. */
   readonly netPieces: Map<string, readonly NetPiece[]>;
+  /** A variant's asking price (`Sku.price`), 0 when unknown. */
+  readonly skuPrice: (skuId: string) => number;
 }
 
 function push<T>(m: Map<string, T[]>, key: string, x: T): void {
@@ -240,6 +272,10 @@ function inboundContext(db: MockDb): InboundContext {
     lossesOf,
     unitsOf,
     netPieces: new Map(),
+    skuPrice: (() => {
+      const prices = new Map(db.skus.map((k) => [k.id, k.price]));
+      return (skuId: string) => prices.get(skuId) ?? 0;
+    })(),
   };
 }
 
@@ -435,12 +471,14 @@ function statementOf(ix: InboundContext, po: Po): InboundProfitLoss {
       soldUnrecorded.push(u.serial);
       continue;
     }
+    const asking = priceOf(u, ix.skuPrice(u.skuId));
     inStock.push({
       serial: u.serial,
       skuId: u.skuId,
       name: ix.sale.skuName(u.skuId),
       status: u.status,
       cost: c.total,
+      ...(asking > 0 ? { asking } : {}),
     });
   }
   sold.sort(
@@ -473,6 +511,13 @@ function statementOf(ix: InboundContext, po: Po): InboundProfitLoss {
   const soldProfit = soldRevenue - soldCost;
   const totalLosses = sumLines(losses);
   const netProfit = soldProfit - totalLosses;
+  let projectedRevenue = soldRevenue;
+  let projectedProfit = netProfit;
+  for (const u of inStock)
+    if (u.asking !== undefined) {
+      projectedRevenue += u.asking;
+      projectedProfit += u.asking - u.cost;
+    }
 
   return {
     poId: po.id,
@@ -493,6 +538,13 @@ function statementOf(ix: InboundContext, po: Po): InboundProfitLoss {
     netProfit,
     margin: soldRevenue === 0 ? 0 : netProfit / soldRevenue,
     earnedBack: totalCost === 0 ? 0 : soldRevenue / totalCost,
+    projectedRevenue,
+    projectedProfit,
+    projectedMargin:
+      projectedRevenue === 0 ? 0 : projectedProfit / projectedRevenue,
+    unpriced: inStock
+      .filter((u) => u.asking === undefined)
+      .map((u) => u.serial),
     sold,
     inStock,
     inStockCost: inStock.reduce((n, u) => n + u.cost, 0),
@@ -535,6 +587,11 @@ export interface InboundProfitRow {
   readonly unitsInStock: number;
   readonly inStockCost: number;
   readonly earnedBack: number;
+  /** Realised + the priced units in stock at asking (2026-12-09). */
+  readonly projectedProfit: number;
+  readonly projectedMargin: number;
+  /** Units in stock with no asking price — outside the projection. */
+  readonly unpriced: number;
   /** The invoice has counted lines, whose sales are in no figure. */
   readonly hasCounted: boolean;
   /** Units with no cost recorded. */
@@ -571,6 +628,9 @@ export function inboundProfits(db: MockDb, p: Period): InboundProfitRow[] {
         unitsInStock: r.inStock.length,
         inStockCost: r.inStockCost,
         earnedBack: r.earnedBack,
+        projectedProfit: r.projectedProfit,
+        projectedMargin: r.projectedMargin,
+        unpriced: r.unpriced.length,
         hasCounted: r.counted.length > 0,
         missingCost: r.missingCost.length,
       };

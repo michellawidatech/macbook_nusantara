@@ -12,9 +12,22 @@
  * by where they are now: sold (each sale's code opens its faktur on its P&L),
  * in stock, back with the supplier, and the counted products the stock model
  * cannot trace to a purchase.
+ *
+ * ## Made and making (owner ask 2026-12-09)
+ *
+ * *"The P&L should show … what they buy, how much they are making, and how
+ * much they have made — both for invoice and inbound."* The single "net
+ * realised profit" headline became a KPI row (`PnlKpiRow`): **Purchase
+ * cost**, **Realised profit** (made — today's net realised profit, with its
+ * margin), **Projected profit** (making — realised plus the units in stock
+ * at their asking price less their cost, with the projected margin) and
+ * **Capital recovered** (revenue of units sold ÷ purchase cost). Units in
+ * stock with no asking price are out of the projection and a warning says
+ * how many. Copy reworded to standard finance terms the same day ("Inventory
+ * position", "Unit details", "Written off"); the tables are unchanged.
  */
 import { useMemo, useState } from "react";
-import { Alert, Button, Flex, Tag, Typography, theme } from "antd";
+import { Alert, Button, Flex, Tag, Typography } from "antd";
 import {
   CheckCircleOutlined,
   InboxOutlined,
@@ -26,7 +39,8 @@ import { EnumTag } from "./EnumTag";
 import { DataTable } from "./DataTable";
 import { ProTable } from "./ProTable";
 import { InvoiceModal } from "./Invoice";
-import { fmtPnl, ProfitLossWord } from "./PnlStatement";
+import { SaleLink } from "./SaleLink";
+import { fmtPnl, PnlKpiRow } from "./PnlStatement";
 import { UNIT_STATUS } from "../i18n/enumLabels.js";
 import { fmtDate, fmtRp } from "../lib/format.js";
 import { inboundProfitLoss } from "../lib/inboundProfit.js";
@@ -78,12 +92,20 @@ function useWhereLabel(): (w: Where) => string {
         ? t("inboundPnl.whereHeld", "In stock")
         : w === "returned"
           ? t("inboundPnl.whereReturned", "Returned to supplier")
-          : t("inboundPnl.whereLost", "Lost / written down");
+          : t("inboundPnl.whereLost", "Written off");
 }
 
 /** Said in words and with an icon as well as colour (never colour alone). */
-function WhereTag({ where }: { readonly where: Where }) {
-  const label = useWhereLabel()(where);
+function WhereTag({
+  where,
+  text,
+}: {
+  readonly where: Where;
+  /** Said instead of the status word — the summary's losses row. */
+  readonly text?: string;
+}) {
+  const whereLabel = useWhereLabel();
+  const label = text ?? whereLabel(where);
   const [color, icon] =
     where === "sold"
       ? ["success", <CheckCircleOutlined key="i" />]
@@ -102,12 +124,18 @@ function WhereTag({ where }: { readonly where: Where }) {
 export function InboundProfitLossView({
   db,
   poId,
+  saleLinks = false,
 }: {
   readonly db: MockDb;
   readonly poId: string;
+  /**
+   * A sale's code links to its own page, on its P&L (2026-12-09) — on the
+   * inbound's page. Off on the P&L page, where the faktur's popup keeps the
+   * period and tab the owner is reading.
+   */
+  readonly saleLinks?: boolean;
 }) {
   const { t } = useTranslation();
-  const { token } = theme.useToken();
   const whereLabel = useWhereLabel();
   const r = useMemo(() => inboundProfitLoss(db, poId), [db, poId]);
   /** The sale whose faktur is open — a sale code pressed. */
@@ -209,7 +237,6 @@ export function InboundProfitLossView({
     },
   ];
 
-  const profit = r.netProfit >= 0;
   const heading = (text: string) => (
     <Typography.Title level={5} style={{ margin: 0 }}>
       {text}
@@ -226,7 +253,7 @@ export function InboundProfitLossView({
       <Flex vertical gap={SPACE.xs} data-testid="inbound-pnl-headline">
         <Typography.Text type="secondary">
           {[
-            t("inboundPnl.title", "Profit & loss of this inbound"),
+            t("inboundPnl.title", "Inbound P&L"),
             r.code,
             r.supplier,
             fmtDate(r.date),
@@ -234,35 +261,64 @@ export function InboundProfitLossView({
             .filter(Boolean)
             .join(" · ")}
         </Typography.Text>
-        <Typography.Text strong style={{ fontSize: TYPE.md }}>
-          {t("inboundPnl.netProfit", "Net realised profit")}
-        </Typography.Text>
-        <Flex align="baseline" gap={SPACE.md} wrap>
-          <span
-            style={{
-              fontSize: 28,
-              fontWeight: 600,
-              lineHeight: 1.25,
-              fontVariantNumeric: "tabular-nums",
-              color: token.colorText,
-            }}
-          >
-            {fmtPnl(r.netProfit)}
-          </span>
-          <ProfitLossWord profit={profit} />
-          <Typography.Text style={{ fontVariantNumeric: "tabular-nums" }}>
-            {t("invoicePnl.margin", "Margin {{pct}}", { pct: pct(r.margin) })}
-          </Typography.Text>
-          <Typography.Text style={{ fontVariantNumeric: "tabular-nums" }}>
-            {t("inboundPnl.earnedBack", "Earned back {{pct}} of its cost", {
-              pct: pct(r.earnedBack),
-            })}
-          </Typography.Text>
-        </Flex>
+        <PnlKpiRow
+          testId="inbound-pnl-kpis"
+          items={[
+            {
+              key: "cost",
+              label: t("inboundPnl.purchaseCost", "Purchase cost"),
+              value: fmtRp(r.totalCost),
+              note:
+                r.piecesBought > 0
+                  ? t(
+                      "pnl.unitsAndPieces",
+                      "{{units}} units · {{pieces}} pcs",
+                      {
+                        units: r.unitsBought,
+                        pieces: r.piecesBought,
+                      },
+                    )
+                  : t("inboundPnl.unitsCount", "{{n}} units", {
+                      n: r.unitsBought,
+                    }),
+            },
+            {
+              key: "realised",
+              label: t("pnl.realisedProfit", "Realised profit"),
+              value: fmtPnl(r.netProfit),
+              profit: r.netProfit >= 0,
+              note: t("invoicePnl.margin", "Margin {{pct}}", {
+                pct: pct(r.margin),
+              }),
+            },
+            {
+              key: "projected",
+              label: t("pnl.projectedProfit", "Projected profit"),
+              value: fmtPnl(r.projectedProfit),
+              profit: r.projectedProfit >= 0,
+              note: t(
+                "inboundPnl.projectedMargin",
+                "Projected margin {{pct}}",
+                {
+                  pct: pct(r.projectedMargin),
+                },
+              ),
+            },
+            {
+              key: "recovered",
+              label: t("pnl.capitalRecovered", "Capital recovered"),
+              value: pct(r.earnedBack),
+              note: t("inboundPnl.recoveredOf", "{{revenue}} of {{cost}}", {
+                revenue: fmtRp(r.soldRevenue),
+                cost: fmtRp(r.totalCost),
+              }),
+            },
+          ]}
+        />
         <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
           {t(
             "inboundPnl.counts",
-            "{{bought}} units bought · {{sold}} sold · {{held}} in stock · {{returned}} returned to supplier · {{lost}} lost",
+            "{{bought}} units purchased · {{sold}} sold · {{held}} in stock · {{returned}} returned to supplier · {{lost}} written off",
             {
               bought: r.unitsBought,
               sold: r.sold.length,
@@ -272,22 +328,38 @@ export function InboundProfitLossView({
             },
           )}
         </Typography.Text>
+        <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+          {t(
+            "inboundPnl.projectionNote",
+            "Projected profit values units in stock at their current selling price.",
+          )}
+        </Typography.Text>
       </Flex>
 
+      {r.unpriced.length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          data-testid="inbound-pnl-unpriced"
+          title={t(
+            "inboundPnl.unpriced",
+            "{{n}} units have no selling price — projection excludes them",
+            { n: r.unpriced.length },
+          )}
+          description={r.unpriced.join(", ")}
+        />
+      )}
       {r.missingCost.length > 0 && (
         <Alert
           type="warning"
           showIcon
           title={t(
             "invoicePnl.costMissing",
-            "Cost missing — profit overstated",
+            "Cost not recorded — profit overstated",
           )}
           description={
             <>
-              {t(
-                "inboundPnl.costMissingHint",
-                "These units have no purchase cost recorded, so their cost is counted as Rp 0:",
-              )}{" "}
+              {t("inboundPnl.costMissingHint", "Costed at Rp 0:")}{" "}
               {r.missingCost.join(", ")}
             </>
           }
@@ -299,7 +371,7 @@ export function InboundProfitLossView({
           showIcon
           title={t(
             "inboundPnl.soldUnrecorded",
-            "Marked sold with no sale on record — left out of every figure:",
+            "Marked as sold without a sales record — excluded from all figures:",
           )}
           description={r.soldUnrecorded.join(", ")}
         />
@@ -320,11 +392,19 @@ export function InboundProfitLossView({
           rowClassName={(row) => (row.key === "total" ? "pnl-total-row" : "")}
           columns={[
             {
-              title: t("inboundPnl.where", "Where the units are"),
+              title: t("inboundPnl.where", "Inventory position"),
               key: "where",
               render: (_, row) =>
                 row.key === "total" ? (
                   <strong>{row.label}</strong>
+                ) : row.key === "lost" ? (
+                  <WhereTag
+                    where="lost"
+                    text={t(
+                      "inboundPnl.whereLosses",
+                      "Write-downs & write-offs",
+                    )}
+                  />
                 ) : (
                   <WhereTag where={row.key} />
                 ),
@@ -385,13 +465,13 @@ export function InboundProfitLossView({
       <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
         {t(
           "inboundPnl.revenueNote",
-          "A unit's revenue is its price on the sale less its share of the sale's discount code. A sale's delivery charges, marketplace fees and other costs stay on that sale's own P&L — they are not split per unit. Sales are counted to date.",
+          "Unit revenue is net of its discount-code share; invoice-level charges and fees remain on each sales invoice.",
         )}
         {r.totalLosses !== 0 &&
           " " +
             t(
               "inboundPnl.lossesInTotal",
-              "Profit in the total is after {{amount}} written down or lost.",
+              "Total profit is after {{amount}} of write-downs and write-offs.",
               { amount: fmtRp(r.totalLosses) },
             )}
       </Typography.Text>
@@ -399,7 +479,7 @@ export function InboundProfitLossView({
       {heading(
         t(
           "inboundPnl.allUnits",
-          "Every unit · {{sold}} sold, {{held}} not yet",
+          "Unit details · {{sold}} sold, {{held}} in stock",
           {
             sold: r.sold.length,
             held: r.inStock.length,
@@ -413,10 +493,10 @@ export function InboundProfitLossView({
           dataSource={units}
           searchPlaceholder={t(
             "inboundPnl.searchUnits",
-            "Search a product, serial or sale",
+            "Search product, serial or invoice",
           )}
           locale={{
-            emptyText: t("inboundPnl.noUnits", "No units on this inbound."),
+            emptyText: t("inboundPnl.noUnits", "This inbound has no units."),
           }}
           columns={[
             {
@@ -464,7 +544,7 @@ export function InboundProfitLossView({
               render: (_, u) => fmtRp(u.cost),
             },
             {
-              title: t("inboundPnl.saleOrReturn", "Sale / return"),
+              title: t("inboundPnl.saleOrReturn", "Sales invoice / return"),
               key: "code",
               width: COLUMN.code,
               render: (_, u) =>
@@ -472,7 +552,9 @@ export function InboundProfitLossView({
                   <Typography.Text type="secondary">—</Typography.Text>
                 ) : (
                   <Flex vertical gap={0} align="flex-start">
-                    {u.orderId !== undefined ? (
+                    {u.orderId !== undefined && saleLinks ? (
+                      <SaleLink orderId={u.orderId} code={u.code} view="pnl" />
+                    ) : u.orderId !== undefined ? (
                       <Button
                         type="link"
                         size="small"
@@ -518,7 +600,7 @@ export function InboundProfitLossView({
                       >
                         {t(
                           "inboundPnl.soldForLessCode",
-                          "{{price}} less {{share}} code",
+                          "{{price}} less {{share}} discount code",
                           {
                             price: fmtRp(u.price ?? 0),
                             share: fmtRp(u.codeShare ?? 0),
@@ -553,11 +635,11 @@ export function InboundProfitLossView({
             showIcon
             title={t(
               "inboundPnl.countedNotAttributed",
-              "Counted products are not in the realised profit",
+              "Counted products are excluded from realised and projected profit",
             )}
             description={t(
               "inboundPnl.countedNotAttributedHint",
-              "Their stock is costed by average across every purchase, and a sale does not record which purchase its pieces came from — so their sales cannot be traced to this inbound. Shown here: what was bought, and what is on hand now across all purchases at the average cost.",
+              "They are costed at the average across all purchases, so their sales cannot be traced to this inbound.",
             )}
           />
           <DataTable
@@ -568,13 +650,13 @@ export function InboundProfitLossView({
             columns={[
               { title: t("pnl.product", "Product"), dataIndex: "name" },
               {
-                title: t("inboundPnl.bought", "Bought"),
+                title: t("inboundPnl.qtyPurchased", "Qty purchased"),
                 dataIndex: "qty",
                 align: "right",
                 width: COLUMN.qty,
               },
               {
-                title: t("inboundPnl.costEach", "Cost each"),
+                title: t("inboundPnl.costEach", "Unit cost"),
                 key: "costEach",
                 ...num,
                 render: (_, c) => fmtRp(c.costEach),
@@ -586,7 +668,7 @@ export function InboundProfitLossView({
                 render: (_, c) => fmtRp(c.cost),
               },
               {
-                title: t("inboundPnl.returnedQty", "Back to supplier"),
+                title: t("inboundPnl.returnedQty", "Returned to supplier"),
                 dataIndex: "returnedQty",
                 align: "right",
                 width: COLUMN.qty,
