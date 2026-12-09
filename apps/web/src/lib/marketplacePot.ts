@@ -50,6 +50,7 @@
  * Pure: no React, no store. `test/marketplacePot.test.ts` is the spec.
  */
 import type { CashflowRow } from "./cashflowRows.js";
+import { paymentsOf } from "./salePayments.js";
 
 /** The channels that hold a seller balance — the till's two marketplace chips. */
 export const POT_CHANNELS = ["SHOPEE", "TOKOPEDIA"] as const;
@@ -157,6 +158,72 @@ const isBankBeforeCutoff = (
 export const isRecordedPayout = (
   s: { readonly fees: readonly { readonly amount: number }[] } | undefined,
 ): boolean => s !== undefined && s.fees.some((f) => f.amount !== 0);
+
+/**
+ * What one sale's money a marketplace holds, per channel (owner 2026-12-09:
+ * *"Collected, but give note still in Shopee balance"*). A sale's Collected
+ * (`saleCollection`) counts it; this is the note beside it.
+ */
+export interface SaleMarketplaceMoney {
+  readonly channel: PotChannel;
+  /**
+   * Released into the channel's seller balance (`marketplacePotOf`), at what
+   * the customer paid. Withdrawals are lump sums no sale is named in, so all
+   * that can be said per sale is that it went INTO the balance.
+   */
+  readonly inBalance: number;
+  /** Not released by the marketplace yet (`awaitingChannelOf`). */
+  readonly awaiting: number;
+}
+
+/**
+ * The part of a sale's collected money that sits with Shopee or Tokopedia
+ * rather than in the shop's cash or bank — by the same rule Income &
+ * Expense's rows apply (`cashflowRows`): the cutoff is
+ * `settings.marketplacePotFrom`, released is `isRecordedPayout` of the
+ * payment's own settlement, and a payment never in the shop's balance
+ * (`inBalance` false) is in no pot. One stored SETTLED before the cutoff is
+ * bank money and carries no note. Only channels with something on them.
+ */
+export function saleMarketplaceMoney(
+  db: {
+    readonly settings?: { readonly marketplacePotFrom?: string };
+    readonly settlements?: readonly {
+      readonly paymentId: string;
+      readonly fees: readonly { readonly amount: number }[];
+    }[];
+  },
+  order: Parameters<typeof paymentsOf>[0],
+): SaleMarketplaceMoney[] {
+  const potFrom = db.settings?.marketplacePotFrom;
+  const by = new Map<PotChannel, { inBalance: number; awaiting: number }>();
+  const add = (c: PotChannel, k: "inBalance" | "awaiting", n: number) => {
+    const m = by.get(c) ?? { inBalance: 0, awaiting: 0 };
+    m[k] += n;
+    by.set(c, m);
+  };
+  for (const p of paymentsOf(order)) {
+    if (p.state === "DUE") continue;
+    const settlement =
+      p.channel === undefined
+        ? undefined
+        : db.settlements?.find((s) => s.paymentId === p.id);
+    const released = isRecordedPayout(settlement);
+    const pot = marketplacePotOf(p, potFrom, released);
+    if (pot !== undefined) {
+      if (p.inBalance !== false) add(pot, "inBalance", p.amount);
+      continue;
+    }
+    const on = awaitingChannelOf(p, potFrom, released);
+    if (on !== undefined) add(on, "awaiting", p.amount);
+  }
+  return POT_CHANNELS.flatMap((channel) => {
+    const m = by.get(channel);
+    return m === undefined || (m.inBalance === 0 && m.awaiting === 0)
+      ? []
+      : [{ channel, ...m }];
+  });
+}
 
 /** Where a channel's balance starts: Shopee's own figure at an instant. */
 export interface PotBase {

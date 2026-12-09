@@ -23,7 +23,10 @@
  *   stock at their asking price) beside the realised. Secondary figures sit
  *   under their primary so the rows still fit 1512px (Per invoice's margin
  *   under its projected profit, Per inbound's date under its code); the
- *   exports carry every figure as its own column.
+ *   exports carry every figure as its own column. Collected counts money a
+ *   marketplace holds, so the realised figure says how much of it is in a
+ *   seller balance or awaiting release (owner 2026-12-09: *"Collected, but
+ *   give note still in Shopee balance"*), and the export carries it.
  * - **By month** — twelve months of revenue, gross and net profit, as a graph
  *   and a table.
  *
@@ -58,6 +61,7 @@ import { InvoiceModal, type InvoiceView } from "../../components/Invoice";
 import {
   fmtPnl,
   StatementRow,
+  useMarketplaceNotes,
   usePnlLineLabel,
   type PnlRow,
 } from "../../components/PnlStatement";
@@ -121,6 +125,10 @@ export function ProfitLossPage() {
   /** The purchase invoice whose P&L is open — Per inbound. */
   const [inboundOf, setInboundOf] = useState<string | null>(null);
   const navigate = useNavigate();
+  const marketplaceNotes = useMarketplaceNotes();
+  /** What of a sale's Collected a marketplace holds, every channel added. */
+  const heldOf = (r: InvoiceProfitRow, k: "inBalance" | "awaiting") =>
+    r.marketplace.reduce((n, m) => n + m[k], 0);
   const openInvoice = (orderId: string, face: InvoiceView) => {
     setInvoiceFace(face);
     setInvoiceOf(orderId);
@@ -665,6 +673,26 @@ export function ProfitLossPage() {
                   numeric: true,
                   value: (r) => fmtPnl(r.realisedProfit),
                 },
+                {
+                  key: "inBalance",
+                  title: t(
+                    "pnl.inMarketplaceBalance",
+                    "In marketplace balance",
+                  ),
+                  numeric: true,
+                  value: (r) => fmtRp(heldOf(r, "inBalance")),
+                },
+                ...(shown.some((r) => heldOf(r, "awaiting") > 0)
+                  ? [
+                      {
+                        key: "awaiting",
+                        title: t("pnl.awaitingReleaseCol", "Awaiting release"),
+                        numeric: true,
+                        value: (r: InvoiceProfitRow) =>
+                          fmtRp(heldOf(r, "awaiting")),
+                      },
+                    ]
+                  : []),
               ],
             )
           }
@@ -772,6 +800,15 @@ export function ProfitLossPage() {
                     })
                   : t("invoicePnl.paidInFull", "Paid in full")}
               </Typography.Text>
+              {marketplaceNotes(r.marketplace, true).map((line) => (
+                <Typography.Text
+                  key={line}
+                  type="secondary"
+                  style={{ fontSize: TYPE.sm }}
+                >
+                  {line}
+                </Typography.Text>
+              ))}
             </Flex>
           ),
         },

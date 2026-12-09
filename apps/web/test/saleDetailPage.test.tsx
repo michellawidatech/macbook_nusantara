@@ -38,6 +38,7 @@ const staff = (canViewFinance: boolean): Staff => ({
 
 const ID = "o-detail-page";
 const CODE = "SI-DETAIL-PAGE-01";
+const SHOPEE_ID = "o-detail-shopee";
 
 function desktop() {
   Object.defineProperty(window, "matchMedia", {
@@ -90,6 +91,42 @@ beforeAll(() => {
         },
       ],
     } as Order);
+    // A Shopee sale whose payout is recorded: collected, but in Shopee's
+    // seller balance rather than the bank (owner 2026-12-09).
+    d.orders.push({
+      id: SHOPEE_ID,
+      code: "SI-DETAIL-SHOPEE-01",
+      ts: new Date().toISOString(),
+      customerId: null,
+      serials: [],
+      prices: {},
+      discount: 0,
+      source: "SHOPEE",
+      payMethod: "MARKETPLACE",
+      settled: false,
+      total: 5_200_000,
+      payments: [
+        {
+          id: "p-detail-shopee",
+          method: "MARKETPLACE",
+          amount: 5_200_000,
+          state: "PENDING",
+          channel: "SHOPEE",
+          at: new Date().toISOString(),
+        },
+      ],
+    } as Order);
+    d.settlements.push({
+      id: "stl-detail-shopee",
+      paymentId: "p-detail-shopee",
+      orderId: SHOPEE_ID,
+      channel: "SHOPEE",
+      gross: 5_200_000,
+      fees: [{ id: "f", kind: "OTHER", label: "Komisi", amount: 200_000 }],
+      received: 5_000_000,
+      at: new Date().toISOString(),
+      staff: "t",
+    } as (typeof d.settlements)[number]);
   });
 });
 
@@ -152,6 +189,29 @@ describe("the sale's page", () => {
     expect(invoice.textContent).toContain(fmtRp(5_000_000));
     expect(invoice.textContent).toContain("Outstanding");
     expect(screen.queryByTestId("sale-pnl")).toBeNull();
+  });
+
+  it("notes collected money still in a marketplace's balance", async () => {
+    app(`/finance/transactions/${SHOPEE_ID}`);
+    const page = await screen.findByTestId("sale-detail");
+    const invoice = within(page).getByTestId("sale-detail-invoice");
+    expect(invoice.textContent).toContain(
+      `Incl. ${fmtRp(5_200_000)} in Shopee balance`,
+    );
+    await userEvent.click(screen.getByText("Profit & loss"));
+    const kpis = await screen.findByTestId("sale-pnl-kpis");
+    expect(within(kpis).getByTestId("pnl-kpi-realised").textContent).toContain(
+      `Incl. ${fmtRp(5_200_000)} in Shopee balance`,
+    );
+  });
+
+  it("has no marketplace note on a cash sale", async () => {
+    app(`/finance/transactions/${ID}`);
+    const page = await screen.findByTestId("sale-detail");
+    expect(page.textContent).not.toMatch(/balance|awaiting release/);
+    await userEvent.click(screen.getByText("Profit & loss"));
+    const kpis = await screen.findByTestId("sale-pnl-kpis");
+    expect(kpis.textContent).not.toMatch(/balance|awaiting release/);
   });
 
   it("gives a finance account the P&L with its KPI row", async () => {

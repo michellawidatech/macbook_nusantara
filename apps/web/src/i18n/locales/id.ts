@@ -5734,6 +5734,12 @@ export const id: Record<string, string> = {
   "pnl.collected": "Sudah dibayar",
   "pnl.realisedCollected": "Laba terealisasi (sudah dibayar)",
   "pnl.outstandingNote": "Sisa tagihan {{amount}}",
+  // Sudah dibayar termasuk uang yang dipegang marketplace (owner 2026-12-09).
+  "pnl.inclChannelBalance": "Termasuk {{amount}} di saldo {{channel}}",
+  "pnl.inChannelBalance": "{{amount}} di saldo {{channel}}",
+  "pnl.awaitingRelease": "{{amount}} menunggu pencairan dari {{channel}}",
+  "pnl.inMarketplaceBalance": "Di saldo marketplace",
+  "pnl.awaitingReleaseCol": "Menunggu pencairan",
   "pnl.cogsShort": "HPP",
   "pnl.inStock": "Stok tersedia",
   "pnl.unitsSold": "Unit terjual",

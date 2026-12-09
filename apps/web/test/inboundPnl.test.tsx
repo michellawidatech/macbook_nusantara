@@ -12,6 +12,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { StaffContext } from "../src/hooks/useStaff.js";
 import type { Staff } from "../src/lib/session.js";
+import { fmtRp } from "../src/lib/format.js";
 import { getDb, mutate } from "../src/mock/store.js";
 import type { MockDb, Order } from "../src/mock/seed.js";
 import { ProfitLossPage } from "../src/routes/finance/ProfitLossPage.js";
@@ -85,6 +86,42 @@ beforeAll(() => {
       settled: true,
       total: 6_000_000,
     } as Order);
+    // A Shopee sale with its payout recorded (owner 2026-12-09: collected,
+    // with a note that the money is in Shopee's balance).
+    d.orders.push({
+      id: "o-ui-pnl-shopee",
+      code: "SI-UI-PNL-SHOPEE",
+      ts: now,
+      customerId: null,
+      serials: [],
+      prices: {},
+      discount: 0,
+      source: "SHOPEE",
+      payMethod: "MARKETPLACE",
+      settled: false,
+      total: 3_300_000,
+      payments: [
+        {
+          id: "p-ui-pnl-shopee",
+          method: "MARKETPLACE",
+          amount: 3_300_000,
+          state: "PENDING",
+          channel: "SHOPEE",
+          at: now,
+        },
+      ],
+    } as Order);
+    d.settlements.push({
+      id: "stl-ui-pnl-shopee",
+      paymentId: "p-ui-pnl-shopee",
+      orderId: "o-ui-pnl-shopee",
+      channel: "SHOPEE",
+      gross: 3_300_000,
+      fees: [{ id: "f", kind: "OTHER", label: "Komisi", amount: 100_000 }],
+      received: 3_200_000,
+      at: now,
+      staff: "t",
+    } as MockDb["settlements"][number]);
   });
 });
 
@@ -122,6 +159,15 @@ describe("the P&L page's Per invoice tab", () => {
     );
     await userEvent.click(button);
     expect(await screen.findByTestId("sale-pnl")).toBeInTheDocument();
+  });
+
+  it("notes a sale's collected money that is in a marketplace balance", async () => {
+    page();
+    await userEvent.click(screen.getByRole("tab", { name: "Per invoice" }));
+    expect(
+      (await screen.findAllByText(`${fmtRp(3_300_000)} in Shopee balance`))
+        .length,
+    ).toBeGreaterThan(0);
   });
 });
 
