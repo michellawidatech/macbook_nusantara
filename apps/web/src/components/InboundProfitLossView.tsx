@@ -25,23 +25,37 @@
  * stock with no asking price are out of the projection and a warning says
  * how many. Copy reworded to standard finance terms the same day ("Inventory
  * position", "Unit details", "Written off"); the tables are unchanged.
+ *
+ * ## Design pass (owner 2026-12-09: *"so many AI slop design"*)
+ *
+ * The figures are one flat strip (`PnlKpiRow`) with no "Profit" pill — a
+ * loss says so in words and colour; the caption restating the page title
+ * is gone (the inbound page puts supplier · date beside the view switch,
+ * the P&L page's popup in its title); the counts line is gone (Inventory
+ * position says it); what Realised and Projected profit mean is behind an
+ * info tip on each, and the revenue basis is the one footnote at the foot.
+ * Status is a dot and a word (`StatusDot`); the tables are the quiet style
+ * (`PnlTableTheme`), and Unit details has its search on its heading's row.
  */
 import { useMemo, useState } from "react";
-import { Alert, Button, Flex, Tag, Typography } from "antd";
-import {
-  CheckCircleOutlined,
-  InboxOutlined,
-  RollbackOutlined,
-  WarningOutlined,
-} from "@ant-design/icons";
+import { Alert, Button, Flex, Typography, theme } from "antd";
 import { useTranslation } from "react-i18next";
-import { EnumTag } from "./EnumTag";
-import { DataTable } from "./DataTable";
+import { DataTable, type DataTableProps } from "./DataTable";
 import { ProTable } from "./ProTable";
 import { InvoiceModal } from "./Invoice";
+import { QuietNotice } from "./QuietNotice";
 import { SaleLink } from "./SaleLink";
-import { fmtPnl, PnlKpiRow } from "./PnlStatement";
-import { UNIT_STATUS } from "../i18n/enumLabels.js";
+import {
+  fmtPnl,
+  PnlFootnote,
+  PnlKpiRow,
+  PnlSectionHeading,
+  PnlTableTheme,
+  StatusDot,
+  withTotalRow,
+  type StatusTone,
+} from "./PnlStatement";
+import { tagOf, UNIT_STATUS } from "../i18n/enumLabels.js";
 import { fmtDate, fmtRp } from "../lib/format.js";
 import { inboundProfitLoss } from "../lib/inboundProfit.js";
 import type { MockDb } from "../mock/seed.js";
@@ -51,6 +65,12 @@ const pct = (x: number): string => `${(x * 100).toFixed(1)}%`;
 
 /** A figure in a table cell: right-aligned, tabular. */
 const num = { align: "right" as const, width: COLUMN.money };
+
+/** An empty figure. */
+const dash = <Typography.Text type="secondary">—</Typography.Text>;
+
+/** One of a `DataTable`'s columns, for `withTotalRow`. */
+type ColumnOf<T extends object> = DataTableProps<T>["columns"][number];
 
 /** Where one of the inbound's units is now (2026-12-08). */
 type Where = "sold" | "held" | "returned" | "lost";
@@ -95,7 +115,7 @@ function useWhereLabel(): (w: Where) => string {
           : t("inboundPnl.whereLost", "Written off");
 }
 
-/** Said in words and with an icon as well as colour (never colour alone). */
+/** Said in words with a dot beside it (never colour alone). */
 function WhereTag({
   where,
   text,
@@ -105,20 +125,15 @@ function WhereTag({
   readonly text?: string;
 }) {
   const whereLabel = useWhereLabel();
-  const label = text ?? whereLabel(where);
-  const [color, icon] =
+  const tone: StatusTone =
     where === "sold"
-      ? ["success", <CheckCircleOutlined key="i" />]
+      ? "success"
       : where === "held"
-        ? ["processing", <InboxOutlined key="i" />]
+        ? "neutral"
         : where === "returned"
-          ? ["purple", <RollbackOutlined key="i" />]
-          : ["error", <WarningOutlined key="i" />];
-  return (
-    <Tag color={color} icon={icon} style={{ marginInlineEnd: 0 }}>
-      {label}
-    </Tag>
-  );
+          ? "purple"
+          : "error";
+  return <StatusDot tone={tone}>{text ?? whereLabel(where)}</StatusDot>;
 }
 
 export function InboundProfitLossView({
@@ -136,6 +151,7 @@ export function InboundProfitLossView({
   readonly saleLinks?: boolean;
 }) {
   const { t } = useTranslation();
+  const { token } = theme.useToken();
   const whereLabel = useWhereLabel();
   const r = useMemo(() => inboundProfitLoss(db, poId), [db, poId]);
   /** The sale whose faktur is open — a sale code pressed. */
@@ -237,30 +253,14 @@ export function InboundProfitLossView({
     },
   ];
 
-  const heading = (text: string) => (
-    <Typography.Title level={5} style={{ margin: 0 }}>
-      {text}
-    </Typography.Title>
-  );
-
   return (
     <Flex
       vertical
-      gap={SPACE.md}
+      gap={SPACE.lg}
       data-testid="inbound-pnl"
       style={{ lineHeight: 1.5 }}
     >
-      <Flex vertical gap={SPACE.xs} data-testid="inbound-pnl-headline">
-        <Typography.Text type="secondary">
-          {[
-            t("inboundPnl.title", "Inbound P&L"),
-            r.code,
-            r.supplier,
-            fmtDate(r.date),
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </Typography.Text>
+      <div data-testid="inbound-pnl-headline">
         <PnlKpiRow
           testId="inbound-pnl-kpis"
           items={[
@@ -285,6 +285,10 @@ export function InboundProfitLossView({
             {
               key: "realised",
               label: t("pnl.realisedProfit", "Realised profit"),
+              info: t(
+                "inboundPnl.realisedInfo",
+                "Profit on the units already sold, after any write-downs and write-offs.",
+              ),
               value: fmtPnl(r.netProfit),
               profit: r.netProfit >= 0,
               note: t("invoicePnl.margin", "Margin {{pct}}", {
@@ -294,6 +298,10 @@ export function InboundProfitLossView({
             {
               key: "projected",
               label: t("pnl.projectedProfit", "Projected profit"),
+              info: t(
+                "inboundPnl.projectedInfo",
+                "Realised profit plus each priced unit in stock at its current selling price, less its cost.",
+              ),
               value: fmtPnl(r.projectedProfit),
               profit: r.projectedProfit >= 0,
               note: t(
@@ -315,26 +323,7 @@ export function InboundProfitLossView({
             },
           ]}
         />
-        <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-          {t(
-            "inboundPnl.counts",
-            "{{bought}} units purchased · {{sold}} sold · {{held}} in stock · {{returned}} returned to supplier · {{lost}} written off",
-            {
-              bought: r.unitsBought,
-              sold: r.sold.length,
-              held: r.inStock.length,
-              returned: r.returned.length,
-              lost: r.lost.length,
-            },
-          )}
-        </Typography.Text>
-        <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-          {t(
-            "inboundPnl.projectionNote",
-            "Projected profit values units in stock at their current selling price.",
-          )}
-        </Typography.Text>
-      </Flex>
+      </div>
 
       {r.unpriced.length > 0 && (
         <Alert
@@ -383,86 +372,299 @@ export function InboundProfitLossView({
        * units are now, summed, and every unit on its own row marked Sold,
        * In stock, Returned to supplier or Lost.
        */}
-      <div data-testid="inbound-pnl-summary">
-        <DataTable
-          size="small"
-          rowKey="key"
-          paginated={false}
-          dataSource={summary}
-          rowClassName={(row) => (row.key === "total" ? "pnl-total-row" : "")}
-          columns={[
-            {
-              title: t("inboundPnl.where", "Inventory position"),
-              key: "where",
-              render: (_, row) =>
-                row.key === "total" ? (
-                  <strong>{row.label}</strong>
-                ) : row.key === "lost" ? (
-                  <WhereTag
-                    where="lost"
-                    text={t(
-                      "inboundPnl.whereLosses",
-                      "Write-downs & write-offs",
-                    )}
-                  />
-                ) : (
-                  <WhereTag where={row.key} />
-                ),
-            },
-            {
-              title: t("inboundPnl.units", "Units"),
-              key: "units",
-              align: "right",
-              width: COLUMN.qty,
-              render: (_, row) => (
-                <span style={{ fontVariantNumeric: "tabular-nums" }}>
-                  {row.key === "total" ? (
-                    <strong>{row.units}</strong>
-                  ) : (
-                    row.units
+      <PnlTableTheme>
+        <Flex vertical gap={SPACE.lg}>
+          <Flex vertical gap={SPACE.sm} data-testid="inbound-pnl-summary">
+            <PnlSectionHeading>
+              {t("inboundPnl.where", "Inventory position")}
+            </PnlSectionHeading>
+            <DataTable<SummaryRow>
+              size="small"
+              rowKey="key"
+              paginated={false}
+              dataSource={summary}
+              columns={withTotalRow<SummaryRow, ColumnOf<SummaryRow>>(
+                [
+                  {
+                    title: t("inboundPnl.status", "Status"),
+                    key: "where",
+                    render: (_, row) =>
+                      row.key === "total" ? (
+                        row.label
+                      ) : row.key === "lost" ? (
+                        <WhereTag
+                          where="lost"
+                          text={t(
+                            "inboundPnl.whereLosses",
+                            "Write-downs & write-offs",
+                          )}
+                        />
+                      ) : (
+                        <WhereTag where={row.key} />
+                      ),
+                  },
+                  {
+                    title: t("inboundPnl.units", "Units"),
+                    key: "units",
+                    align: "right",
+                    width: COLUMN.qty,
+                    render: (_, row) => row.units,
+                  },
+                  {
+                    title: t("pnl.cost", "Cost"),
+                    key: "cost",
+                    ...num,
+                    render: (_, row) => fmtRp(row.cost),
+                  },
+                  {
+                    title: t("pnl.revenue", "Revenue"),
+                    key: "revenue",
+                    ...num,
+                    render: (_, row) =>
+                      row.revenue === undefined ? dash : fmtRp(row.revenue),
+                  },
+                  {
+                    title: t("pnl.profit", "Profit"),
+                    key: "profit",
+                    ...num,
+                    render: (_, row) =>
+                      row.profit === undefined ? dash : fmtPnl(row.profit),
+                  },
+                ],
+                (row) => row.key === "total",
+                token,
+              )}
+            />
+          </Flex>
+
+          <Flex vertical gap={SPACE.sm} data-testid="inbound-pnl-units">
+            <ProTable<UnitRow>
+              persistKey="inboundPnl.units"
+              size="small"
+              rowKey="key"
+              dataSource={units}
+              heading={
+                <PnlSectionHeading
+                  counts={t(
+                    "inboundPnl.unitCounts",
+                    "{{sold}} sold · {{held}} in stock",
+                    { sold: r.sold.length, held: r.inStock.length },
                   )}
-                </span>
-              ),
-            },
-            {
-              title: t("pnl.cost", "Cost"),
-              key: "cost",
-              ...num,
-              render: (_, row) =>
-                row.key === "total" ? (
-                  <strong>{fmtRp(row.cost)}</strong>
-                ) : (
-                  fmtRp(row.cost)
+                >
+                  {t("inboundPnl.unitDetails", "Unit details")}
+                </PnlSectionHeading>
+              }
+              searchPlaceholder={t(
+                "inboundPnl.searchUnits",
+                "Search product, serial or invoice",
+              )}
+              locale={{
+                emptyText: t(
+                  "inboundPnl.noUnits",
+                  "This inbound has no units.",
                 ),
-            },
-            {
-              title: t("pnl.revenue", "Revenue"),
-              key: "revenue",
-              ...num,
-              render: (_, row) =>
-                row.revenue === undefined ? (
-                  <Typography.Text type="secondary">—</Typography.Text>
-                ) : row.key === "total" ? (
-                  <strong>{fmtRp(row.revenue)}</strong>
-                ) : (
-                  fmtRp(row.revenue)
-                ),
-            },
-            {
-              title: t("pnl.profit", "Profit"),
-              key: "profit",
-              ...num,
-              render: (_, row) =>
-                row.profit === undefined ? (
-                  <Typography.Text type="secondary">—</Typography.Text>
-                ) : (
-                  <strong>{fmtPnl(row.profit)}</strong>
-                ),
-            },
-          ]}
-        />
-      </div>
-      <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+              }}
+              columns={[
+                {
+                  title: t("inboundPnl.status", "Status"),
+                  key: "where",
+                  width: COLUMN.status + 16,
+                  facet: true,
+                  facetLabel: t("inboundPnl.status", "Status"),
+                  facetValue: (u) => whereLabel(u.where),
+                  sortValue: (u) => WHERE_ORDER.indexOf(u.where),
+                  defaultSortOrder: "ascend",
+                  render: (_, u) => (
+                    <Flex vertical gap={0} align="flex-start">
+                      <WhereTag where={u.where} />
+                      {/* Only when it says more than "In stock" — on service, at QC. */}
+                      {u.status !== undefined && u.status !== "TERSEDIA" && (
+                        <Typography.Text
+                          type="secondary"
+                          style={{ fontSize: TYPE.sm, paddingInlineStart: 14 }}
+                        >
+                          {tagOf(UNIT_STATUS, u.status, t).label}
+                        </Typography.Text>
+                      )}
+                    </Flex>
+                  ),
+                },
+                {
+                  title: t("pnl.product", "Product"),
+                  key: "name",
+                  searchable: true,
+                  searchValue: (u) => `${u.name} ${u.serial} ${u.code ?? ""}`,
+                  sortValue: (u) => u.name,
+                  render: (_, u) => (
+                    <Flex vertical gap={0}>
+                      <Typography.Text>{u.name}</Typography.Text>
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontFamily: "monospace", fontSize: TYPE.sm }}
+                      >
+                        {u.serial}
+                      </Typography.Text>
+                    </Flex>
+                  ),
+                },
+                {
+                  title: t("pnl.cost", "Cost"),
+                  key: "cost",
+                  ...num,
+                  sortValue: (u) => u.cost,
+                  render: (_, u) => fmtRp(u.cost),
+                },
+                {
+                  title: t("inboundPnl.invoice", "Invoice"),
+                  key: "code",
+                  width: COLUMN.code,
+                  render: (_, u) =>
+                    u.code === undefined ? (
+                      dash
+                    ) : (
+                      <Flex vertical gap={0} align="flex-start">
+                        {u.orderId !== undefined && saleLinks ? (
+                          <SaleLink
+                            orderId={u.orderId}
+                            code={u.code}
+                            view="pnl"
+                          />
+                        ) : u.orderId !== undefined ? (
+                          <Button
+                            type="link"
+                            size="small"
+                            style={{ paddingInline: 0, height: "auto" }}
+                            aria-label={t(
+                              "inboundPnl.openSale",
+                              "Open the P&L of {{code}}",
+                              { code: u.code },
+                            )}
+                            onClick={() => setSaleOf(u.orderId!)}
+                          >
+                            {u.code}
+                          </Button>
+                        ) : (
+                          <Typography.Text>{u.code}</Typography.Text>
+                        )}
+                        {u.at !== undefined && u.at !== "" && (
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: TYPE.sm }}
+                          >
+                            {fmtDate(u.at)}
+                          </Typography.Text>
+                        )}
+                      </Flex>
+                    ),
+                },
+                {
+                  title: t("pnl.revenue", "Revenue"),
+                  key: "revenue",
+                  ...num,
+                  sortValue: (u) => u.revenue ?? -Infinity,
+                  render: (_, u) =>
+                    u.revenue === undefined ? (
+                      dash
+                    ) : (
+                      <Flex vertical gap={0} align="flex-end">
+                        <Typography.Text>{fmtRp(u.revenue)}</Typography.Text>
+                        {(u.codeShare ?? 0) !== 0 && (
+                          <Typography.Text
+                            type="secondary"
+                            style={{ fontSize: TYPE.sm }}
+                          >
+                            {t(
+                              "inboundPnl.soldForLessCode",
+                              "{{price}} less {{share}} discount code",
+                              {
+                                price: fmtRp(u.price ?? 0),
+                                share: fmtRp(u.codeShare ?? 0),
+                              },
+                            )}
+                          </Typography.Text>
+                        )}
+                      </Flex>
+                    ),
+                },
+                {
+                  title: t("pnl.profit", "Profit"),
+                  key: "profit",
+                  ...num,
+                  sortValue: (u) => u.profit ?? -Infinity,
+                  render: (_, u) =>
+                    u.profit === undefined ? dash : fmtPnl(u.profit),
+                },
+              ]}
+            />
+          </Flex>
+
+          {r.counted.length > 0 && (
+            <Flex vertical gap={SPACE.sm}>
+              <PnlSectionHeading>
+                {t("inboundPnl.countedHeading", "Counted products")}
+              </PnlSectionHeading>
+              <QuietNotice
+                info={t(
+                  "inboundPnl.countedNotAttributedHint",
+                  "They are costed at the average across all purchases, so their sales cannot be traced to this inbound.",
+                )}
+              >
+                {t(
+                  "inboundPnl.countedNotAttributed",
+                  "Counted products are excluded from realised and projected profit",
+                )}
+              </QuietNotice>
+              <DataTable
+                size="small"
+                rowKey="poItemId"
+                paginated={false}
+                dataSource={[...r.counted]}
+                columns={[
+                  { title: t("pnl.product", "Product"), dataIndex: "name" },
+                  {
+                    title: t("inboundPnl.qtyPurchased", "Qty purchased"),
+                    dataIndex: "qty",
+                    align: "right",
+                    width: COLUMN.qty,
+                  },
+                  {
+                    title: t("inboundPnl.costEach", "Unit cost"),
+                    key: "costEach",
+                    ...num,
+                    render: (_, c) => fmtRp(c.costEach),
+                  },
+                  {
+                    title: t("pnl.cost", "Cost"),
+                    key: "cost",
+                    ...num,
+                    render: (_, c) => fmtRp(c.cost),
+                  },
+                  {
+                    title: t("inboundPnl.returnedQty", "Returned to supplier"),
+                    dataIndex: "returnedQty",
+                    align: "right",
+                    width: COLUMN.qty,
+                  },
+                  {
+                    title: t("inboundPnl.onHand", "On hand (all purchases)"),
+                    dataIndex: "onHand",
+                    align: "right",
+                    width: COLUMN.qty + 40,
+                  },
+                  {
+                    title: t("inboundPnl.averageCost", "Average cost"),
+                    key: "averageCost",
+                    ...num,
+                    render: (_, c) => fmtRp(c.averageCost),
+                  },
+                ]}
+              />
+            </Flex>
+          )}
+        </Flex>
+      </PnlTableTheme>
+
+      <PnlFootnote>
         {t(
           "inboundPnl.revenueNote",
           "Unit revenue is net of its discount-code share; invoice-level charges and fees remain on each sales invoice.",
@@ -474,221 +676,7 @@ export function InboundProfitLossView({
               "Total profit is after {{amount}} of write-downs and write-offs.",
               { amount: fmtRp(r.totalLosses) },
             )}
-      </Typography.Text>
-
-      {heading(
-        t(
-          "inboundPnl.allUnits",
-          "Unit details · {{sold}} sold, {{held}} in stock",
-          {
-            sold: r.sold.length,
-            held: r.inStock.length,
-          },
-        ),
-      )}
-      <div data-testid="inbound-pnl-units">
-        <ProTable<UnitRow>
-          persistKey="inboundPnl.units"
-          rowKey="key"
-          dataSource={units}
-          searchPlaceholder={t(
-            "inboundPnl.searchUnits",
-            "Search product, serial or invoice",
-          )}
-          locale={{
-            emptyText: t("inboundPnl.noUnits", "This inbound has no units."),
-          }}
-          columns={[
-            {
-              title: t("inboundPnl.status", "Status"),
-              key: "where",
-              width: COLUMN.status + 16,
-              facet: true,
-              facetLabel: t("inboundPnl.status", "Status"),
-              facetValue: (u) => whereLabel(u.where),
-              sortValue: (u) => WHERE_ORDER.indexOf(u.where),
-              defaultSortOrder: "ascend",
-              render: (_, u) => (
-                <Flex vertical gap={2} align="flex-start">
-                  <WhereTag where={u.where} />
-                  {/* Only when it says more than "In stock" — on service, at QC. */}
-                  {u.status !== undefined && u.status !== "TERSEDIA" && (
-                    <EnumTag map={UNIT_STATUS} value={u.status} />
-                  )}
-                </Flex>
-              ),
-            },
-            {
-              title: t("pnl.product", "Product"),
-              key: "name",
-              searchable: true,
-              searchValue: (u) => `${u.name} ${u.serial} ${u.code ?? ""}`,
-              sortValue: (u) => u.name,
-              render: (_, u) => (
-                <Flex vertical gap={0}>
-                  <Typography.Text>{u.name}</Typography.Text>
-                  <Typography.Text
-                    type="secondary"
-                    style={{ fontFamily: "monospace", fontSize: TYPE.sm }}
-                  >
-                    {u.serial}
-                  </Typography.Text>
-                </Flex>
-              ),
-            },
-            {
-              title: t("pnl.cost", "Cost"),
-              key: "cost",
-              ...num,
-              sortValue: (u) => u.cost,
-              render: (_, u) => fmtRp(u.cost),
-            },
-            {
-              title: t("inboundPnl.saleOrReturn", "Sales invoice / return"),
-              key: "code",
-              width: COLUMN.code,
-              render: (_, u) =>
-                u.code === undefined ? (
-                  <Typography.Text type="secondary">—</Typography.Text>
-                ) : (
-                  <Flex vertical gap={0} align="flex-start">
-                    {u.orderId !== undefined && saleLinks ? (
-                      <SaleLink orderId={u.orderId} code={u.code} view="pnl" />
-                    ) : u.orderId !== undefined ? (
-                      <Button
-                        type="link"
-                        size="small"
-                        style={{ paddingInline: 0 }}
-                        aria-label={t(
-                          "inboundPnl.openSale",
-                          "Open the P&L of {{code}}",
-                          { code: u.code },
-                        )}
-                        onClick={() => setSaleOf(u.orderId!)}
-                      >
-                        {u.code}
-                      </Button>
-                    ) : (
-                      <Typography.Text>{u.code}</Typography.Text>
-                    )}
-                    {u.at !== undefined && u.at !== "" && (
-                      <Typography.Text
-                        type="secondary"
-                        style={{ fontSize: TYPE.sm }}
-                      >
-                        {fmtDate(u.at)}
-                      </Typography.Text>
-                    )}
-                  </Flex>
-                ),
-            },
-            {
-              title: t("pnl.revenue", "Revenue"),
-              key: "revenue",
-              ...num,
-              sortValue: (u) => u.revenue ?? -Infinity,
-              render: (_, u) =>
-                u.revenue === undefined ? (
-                  <Typography.Text type="secondary">—</Typography.Text>
-                ) : (
-                  <Flex vertical gap={0} align="flex-end">
-                    <Typography.Text>{fmtRp(u.revenue)}</Typography.Text>
-                    {(u.codeShare ?? 0) !== 0 && (
-                      <Typography.Text
-                        type="secondary"
-                        style={{ fontSize: TYPE.sm }}
-                      >
-                        {t(
-                          "inboundPnl.soldForLessCode",
-                          "{{price}} less {{share}} discount code",
-                          {
-                            price: fmtRp(u.price ?? 0),
-                            share: fmtRp(u.codeShare ?? 0),
-                          },
-                        )}
-                      </Typography.Text>
-                    )}
-                  </Flex>
-                ),
-            },
-            {
-              title: t("pnl.profit", "Profit"),
-              key: "profit",
-              ...num,
-              sortValue: (u) => u.profit ?? -Infinity,
-              render: (_, u) =>
-                u.profit === undefined ? (
-                  <Typography.Text type="secondary">—</Typography.Text>
-                ) : (
-                  <strong>{fmtPnl(u.profit)}</strong>
-                ),
-            },
-          ]}
-        />
-      </div>
-
-      {r.counted.length > 0 && (
-        <>
-          {heading(t("inboundPnl.countedHeading", "Counted products"))}
-          <Alert
-            type="info"
-            showIcon
-            title={t(
-              "inboundPnl.countedNotAttributed",
-              "Counted products are excluded from realised and projected profit",
-            )}
-            description={t(
-              "inboundPnl.countedNotAttributedHint",
-              "They are costed at the average across all purchases, so their sales cannot be traced to this inbound.",
-            )}
-          />
-          <DataTable
-            size="small"
-            rowKey="poItemId"
-            paginated={false}
-            dataSource={[...r.counted]}
-            columns={[
-              { title: t("pnl.product", "Product"), dataIndex: "name" },
-              {
-                title: t("inboundPnl.qtyPurchased", "Qty purchased"),
-                dataIndex: "qty",
-                align: "right",
-                width: COLUMN.qty,
-              },
-              {
-                title: t("inboundPnl.costEach", "Unit cost"),
-                key: "costEach",
-                ...num,
-                render: (_, c) => fmtRp(c.costEach),
-              },
-              {
-                title: t("pnl.cost", "Cost"),
-                key: "cost",
-                ...num,
-                render: (_, c) => fmtRp(c.cost),
-              },
-              {
-                title: t("inboundPnl.returnedQty", "Returned to supplier"),
-                dataIndex: "returnedQty",
-                align: "right",
-                width: COLUMN.qty,
-              },
-              {
-                title: t("inboundPnl.onHand", "On hand (all purchases)"),
-                dataIndex: "onHand",
-                align: "right",
-                width: COLUMN.qty + 40,
-              },
-              {
-                title: t("inboundPnl.averageCost", "Average cost"),
-                key: "averageCost",
-                ...num,
-                render: (_, c) => fmtRp(c.averageCost),
-              },
-            ]}
-          />
-        </>
-      )}
+      </PnlFootnote>
 
       <InvoiceModal
         db={db}

@@ -218,6 +218,8 @@ describe("the sale's page", () => {
     app(`/finance/transactions/${ID}`);
     await userEvent.click(await screen.findByText("Profit & loss"));
     const kpis = await screen.findByTestId("sale-pnl-kpis");
+    // Who and when, beside the view switch (2026-12-09).
+    expect(screen.getByTestId("sale-pnl-meta").textContent).toContain(" · ");
     for (const label of [
       "Sale value",
       "Realised profit",

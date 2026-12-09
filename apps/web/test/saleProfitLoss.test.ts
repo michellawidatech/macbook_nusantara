@@ -13,6 +13,8 @@ import {
   saleProfitLoss,
   type SaleProfitLoss,
 } from "../src/lib/profitLoss.js";
+import { salePnlRows } from "../src/components/SaleProfitLossView.js";
+import { makeT } from "../src/i18n/translate.js";
 import { costIndex } from "../src/lib/service.js";
 import { getDb } from "../src/mock/store.js";
 import type { MockDb } from "../src/mock/seed.js";
@@ -121,6 +123,56 @@ function shopeeSale() {
   return { db, unit, unitCost, sku };
 }
 
+/** The unit and one of the two counted pieces brought back, on two returns. */
+function addReturns(db: MockDb, unit: MockDb["units"][number]) {
+  const order = db.orders[0]!;
+  order.adjustments = [
+    {
+      id: "adj-u",
+      type: "RETUR",
+      code: "SG-2030/01-000001",
+      amount: 8_800_000,
+      reason: `Returned ${unit.serial}`,
+      at: BACK,
+    },
+    {
+      id: "adj-l",
+      type: "RETUR",
+      code: "SG-2030/01-000002",
+      amount: 140_000,
+      reason: "Returned 1 × mouse",
+      at: BACK,
+    },
+  ];
+  order.lines![0]!.returnedQty = 1;
+  db.events.push({
+    id: "ev-sale-pnl-back",
+    serial: unit.serial,
+    seq: 99_999,
+    type: "RETUR_PELANGGAN",
+    at: BACK,
+    fromStatus: "TERJUAL",
+    toStatus: "TERSEDIA",
+    locationId: unit.locationId,
+    refCode: "SG-2030/01-000001",
+    staff: "Test",
+  });
+  db.stockMoves.push({
+    id: "sm-sale-pnl-back",
+    skuId: order.lines![0]!.skuId,
+    locationId: "wh-1",
+    qty: 1,
+    cost: 100_000,
+    type: "RETUR_PELANGGAN",
+    at: BACK,
+    refCode: "SG-2030/01-000002",
+    orderId: order.id,
+    orderLineId: "l-sale-pnl",
+    staff: "Test",
+  });
+  return order;
+}
+
 const amount = (lines: SaleProfitLoss["revenue"], key: string) =>
   lines.find((l) => l.key === key)?.amount ?? 0;
 
@@ -198,51 +250,7 @@ describe("saleProfitLoss", () => {
 
   it("takes a return off revenue and puts the pieces' cost back", () => {
     const { db, unit, unitCost } = shopeeSale();
-    const order = db.orders[0]!;
-    order.adjustments = [
-      {
-        id: "adj-u",
-        type: "RETUR",
-        code: "SG-2030/01-000001",
-        amount: 8_800_000,
-        reason: `Returned ${unit.serial}`,
-        at: BACK,
-      },
-      {
-        id: "adj-l",
-        type: "RETUR",
-        code: "SG-2030/01-000002",
-        amount: 140_000,
-        reason: "Returned 1 × mouse",
-        at: BACK,
-      },
-    ];
-    order.lines![0]!.returnedQty = 1;
-    db.events.push({
-      id: "ev-sale-pnl-back",
-      serial: unit.serial,
-      seq: 99_999,
-      type: "RETUR_PELANGGAN",
-      at: BACK,
-      fromStatus: "TERJUAL",
-      toStatus: "TERSEDIA",
-      locationId: unit.locationId,
-      refCode: "SG-2030/01-000001",
-      staff: "Test",
-    });
-    db.stockMoves.push({
-      id: "sm-sale-pnl-back",
-      skuId: order.lines![0]!.skuId,
-      locationId: "wh-1",
-      qty: 1,
-      cost: 100_000,
-      type: "RETUR_PELANGGAN",
-      at: BACK,
-      refCode: "SG-2030/01-000002",
-      orderId: order.id,
-      orderLineId: "l-sale-pnl",
-      staff: "Test",
-    });
+    const order = addReturns(db, unit);
 
     const r = saleProfitLoss(db, order.id)!;
     expect(amount(r.revenue, "returns")).toBe(-8_940_000);
@@ -458,5 +466,104 @@ describe("every sale's statement, added up", () => {
     expect(total((s) => s.totalRevenue)).toBe(all.totalRevenue - outside);
     expect(total((s) => s.totalCogs)).toBe(all.totalCogs);
     expect(total((s) => s.grossProfit)).toBe(all.grossProfit - outside);
+  });
+});
+
+/**
+ * The sale's P&L as a table (owner 2026-12-09: *"I think should make this a
+ * table as well"*): a row per item, the charges and returns as rows, and a
+ * total row that is the statement's own totals — the rows are the same
+ * numbers cut the other way, so they must add up to it.
+ */
+describe("the sale's P&L table", () => {
+  const t = makeT("en");
+  const sums = (rows: ReturnType<typeof salePnlRows>) => {
+    const body = rows.filter((x) => x.kind !== "total");
+    const add = (f: (x: (typeof body)[number]) => number | undefined) =>
+      body.reduce((n, x) => n + (f(x) ?? 0), 0);
+    return {
+      revenue: add((x) => x.revenue),
+      cost: add((x) => x.cost),
+      profit: add((x) => x.profit),
+      total: rows.find((x) => x.kind === "total")!,
+    };
+  };
+  const agrees = (r: SaleProfitLoss) => {
+    const s = sums(salePnlRows(r, t));
+    expect(s.revenue).toBe(r.totalRevenue);
+    expect(s.cost).toBe(r.totalCogs);
+    expect(s.profit).toBe(r.grossProfit);
+    expect(s.total.revenue).toBe(r.totalRevenue);
+    expect(s.total.cost).toBe(r.totalCogs);
+    expect(s.total.profit).toBe(r.grossProfit);
+  };
+
+  it("has a row per item with its share of the discount code, and the charge", () => {
+    const { db, unit, unitCost } = shopeeSale();
+    const r = saleProfitLoss(db, "o-sale-pnl")!;
+    const rows = salePnlRows(r, t);
+    const [u, line] = rows;
+    // The code (Rp200.000) split by price over 9jt and 300rb.
+    expect(u).toMatchObject({
+      kind: "item",
+      sub: unit.serial,
+      sale: 10_000_000,
+      discount: 1_000_000 + 193_548,
+      revenue: 9_000_000 - 193_548,
+      cost: unitCost,
+    });
+    expect(line).toMatchObject({
+      kind: "item",
+      sub: "×2",
+      sale: 300_000,
+      discount: 6_452,
+      revenue: 300_000 - 6_452,
+      cost: 200_000,
+    });
+    expect(r.codeRemainder).toBe(0);
+    expect(rows.find((x) => x.kind === "charge")).toMatchObject({
+      label: "Delivery",
+      revenue: 50_000,
+    });
+    // Sale price and discount add up to the statement's Sales and Discounts.
+    const total = rows.find((x) => x.kind === "total")!;
+    expect(total.sale).toBe(amount(r.revenue, "sales"));
+    expect(-total.discount!).toBe(amount(r.revenue, "discounts"));
+    agrees(r);
+  });
+
+  it("puts the discount code's rounding on a row of its own", () => {
+    const { db, unit } = shopeeSale();
+    const order = db.orders[0]!;
+    // Two pieces worth the same, a code of Rp1: each rounds to Rp1.
+    order.prices[unit.serial] = 300_000;
+    order.listPrices![unit.serial] = 300_000;
+    order.discount = 1;
+    const r = saleProfitLoss(db, order.id)!;
+    expect(r.codeRemainder).toBe(-1);
+    expect(salePnlRows(r, t).find((x) => x.kind === "code")).toMatchObject({
+      label: "Discount code HEMAT200",
+      revenue: 1,
+    });
+    agrees(r);
+  });
+
+  it("shows the returns, and what came back into stock, as rows", () => {
+    const { db, unit, unitCost } = shopeeSale();
+    const order = addReturns(db, unit);
+    const r = saleProfitLoss(db, order.id)!;
+    const rows = salePnlRows(r, t);
+    expect(
+      rows.filter((x) => x.kind === "item").map((x) => x.returnedQty),
+    ).toEqual([1, 1]);
+    expect(rows.filter((x) => x.kind === "return")).toMatchObject([
+      { label: "Return SG-2030/01-000001", revenue: -8_800_000 },
+      { label: "Return SG-2030/01-000002", revenue: -140_000 },
+    ]);
+    expect(rows.filter((x) => x.kind === "back").map((x) => x.cost)).toEqual([
+      -unitCost,
+      -100_000,
+    ]);
+    agrees(r);
   });
 });

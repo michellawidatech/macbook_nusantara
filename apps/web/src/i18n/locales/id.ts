@@ -5599,8 +5599,6 @@ export const id: Record<string, string> = {
   "invoicePnl.switch": "Faktur atau laba rugi",
   "invoicePnl.viewFaktur": "Faktur",
   "invoicePnl.viewPnl": "Laba rugi (P&L)",
-  "invoicePnl.title": "Laba rugi faktur penjualan",
-  "invoicePnl.profit": "Untung",
   "invoicePnl.loss": "Rugi",
   "invoicePnl.margin": "Margin {{pct}}",
   "invoicePnl.costMissing":
@@ -5638,11 +5636,8 @@ export const id: Record<string, string> = {
   "pnl.earnedBack": "Balik modal",
   "pnl.close": "Tutup",
   "inboundPnl.switch": "Faktur atau laba rugi",
-  "inboundPnl.title": "Laba rugi inbound",
   "inboundPnl.netProfit": "Laba bersih terealisasi",
   "inboundPnl.earnedBack": "Balik modal {{pct}} dari biayanya",
-  "inboundPnl.counts":
-    "{{bought}} unit dibeli · {{sold}} terjual · {{held}} stok tersedia · {{returned}} retur ke supplier · {{lost}} dihapusbukukan",
   "inboundPnl.costMissingHint": "Dihitung dengan modal Rp 0:",
   "inboundPnl.soldUnrecorded":
     "Berstatus terjual tanpa catatan penjualan — tidak termasuk dalam semua angka:",
@@ -5688,10 +5683,7 @@ export const id: Record<string, string> = {
   "inboundPnl.total": "Total",
   "inboundPnl.lossesInTotal":
     "Total laba sudah dikurangi {{amount}} penurunan nilai dan penghapusbukuan.",
-  "inboundPnl.allUnits":
-    "Rincian unit · {{sold}} terjual, {{held}} stok tersedia",
   "inboundPnl.noUnits": "Inbound ini tidak memiliki unit.",
-  "inboundPnl.saleOrReturn": "Faktur penjualan / retur",
   "inboundPnl.whereSold": "Terjual",
   "inboundPnl.whereHeld": "Stok tersedia",
   "inboundPnl.whereReturned": "Retur ke supplier",
@@ -5711,8 +5703,6 @@ export const id: Record<string, string> = {
   "inboundPnl.purchaseCost": "Modal pembelian",
   "inboundPnl.projectedMargin": "Proyeksi margin {{pct}}",
   "inboundPnl.recoveredOf": "{{revenue}} dari {{cost}}",
-  "inboundPnl.projectionNote":
-    "Proyeksi laba menilai stok tersedia pada harga jual saat ini.",
   "inboundPnl.unpriced":
     "{{n}} unit belum punya harga jual — tidak termasuk dalam proyeksi",
   "inboundPnl.whereLosses": "Penurunan nilai & penghapusbukuan",
@@ -5725,8 +5715,6 @@ export const id: Record<string, string> = {
   "invoicePnl.paidInFull": "Lunas",
   "invoicePnl.realisedNote":
     "Laba terealisasi dihitung dari pembayaran yang sudah diterima; nilainya sama dengan proyeksi laba setelah faktur lunas.",
-  "invoicePnl.cogs": "Harga pokok penjualan (HPP)",
-  "invoicePnl.totalCogs": "Total harga pokok penjualan",
   "pnl.realisedProfit": "Laba terealisasi",
   "pnl.projectedProfit": "Proyeksi laba",
   "pnl.projectedMargin": "Proyeksi margin",
@@ -6263,4 +6251,28 @@ export const id: Record<string, string> = {
     "Tidak masuk Laba Rugi: mengubah saldo kas atau bank, tetapi bukan pendapatan atau biaya.",
   "adjust.unitsNotHere":
     "Pembayaran unit dicatat lewat penjualan atau faktur pembelian, bukan di sini.",
+  // 2026-12-09: the P&L design pass, and the sale's P&L as a table.
+  "inbound.closedShort": "Ditutup {{when}} · hanya baca",
+  "inboundPnl.realisedInfo":
+    "Laba dari unit yang sudah terjual, setelah penurunan nilai dan penghapusbukuan.",
+  "inboundPnl.projectedInfo":
+    "Laba terealisasi ditambah setiap unit stok yang sudah punya harga, pada harga jual saat ini dikurangi modalnya.",
+  "inboundPnl.unitDetails": "Rincian unit",
+  "inboundPnl.unitCounts": "{{sold}} terjual · {{held}} stok tersedia",
+  "inboundPnl.invoice": "Faktur",
+  "invoicePnl.projectedInfo": "Laba bersih setelah faktur lunas.",
+  "invoicePnl.ofBill": "Dari tagihan {{bill}}",
+  "invoicePnl.itemsHeading": "Pendapatan dan harga pokok penjualan",
+  "invoicePnl.item": "Barang",
+  "invoicePnl.salePrice": "Harga jual",
+  "invoicePnl.total": "Total",
+  "invoicePnl.partReturned": "{{n}} dari {{qty}} diretur",
+  "invoicePnl.discountCodeRow": "Kode diskon",
+  "invoicePnl.discountCodeNamed": "Kode diskon {{code}}",
+  "invoicePnl.returnRow": "Retur {{code}}",
+  "invoicePnl.backInStock": "Kembali ke stok",
+  "invoicePnl.costType": "Biaya",
+  "invoicePnl.description": "Keterangan",
+  "invoicePnl.codeShareNote":
+    "Diskon tiap barang sudah termasuk bagiannya dari kode diskon faktur, dibagi menurut harga.",
 };

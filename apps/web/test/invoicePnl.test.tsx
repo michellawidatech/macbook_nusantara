@@ -94,30 +94,32 @@ describe("the faktur's P&L view", () => {
     expect(kpi("projected")).toContain("Projected profit");
     expect(kpi("projected")).toContain(fmtPnl(r.netProfit));
     expect(kpi("projected")).toContain(`${(r.margin * 100).toFixed(1)}%`);
-    expect(kpi("projected")).toContain(r.netProfit >= 0 ? "Profit" : "Loss");
+    // 2026-12-09: no "Profit" pill; only a loss is said in words.
+    if (r.netProfit >= 0) expect(kpi("projected")).not.toContain("Loss");
+    else expect(kpi("projected")).toContain("Loss");
     // Paid in full: realised IS the projection, nothing outstanding.
     expect(kpi("realised")).toContain("Realised profit");
     expect(kpi("realised")).toContain(fmtPnl(r.netProfit));
     expect(kpi("outstanding")).toContain("Outstanding");
     expect(kpi("outstanding")).toContain("Paid in full");
-    // The statement's lines, the sale's courier among its costs.
-    for (const text of [
-      "Sales",
-      "Cost of units sold",
-      "Gross profit",
-      "Shipping / ongkir",
-    ])
-      expect(within(view).getByText(text)).toBeInTheDocument();
-    expect(view.textContent).toContain(fmtPnl(r.grossProfit));
-
-    // The cost of goods opens to each unit's serial and cost.
-    const cogs = within(view).getByRole("button", {
-      name: /Cost of units sold/,
-    });
-    expect(cogs.getAttribute("aria-expanded")).toBe("false");
-    await userEvent.click(cogs);
-    expect(cogs.getAttribute("aria-expanded")).toBe("true");
-    expect(view.textContent).toContain(order.serials[0]!);
+    // 2026-12-09 (owner: "make this a table as well"): a row per item, the
+    // delivery charge as a row, a total row that is the statement's totals;
+    // then the selling costs, the courier among them, and the net profit.
+    const items = within(view).getByTestId("sale-pnl-items");
+    expect(items.textContent).toContain(order.serials[0]!);
+    expect(items.textContent).toContain("Delivery");
+    // (A card per row here — the test renders a phone's width.)
+    expect(items.textContent).toContain("Total");
+    for (const figure of [r.totalRevenue, r.totalCogs, r.grossProfit])
+      expect(items.textContent).toContain(fmtPnl(figure));
+    const costs = within(view).getByTestId("sale-pnl-costs");
+    expect(costs.textContent).toContain("Shipping / ongkir");
+    expect(costs.textContent).toContain(fmtPnl(40_000));
+    const net = within(view).getByTestId("sale-pnl-net");
+    expect(net.textContent).toContain("Gross profit");
+    expect(net.textContent).toContain(fmtPnl(r.grossProfit));
+    expect(net.textContent).toContain("Net profit");
+    expect(net.textContent).toContain(fmtPnl(r.netProfit));
 
     // Screen only: never on the paper, and the paper is still there to print.
     expect(view.closest(".no-print")).not.toBeNull();
@@ -156,9 +158,11 @@ describe("the faktur's P&L view", () => {
     const kpi = (key: string) =>
       within(kpis).getByTestId(`pnl-kpi-${key}`).textContent ?? "";
     expect(kpi("outstanding")).toContain(fmtRp(6_000_000));
-    expect(kpi("outstanding")).toContain(
+    // 2026-12-09: what is collected is said once, under Realised profit.
+    expect(kpi("realised")).toContain(
       `Collected ${fmtRp(3_050_000)} of ${fmtRp(9_050_000)}`,
     );
+    expect(kpi("outstanding")).toContain(`Of ${fmtRp(9_050_000)} invoiced`);
     expect(kpi("realised")).toContain(fmtPnl(r.netProfit - 6_000_000));
   });
 
@@ -199,13 +203,10 @@ describe("the faktur's P&L view", () => {
     open(staff(true), db, order);
     await userEvent.click(screen.getByText("Profit & loss"));
     const kpis = await screen.findByTestId("sale-pnl-kpis");
-    for (const key of ["realised", "outstanding"]) {
-      const text = within(kpis).getByTestId(`pnl-kpi-${key}`).textContent;
-      expect(text).toContain(`Incl. ${fmtRp(5_000_000)} in Shopee balance`);
-      expect(text).toContain(
-        `${fmtRp(4_050_000)} awaiting release from Shopee`,
-      );
-    }
+    // 2026-12-09: said once, beside Collected under Realised profit.
+    const text = within(kpis).getByTestId("pnl-kpi-realised").textContent;
+    expect(text).toContain(`Incl. ${fmtRp(5_000_000)} in Shopee balance`);
+    expect(text).toContain(`${fmtRp(4_050_000)} awaiting release from Shopee`);
   });
 
   it("has no marketplace note on a cash sale", async () => {

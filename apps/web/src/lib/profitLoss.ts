@@ -952,6 +952,23 @@ export interface SaleProfitLoss {
   readonly netProfit: number;
   /** `netProfit / totalRevenue`; 0 when the sale is worth nothing now. */
   readonly margin: number;
+  /**
+   * The same revenue and cost, one row per piece sold (owner ask
+   * 2026-12-09: *"make this a table as well"*): each piece's share of Sales,
+   * of Discounts (the price knocked off plus its share of the discount code,
+   * split as `netOfCode` splits it) and of Cost of units sold. With
+   * `codeRemainder`, the charges, the returns and `cogsReturned` they add up
+   * to `totalRevenue` and `totalCogs` exactly.
+   */
+  readonly items: readonly SalePnlItem[];
+  /**
+   * What of the discount code the split over `items` leaves unplaced — a
+   * rupiah or two of rounding, or the whole code on a sale whose pieces sold
+   * for nothing. Usually 0.
+   */
+  readonly codeRemainder: number;
+  /** The discount code's name, or empty. */
+  readonly discountCode: string;
   /** Pieces with no known cost: the profit is overstated by their cost. */
   readonly missingCost: readonly PnlItem[];
   /**
@@ -987,6 +1004,27 @@ export interface SaleProfitLoss {
    * `realisedProfit` count it either way.
    */
   readonly marketplace: readonly SaleMarketplaceMoney[];
+}
+
+/** One piece of a sale, as its P&L table draws it (`SaleProfitLoss.items`). */
+export interface SalePnlItem {
+  /** The product, without the serial. */
+  readonly name: string;
+  /** Empty for a counted product. */
+  readonly serial: string;
+  readonly qty: number;
+  /** At the asking price (or what it was charged, if above) — of Sales. */
+  readonly sale: number;
+  /** Knocked off `sale`, its discount-code share included — of Discounts. */
+  readonly discount: number;
+  /** Of `discount`, its share of the discount code. */
+  readonly codeShare: number;
+  /** `sale − discount`. */
+  readonly revenue: number;
+  /** What it cost — of Cost of units sold. */
+  readonly cost: number;
+  /** Of `qty`, how many a customer brought back on this sale. */
+  readonly returnedQty: number;
 }
 
 /**
@@ -1089,6 +1127,32 @@ function saleStatement(ctx: SaleContext, o: Order): SaleProfitLoss {
   const totalCosts = sum(costs);
   const netProfit = grossProfit - totalCosts;
 
+  // The same Sales, Discounts and Cost of units sold, piece by piece. `pieces`
+  // is the serials in order, then the counted lines in order (`piecesOf`).
+  const lines = o.lines ?? [];
+  const items = netOfCode(pieces).map(({ piece: x, codeShare }, i) => {
+    const sale = Math.max(x.list, x.price) * x.qty;
+    const discount = Math.max(0, x.list - x.price) * x.qty + codeShare;
+    const line = i < o.serials.length ? undefined : lines[i - o.serials.length];
+    return {
+      name: ctx.skuName(x.skuId),
+      serial: x.serial,
+      qty: x.qty,
+      sale,
+      discount,
+      codeShare,
+      revenue: sale - discount,
+      cost: x.cost,
+      returnedQty:
+        line === undefined
+          ? back.has(x.serial)
+            ? 1
+            : 0
+          : Math.min(line.qty, line.returnedQty ?? 0),
+    };
+  });
+  const codeRemainder = o.discount - items.reduce((n, x) => n + x.codeShare, 0);
+
   const feesPending = paymentsOf(o).some(
     (p) =>
       p.state !== "DUE" &&
@@ -1111,6 +1175,10 @@ function saleStatement(ctx: SaleContext, o: Order): SaleProfitLoss {
     totalCosts,
     netProfit,
     margin: totalRevenue === 0 ? 0 : netProfit / totalRevenue,
+    items,
+    codeRemainder,
+    discountCode:
+      ctx.db.discounts.find((d) => d.id === o.discountId)?.code ?? "",
     missingCost: pieces
       .filter((x) => x.cost <= 0)
       .map((x) => ({

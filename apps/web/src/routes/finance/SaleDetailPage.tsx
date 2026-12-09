@@ -28,21 +28,17 @@
  */
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import {
-  Button,
-  Card,
-  Flex,
-  Result,
-  Segmented,
-  Tag,
-  Typography,
-} from "antd";
+import { Button, Card, Flex, Result, Segmented, Typography } from "antd";
 import { EditOutlined, PrinterOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { DataTable } from "../../components/DataTable";
 import { InvoiceModal } from "../../components/Invoice";
 import { PageContainer } from "../../components/PageContainer";
-import { useMarketplaceNotes } from "../../components/PnlStatement";
+import {
+  PnlTableTheme,
+  StatusDot,
+  useMarketplaceNotes,
+} from "../../components/PnlStatement";
 import { SaleProfitLossView } from "../../components/SaleProfitLossView";
 import { ChangeRequestedTag } from "../../components/ChangeRequestParts";
 import { useCanApprove } from "../../hooks/useCanApprove.js";
@@ -254,267 +250,273 @@ export function SaleDetailPage() {
   );
 
   const invoice = (
-    <Flex vertical gap={SPACE.md} data-testid="sale-detail-invoice">
-      <Card size="small" title={t("saleDetail.details", "Invoice details")}>
-        {/*
-         * 2026-12-09 (owner: "pls fix this layout"): label above value on a
-         * regular grid — short values (date, reference) stay on one line,
-         * the customer's phone sits under the name, and the shipping address
-         * takes a full row instead of squeezing the other fields.
-         */}
-        <div
-          data-testid="sale-detail-fields"
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
-            columnGap: SPACE.lg,
-            rowGap: SPACE.md,
-          }}
-        >
-          <DetailField label={t("saleDetail.date", "Date")}>
-            <span
-              style={{
-                whiteSpace: "nowrap",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {fmtDateTime(order.ts)}
-            </span>
-          </DetailField>
-          <DetailField label={t("transactions.customer", "Customer")}>
-            {customer ? (
-              <Flex vertical gap={0}>
-                <span>{customerLabel(customer)}</span>
-                {customer.phone && (
-                  <Typography.Text
-                    type="secondary"
-                    style={{
-                      fontSize: TYPE.sm,
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    {customer.phone}
-                  </Typography.Text>
-                )}
-              </Flex>
-            ) : (
-              t("piutang.walkIn", "Walk-in")
-            )}
-          </DetailField>
-          <DetailField label={t("saleDetail.salesperson", "Salesperson")}>
-            {salesperson?.name ?? fmtNone()}
-          </DetailField>
-          <DetailField label={t("transactions.channel", "Channel")}>
-            {labelOf(ORDER_SOURCE, order.source, t)}
-          </DetailField>
-          {ref !== undefined && (
-            <DetailField label={t("transactions.referenceId", "Reference ID")}>
-              <Typography.Text
-                copyable
-                style={{ fontFamily: "monospace", whiteSpace: "nowrap" }}
-              >
-                {ref}
-              </Typography.Text>
-            </DetailField>
-          )}
-          {order.shippingAddress && (
-            <div style={{ gridColumn: "1 / -1" }}>
-              <DetailField label={t("saleDetail.shipTo", "Shipping address")}>
-                <span style={{ maxWidth: 720, display: "inline-block" }}>
-                  {order.shippingAddress}
-                </span>
-              </DetailField>
-            </div>
-          )}
-        </div>
-        {requests.length > 0 && <ChangeRequestedTag requests={requests} />}
-      </Card>
-
-      <Card size="small" title={t("saleDetail.items", "Items")}>
-        <DataTable<ItemRow>
-          size="small"
-          rowKey="key"
-          paginated={false}
-          dataSource={items}
-          columns={[
-            {
-              title: t("pnl.product", "Product"),
-              key: "product",
-              render: (_, i) => (
-                <Flex vertical gap={0} align="flex-start">
-                  <Typography.Text>{i.product}</Typography.Text>
-                  {i.serial !== undefined && (
-                    <Typography.Text
-                      type="secondary"
-                      style={{ fontFamily: "monospace", fontSize: TYPE.sm }}
-                    >
-                      {i.serial}
-                    </Typography.Text>
-                  )}
-                  {i.returned && (
-                    <Tag color="purple" style={{ marginInlineEnd: 0 }}>
-                      {t("transactions.stReturned", "Returned")}
-                    </Tag>
-                  )}
-                </Flex>
-              ),
-            },
-            {
-              title: t("saleDetail.qty", "Qty"),
-              key: "qty",
-              align: "right",
-              width: COLUMN.qty,
-              render: (_, i) => i.qty,
-            },
-            {
-              title: t("saleDetail.unitPrice", "Unit price"),
-              key: "price",
-              align: "right",
-              width: COLUMN.money,
-              render: (_, i) => fmtRp(i.price),
-            },
-            {
-              title: t("saleDetail.discount", "Discount"),
-              key: "discount",
-              align: "right",
-              width: COLUMN.money,
-              render: (_, i) => (i.discount > 0 ? fmtRp(i.discount) : "—"),
-            },
-            {
-              title: t("saleDetail.amount", "Amount"),
-              key: "amount",
-              align: "right",
-              width: COLUMN.money,
-              render: (_, i) => <strong>{fmtRp(i.amount)}</strong>,
-            },
-          ]}
-        />
-        <div style={{ maxWidth: 420, marginInlineStart: "auto" }}>
-          {sumLine(t("saleDetail.subtotal", "Subtotal"), fmtRp(goods))}
-          {order.discount > 0 &&
-            sumLine(
-              t("saleDetail.invoiceDiscount", "Invoice discount"),
-              `−${fmtRp(order.discount)}`,
-            )}
-          {charges.map((c) =>
-            sumLine(
-              c.label || t("saleDetail.charge", "Additional charge"),
-              fmtRp(c.amount),
-            ),
-          )}
-          {sumLine(t("saleDetail.total", "Total"), fmtRp(order.total), true)}
-          {returns.length > 0 && (
-            <>
-              {sumLine(
-                t("saleDetail.returns", "Returns"),
-                `−${fmtRp(returns.reduce((n, a) => n + a.amount, 0))}`,
-              )}
-              {sumLine(
-                t("saleDetail.billAfterReturns", "Total after returns"),
-                fmtRp(bill),
-                true,
-              )}
-            </>
-          )}
-        </div>
-      </Card>
-
-      <Card size="small" title={t("saleDetail.payments", "Payments")}>
-        <DataTable<PaymentRow>
-          size="small"
-          rowKey="key"
-          paginated={false}
-          dataSource={payments}
-          locale={{
-            emptyText: t("saleDetail.noPayments", "No payments recorded."),
-          }}
-          columns={[
-            {
-              title: t("saleDetail.date", "Date"),
-              key: "at",
-              width: COLUMN.date,
-              render: (_, p) => fmtDate(p.at),
-            },
-            {
-              title: t("saleDetail.method", "Method"),
-              key: "method",
-              render: (_, p) => p.method,
-            },
-            {
-              title: t("saleDetail.status", "Status"),
-              key: "state",
-              width: COLUMN.status,
-              render: (_, p) => stateWord(p),
-            },
-            {
-              title: t("saleDetail.amount", "Amount"),
-              key: "amount",
-              align: "right",
-              width: COLUMN.money,
-              render: (_, p) => signed(p.amount),
-            },
-          ]}
-        />
-        <div style={{ maxWidth: 420, marginInlineStart: "auto" }}>
-          {sumLine(t("pnl.collected", "Collected"), fmtRp(collected))}
-          {held.map((line) => (
-            <Typography.Text
-              key={line}
-              type="secondary"
-              data-testid="sale-detail-marketplace-note"
-              style={{
-                display: "block",
-                textAlign: "right",
-                fontSize: TYPE.sm,
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {line}
-            </Typography.Text>
-          ))}
-          {sumLine(
-            t("invoicePnl.outstanding", "Outstanding"),
-            fmtRp(outstanding),
-            true,
-          )}
-        </div>
-      </Card>
-
-      {returns.length > 0 && (
-        <Card size="small" title={t("saleDetail.returns", "Returns")}>
-          {returns.map((a) => (
-            <Flex
-              key={a.id}
-              justify="space-between"
-              gap={SPACE.md}
-              style={{ paddingBlock: SPACE.xs }}
-            >
-              <Flex vertical gap={0} style={{ minWidth: 0 }}>
-                <Typography.Text>
-                  {[a.code, fmtDate(a.at)].filter(Boolean).join(" · ")}
-                </Typography.Text>
-                {a.reason && (
-                  <Typography.Text
-                    type="secondary"
-                    style={{ fontSize: TYPE.sm }}
-                  >
-                    {a.reason}
-                  </Typography.Text>
-                )}
-              </Flex>
-              <Typography.Text
+    <PnlTableTheme>
+      <Flex vertical gap={SPACE.md} data-testid="sale-detail-invoice">
+        <Card size="small" title={t("saleDetail.details", "Invoice details")}>
+          {/*
+           * 2026-12-09 (owner: "pls fix this layout"): label above value on a
+           * regular grid — short values (date, reference) stay on one line,
+           * the customer's phone sits under the name, and the shipping address
+           * takes a full row instead of squeezing the other fields.
+           */}
+          <div
+            data-testid="sale-detail-fields"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))",
+              columnGap: SPACE.lg,
+              rowGap: SPACE.md,
+            }}
+          >
+            <DetailField label={t("saleDetail.date", "Date")}>
+              <span
                 style={{
-                  fontVariantNumeric: "tabular-nums",
                   whiteSpace: "nowrap",
+                  fontVariantNumeric: "tabular-nums",
                 }}
               >
-                −{fmtRp(a.amount)}
-              </Typography.Text>
-            </Flex>
-          ))}
+                {fmtDateTime(order.ts)}
+              </span>
+            </DetailField>
+            <DetailField label={t("transactions.customer", "Customer")}>
+              {customer ? (
+                <Flex vertical gap={0}>
+                  <span>{customerLabel(customer)}</span>
+                  {customer.phone && (
+                    <Typography.Text
+                      type="secondary"
+                      style={{
+                        fontSize: TYPE.sm,
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {customer.phone}
+                    </Typography.Text>
+                  )}
+                </Flex>
+              ) : (
+                t("piutang.walkIn", "Walk-in")
+              )}
+            </DetailField>
+            <DetailField label={t("saleDetail.salesperson", "Salesperson")}>
+              {salesperson?.name ?? fmtNone()}
+            </DetailField>
+            <DetailField label={t("transactions.channel", "Channel")}>
+              {labelOf(ORDER_SOURCE, order.source, t)}
+            </DetailField>
+            {ref !== undefined && (
+              <DetailField
+                label={t("transactions.referenceId", "Reference ID")}
+              >
+                <Typography.Text
+                  copyable
+                  style={{ fontFamily: "monospace", whiteSpace: "nowrap" }}
+                >
+                  {ref}
+                </Typography.Text>
+              </DetailField>
+            )}
+            {order.shippingAddress && (
+              <div style={{ gridColumn: "1 / -1" }}>
+                <DetailField label={t("saleDetail.shipTo", "Shipping address")}>
+                  <span style={{ maxWidth: 720, display: "inline-block" }}>
+                    {order.shippingAddress}
+                  </span>
+                </DetailField>
+              </div>
+            )}
+          </div>
+          {requests.length > 0 && <ChangeRequestedTag requests={requests} />}
         </Card>
-      )}
-    </Flex>
+
+        <Card size="small" title={t("saleDetail.items", "Items")}>
+          <DataTable<ItemRow>
+            size="small"
+            rowKey="key"
+            paginated={false}
+            dataSource={items}
+            columns={[
+              {
+                title: t("pnl.product", "Product"),
+                key: "product",
+                render: (_, i) => (
+                  <Flex vertical gap={0} align="flex-start">
+                    <Typography.Text>{i.product}</Typography.Text>
+                    {i.serial !== undefined && (
+                      <Typography.Text
+                        type="secondary"
+                        style={{ fontFamily: "monospace", fontSize: TYPE.sm }}
+                      >
+                        {i.serial}
+                      </Typography.Text>
+                    )}
+                    {i.returned && (
+                      <span style={{ fontSize: TYPE.sm }}>
+                        <StatusDot tone="purple">
+                          {t("transactions.stReturned", "Returned")}
+                        </StatusDot>
+                      </span>
+                    )}
+                  </Flex>
+                ),
+              },
+              {
+                title: t("saleDetail.qty", "Qty"),
+                key: "qty",
+                align: "right",
+                width: COLUMN.qty,
+                render: (_, i) => i.qty,
+              },
+              {
+                title: t("saleDetail.unitPrice", "Unit price"),
+                key: "price",
+                align: "right",
+                width: COLUMN.money,
+                render: (_, i) => fmtRp(i.price),
+              },
+              {
+                title: t("saleDetail.discount", "Discount"),
+                key: "discount",
+                align: "right",
+                width: COLUMN.money,
+                render: (_, i) => (i.discount > 0 ? fmtRp(i.discount) : "—"),
+              },
+              {
+                title: t("saleDetail.amount", "Amount"),
+                key: "amount",
+                align: "right",
+                width: COLUMN.money,
+                render: (_, i) => <strong>{fmtRp(i.amount)}</strong>,
+              },
+            ]}
+          />
+          <div style={{ maxWidth: 420, marginInlineStart: "auto" }}>
+            {sumLine(t("saleDetail.subtotal", "Subtotal"), fmtRp(goods))}
+            {order.discount > 0 &&
+              sumLine(
+                t("saleDetail.invoiceDiscount", "Invoice discount"),
+                `−${fmtRp(order.discount)}`,
+              )}
+            {charges.map((c) =>
+              sumLine(
+                c.label || t("saleDetail.charge", "Additional charge"),
+                fmtRp(c.amount),
+              ),
+            )}
+            {sumLine(t("saleDetail.total", "Total"), fmtRp(order.total), true)}
+            {returns.length > 0 && (
+              <>
+                {sumLine(
+                  t("saleDetail.returns", "Returns"),
+                  `−${fmtRp(returns.reduce((n, a) => n + a.amount, 0))}`,
+                )}
+                {sumLine(
+                  t("saleDetail.billAfterReturns", "Total after returns"),
+                  fmtRp(bill),
+                  true,
+                )}
+              </>
+            )}
+          </div>
+        </Card>
+
+        <Card size="small" title={t("saleDetail.payments", "Payments")}>
+          <DataTable<PaymentRow>
+            size="small"
+            rowKey="key"
+            paginated={false}
+            dataSource={payments}
+            locale={{
+              emptyText: t("saleDetail.noPayments", "No payments recorded."),
+            }}
+            columns={[
+              {
+                title: t("saleDetail.date", "Date"),
+                key: "at",
+                width: COLUMN.date,
+                render: (_, p) => fmtDate(p.at),
+              },
+              {
+                title: t("saleDetail.method", "Method"),
+                key: "method",
+                render: (_, p) => p.method,
+              },
+              {
+                title: t("saleDetail.status", "Status"),
+                key: "state",
+                width: COLUMN.status,
+                render: (_, p) => stateWord(p),
+              },
+              {
+                title: t("saleDetail.amount", "Amount"),
+                key: "amount",
+                align: "right",
+                width: COLUMN.money,
+                render: (_, p) => signed(p.amount),
+              },
+            ]}
+          />
+          <div style={{ maxWidth: 420, marginInlineStart: "auto" }}>
+            {sumLine(t("pnl.collected", "Collected"), fmtRp(collected))}
+            {held.map((line) => (
+              <Typography.Text
+                key={line}
+                type="secondary"
+                data-testid="sale-detail-marketplace-note"
+                style={{
+                  display: "block",
+                  textAlign: "right",
+                  fontSize: TYPE.sm,
+                  fontVariantNumeric: "tabular-nums",
+                }}
+              >
+                {line}
+              </Typography.Text>
+            ))}
+            {sumLine(
+              t("invoicePnl.outstanding", "Outstanding"),
+              fmtRp(outstanding),
+              true,
+            )}
+          </div>
+        </Card>
+
+        {returns.length > 0 && (
+          <Card size="small" title={t("saleDetail.returns", "Returns")}>
+            {returns.map((a) => (
+              <Flex
+                key={a.id}
+                justify="space-between"
+                gap={SPACE.md}
+                style={{ paddingBlock: SPACE.xs }}
+              >
+                <Flex vertical gap={0} style={{ minWidth: 0 }}>
+                  <Typography.Text>
+                    {[a.code, fmtDate(a.at)].filter(Boolean).join(" · ")}
+                  </Typography.Text>
+                  {a.reason && (
+                    <Typography.Text
+                      type="secondary"
+                      style={{ fontSize: TYPE.sm }}
+                    >
+                      {a.reason}
+                    </Typography.Text>
+                  )}
+                </Flex>
+                <Typography.Text
+                  style={{
+                    fontVariantNumeric: "tabular-nums",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  −{fmtRp(a.amount)}
+                </Typography.Text>
+              </Flex>
+            ))}
+          </Card>
+        )}
+      </Flex>
+    </PnlTableTheme>
   );
 
   return (
@@ -541,19 +543,35 @@ export function SaleDetailPage() {
     >
       <Flex vertical gap={SPACE.md} data-testid="sale-detail">
         {finance && (
-          <Segmented<Face>
-            value={face}
-            onChange={setFace}
-            aria-label={t("invoicePnl.switch", "Invoice or profit & loss")}
-            options={[
-              {
-                value: "invoice",
-                label: t("invoicePnl.viewFaktur", "Invoice"),
-              },
-              { value: "pnl", label: t("invoicePnl.viewPnl", "Profit & loss") },
-            ]}
-            style={{ alignSelf: "flex-start" }}
-          />
+          <Flex align="center" gap={SPACE.md} wrap>
+            <Segmented<Face>
+              value={face}
+              onChange={setFace}
+              aria-label={t("invoicePnl.switch", "Invoice or profit & loss")}
+              options={[
+                {
+                  value: "invoice",
+                  label: t("invoicePnl.viewFaktur", "Invoice"),
+                },
+                {
+                  value: "pnl",
+                  label: t("invoicePnl.viewPnl", "Profit & loss"),
+                },
+              ]}
+            />
+            {/* The P&L has no invoice details above it, so who and when go
+                here, quietly (2026-12-09) — not as a caption in the view. */}
+            {face === "pnl" && (
+              <Typography.Text type="secondary" data-testid="sale-pnl-meta">
+                {[
+                  customer
+                    ? customerLabel(customer)
+                    : t("piutang.walkIn", "Walk-in"),
+                  fmtDate(order.ts),
+                ].join(" · ")}
+              </Typography.Text>
+            )}
+          </Flex>
         )}
         {finance && face === "pnl" ? (
           <Card>

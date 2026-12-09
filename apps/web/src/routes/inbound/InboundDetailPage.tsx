@@ -242,6 +242,7 @@ import {
 import { useCanApprove } from "../../hooks/useCanApprove.js";
 import { useStaff } from "../../hooks/useStaff.js";
 import { InboundProfitLossView } from "../../components/InboundProfitLossView";
+import { QuietNotice } from "../../components/QuietNotice";
 import {
   pendingFor,
   usePendingChangeRequests,
@@ -4802,11 +4803,16 @@ export function InboundDetailPage({
            * closed order that took three steps to reopen would be an order
            * staff work around by raising a second one.
            */
-          <Alert
-            type="info"
-            showIcon
-            title={t("inbound.closedTitle", "This invoice is closed")}
-            description={t(
+          /*
+           * 2026-12-09 (owner: "so many AI slop design"): a slim neutral line
+           * — when, and that it is read-only — with the longer explanation in
+           * a focusable info tip, rather than the info alert's sage block.
+           */
+          <QuietNotice
+            testId="inbound-closed"
+            label={t("inbound.closedTitle", "This invoice is closed")}
+            icon={<LockOutlined />}
+            info={t(
               "inbound.closedBody",
               "Closed {{when}}. Its money and lines are read-only — reopen it to record a payment or edit a line. QC still works behind Edit invoice.",
               { when: fmtDate(po.closedAt!) },
@@ -4820,7 +4826,11 @@ export function InboundDetailPage({
                 {t("inbound.reopenInvoice", "Reopen")}
               </Button>
             }
-          />
+          >
+            {t("inbound.closedShort", "Closed {{when}} · read-only", {
+              when: fmtDate(po.closedAt!),
+            })}
+          </QuietNotice>
         )}
         {/*
          * No banner while the page is merely read-only (owner ask
@@ -4835,19 +4845,32 @@ export function InboundDetailPage({
          * scroll away.
          */}
         {finance && (
-          <Segmented<"invoice" | "pnl">
-            value={face}
-            onChange={setFace}
-            aria-label={t("inboundPnl.switch", "Invoice or profit & loss")}
-            options={[
-              {
-                value: "invoice",
-                label: t("invoicePnl.viewFaktur", "Invoice"),
-              },
-              { value: "pnl", label: t("invoicePnl.viewPnl", "Profit & loss") },
-            ]}
-            style={{ alignSelf: "flex-start" }}
-          />
+          <Flex align="center" gap={SPACE.md} wrap>
+            <Segmented<"invoice" | "pnl">
+              value={face}
+              onChange={setFace}
+              aria-label={t("inboundPnl.switch", "Invoice or profit & loss")}
+              options={[
+                {
+                  value: "invoice",
+                  label: t("invoicePnl.viewFaktur", "Invoice"),
+                },
+                {
+                  value: "pnl",
+                  label: t("invoicePnl.viewPnl", "Profit & loss"),
+                },
+              ]}
+            />
+            {/* The P&L has no invoice header above it, so who and when go
+                here, quietly (2026-12-09) — not as a caption in the view. */}
+            {face === "pnl" && (
+              <Typography.Text type="secondary" data-testid="inbound-pnl-meta">
+                {[supplier?.name, po.date ? fmtDate(po.date) : ""]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Typography.Text>
+            )}
+          </Flex>
         )}
         {finance && face === "pnl" ? (
           <Card>

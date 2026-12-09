@@ -186,7 +186,9 @@ describe("the P&L page's Per inbound tab", () => {
     const button = await codeButton(PO_CODE);
     await userEvent.click(button);
     const view = await screen.findByTestId("inbound-pnl");
-    expect(view.textContent).toContain(PO_CODE);
+    // 2026-12-09: the code is the popup's title, not a caption in the view.
+    expect(view.closest(".ant-modal")?.textContent).toContain(PO_CODE);
+    expect(view.textContent).not.toContain(PO_CODE);
     expect(view.textContent).toContain(SERIAL);
     expect(view.textContent).toContain(SALE_CODE);
   });
@@ -219,7 +221,9 @@ describe("the inbound page's P&L", () => {
     expect(kpi("cost")).toContain("Purchase cost");
     expect(kpi("cost")).toContain("Rp");
     expect(kpi("realised")).toContain("Realised profit");
-    expect(kpi("realised")).toMatch(/Profit|Loss/);
+    // 2026-12-09: no "Profit" pill — a loss alone is said in words.
+    expect(kpi("realised")).toContain("Rp");
+    expect(kpi("realised")).not.toMatch(/\dProfit|Loss/);
     expect(kpi("projected")).toContain("Projected profit");
     expect(kpi("projected")).toContain("Projected margin");
     expect(kpi("recovered")).toContain("Capital recovered");
@@ -230,6 +234,8 @@ describe("the inbound page's P&L", () => {
     // 2026-12-08 (owner: "make this like a table, and mark which one is
     // already sold and not"): a summary by where the units are, then every
     // unit on its own row, its status said in words.
+    // Who and when, beside the view switch rather than inside the view.
+    expect(screen.getByTestId("inbound-pnl-meta").textContent).not.toBe("");
     const summary = within(view).getByTestId("inbound-pnl-summary");
     expect(summary.textContent).toContain("Sold");
     expect(summary.textContent).toContain("In stock");
