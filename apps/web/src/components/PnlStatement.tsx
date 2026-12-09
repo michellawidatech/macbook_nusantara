@@ -1,28 +1,50 @@
 /**
  * The pieces a Profit & Loss statement is drawn with — shared by the period
- * report (`routes/finance/ProfitLossPage`) and one sale's own statement on
- * its faktur (`SaleProfitLossView`, owner ask 2026-12-08), so the two read
- * alike: the same line names, the same brackets round what is taken off,
- * the same row.
+ * report (`routes/finance/ProfitLossPage`), one sale's own P&L
+ * (`SaleProfitLossView`, owner ask 2026-12-08) and one purchase invoice's
+ * (`InboundProfitLossView`), so the three read alike: the same line names,
+ * the same brackets round what is taken off, the same rows.
  *
  * Lifted out of ProfitLossPage the same day rather than imported from it:
  * the page opens the faktur (`InvoiceModal`), and the faktur importing the
  * page back would be a cycle.
+ *
+ * ## The quiet finance style (owner 2026-12-09)
+ *
+ * *"So many AI slop design"* about the P&L screens. The pass that followed
+ * set one look for all three, and it lives here so they cannot drift:
+ *
+ * - **A flat KPI strip** (`PnlKpiRow`), not a card per figure: a small
+ *   secondary label over a large tabular figure, one secondary line under
+ *   it, the figures parted by hairlines. A profit is plain text; a loss is
+ *   in brackets, in the error colour AND says "Loss" — never colour alone.
+ * - **Quiet tables** (`PnlTableTheme`): no header band, single-line 13px
+ *   secondary headers, tabular figures, a total row with one top rule
+ *   (`withTotalRow`).
+ * - **Status as a dot and a word** (`StatusDot`), not a filled tag.
+ * - **Section headings** (`PnlSectionHeading`) carry their counts in
+ *   secondary text, and explanations live in a focusable info tip
+ *   (`InfoTip`) or one footnote (`PnlFootnote`) at the foot of the view —
+ *   not in a stack of grey sentences under the figures.
  */
-import { useId, useState, type CSSProperties, type ReactNode } from "react";
-import { Button, Typography, theme } from "antd";
+import type { CSSProperties, ReactNode } from "react";
+import { Button, ConfigProvider, Flex, Tooltip, Typography, theme } from "antd";
+import type { GlobalToken } from "antd";
 import {
   DownOutlined,
-  FallOutlined,
+  InfoCircleOutlined,
   RightOutlined,
-  RiseOutlined,
 } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { labelOf, ORDER_SOURCE } from "../i18n/enumLabels.js";
+import { useLayoutMode } from "../layouts/useLayoutMode";
 import { fmtRp } from "../lib/format.js";
 import type { SaleMarketplaceMoney } from "../lib/marketplacePot.js";
-import type { PnlItem, PnlLine } from "../lib/profitLoss.js";
-import { SPACE, TYPE } from "../theme/tokens";
+import type { PnlItem } from "../lib/profitLoss.js";
+import { SPACE, TYPE, WEIGHT } from "../theme/tokens";
+
+/** Labels and secondary lines in the P&L views: between `TYPE.sm` and `md`. */
+const CAPTION = 13;
 
 /** What is taken off prints in brackets, as on Olsera's report. */
 export const fmtPnl = (n: number): string =>
@@ -136,7 +158,9 @@ export function StatementRow({
   /** The id of the element `onToggle` shows and hides. */
   readonly controls?: string;
 }) {
+  const { token } = theme.useToken();
   const strong = row.kind !== "line";
+  const heading = row.kind === "heading";
   const cell = (child: ReactNode, style?: CSSProperties) => (
     <div role="cell" style={style}>
       {child}
@@ -191,8 +215,12 @@ export function StatementRow({
         lineHeight: 1.5,
         cursor: onPick ? "pointer" : undefined,
         background: selected ? selectedBg : undefined,
-        fontWeight: strong ? 600 : 400,
-        marginTop: row.kind === "heading" ? SPACE.sm : 0,
+        // A section's name is a quiet label over its lines (2026-12-09); the
+        // totals under them carry the weight.
+        fontWeight: strong ? WEIGHT.strong : WEIGHT.regular,
+        fontSize: heading ? CAPTION : undefined,
+        color: heading ? token.colorTextSecondary : undefined,
+        marginTop: heading ? SPACE.sm : 0,
         borderTop:
           row.kind === "total" || row.kind === "grand"
             ? `1px solid ${border}`
@@ -207,153 +235,6 @@ export function StatementRow({
       })}
     </div>
   );
-}
-
-/**
- * "Profit" or "Loss", with an arrow, in the darker shade of each — said in
- * words and by sign as well as by colour, so it never rests on colour alone.
- * The faktur's P&L and an inbound's P&L headline with it.
- */
-export function ProfitLossWord({ profit }: { readonly profit: boolean }) {
-  const { t } = useTranslation();
-  const { token } = theme.useToken();
-  return (
-    <span
-      style={{
-        fontWeight: 600,
-        // The darker shade of each: legible on the modal's surface, and the
-        // word and the arrow say it without the colour.
-        color: profit
-          ? token.colorSuccessTextActive
-          : token.colorErrorTextActive,
-      }}
-    >
-      {profit ? <RiseOutlined /> : <FallOutlined />}{" "}
-      {profit ? t("invoicePnl.profit", "Profit") : t("invoicePnl.loss", "Loss")}
-    </span>
-  );
-}
-
-/**
- * A statement's lines that OPEN to what they were added up from: each line
- * with items is a real button (`aria-expanded`, `aria-controls`), its list
- * under it. `keep` names the lines shown even at zero; the rest are left out
- * when nothing is on them.
- */
-export function PnlLineRows({
-  lines,
-  label,
-  border,
-  keep = [],
-}: {
-  readonly lines: readonly PnlLine[];
-  readonly label: (key: string) => string;
-  readonly border: string;
-  readonly keep?: readonly string[];
-}) {
-  const ids = useId();
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const toggle = (key: string) =>
-    setOpen((was) => {
-      const next = new Set(was);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  return (
-    <>
-      {lines
-        .filter((l) => l.amount !== 0 || keep.includes(l.key))
-        .map((l) => {
-          const listId = `${ids}-${l.key}`;
-          const expanded = open.has(l.key);
-          const canOpen = l.items.length > 0;
-          return (
-            <div key={l.key}>
-              <StatementRow
-                row={{
-                  kind: "line",
-                  key: l.key,
-                  label: label(l.key),
-                  amount: l.amount,
-                  items: l.items,
-                }}
-                border={border}
-                {...(canOpen
-                  ? {
-                      expanded,
-                      onToggle: () => toggle(l.key),
-                      controls: listId,
-                    }
-                  : {})}
-              />
-              {canOpen && expanded && (
-                <PnlItemList id={listId} items={l.items} />
-              )}
-            </div>
-          );
-        })}
-    </>
-  );
-}
-
-/** What a line was added up from, under it: each piece or fee and its amount. */
-export function PnlItemList({
-  id,
-  items,
-}: {
-  readonly id: string;
-  readonly items: readonly PnlItem[];
-}) {
-  return (
-    <ul
-      id={id}
-      style={{
-        listStyle: "none",
-        margin: 0,
-        padding: `0 ${SPACE.sm}px ${SPACE.xs}px`,
-        paddingLeft: SPACE.sm + SPACE.md * 2,
-        fontSize: TYPE.sm,
-        lineHeight: 1.5,
-      }}
-    >
-      {items.map((i, n) => (
-        <li
-          key={`${i.ref}-${i.description}-${n}`}
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 180px",
-            gap: SPACE.sm,
-            paddingBlock: 2,
-          }}
-        >
-          <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-            {i.description || i.ref}
-          </Typography.Text>
-          <span
-            style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}
-          >
-            {fmtPnl(i.amount)}
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** One figure of a P&L's KPI row (2026-12-09). */
-export interface PnlKpi {
-  /** Names the tile for a test: `pnl-kpi-<key>`. */
-  readonly key: string;
-  readonly label: string;
-  /** The figure, already formatted (brackets round a loss). */
-  readonly value: string;
-  /** For a profit: "Profit"/"Loss" in words beside the figure. */
-  readonly profit?: boolean;
-  /** One short secondary line under the figure. */
-  readonly note?: ReactNode;
-  /** Further secondary lines under the note — the marketplace's share. */
-  readonly more?: readonly string[];
 }
 
 /**
@@ -399,13 +280,56 @@ export function useMarketplaceNotes() {
     });
 }
 
+/** One figure of a P&L's KPI strip (2026-12-09). */
+export interface PnlKpi {
+  /** Names the figure for a test: `pnl-kpi-<key>`. */
+  readonly key: string;
+  readonly label: string;
+  /** The figure, already formatted (brackets round a loss). */
+  readonly value: string;
+  /**
+   * For a profit figure: false makes it a loss — the error colour and the
+   * word "Loss" beside the brackets. A profit stays plain text.
+   */
+  readonly profit?: boolean;
+  /** ONE short secondary line under the figure. */
+  readonly note?: ReactNode;
+  /** What the figure means, behind a focusable info icon by the label. */
+  readonly info?: string;
+}
+
+/**
+ * An info icon that explains the thing beside it. A real button — reachable
+ * by Tab, opened by focus as well as hover (and so by a tap), named by the
+ * explanation itself for a screen reader — so nothing rests on a hover.
+ */
+export function InfoTip({ text }: { readonly text: string }) {
+  const { token } = theme.useToken();
+  return (
+    <Tooltip title={text} trigger={["hover", "focus"]}>
+      <Button
+        type="text"
+        size="small"
+        aria-label={text}
+        icon={<InfoCircleOutlined aria-hidden />}
+        style={{
+          width: 20,
+          minWidth: 20,
+          height: 20,
+          padding: 0,
+          color: token.colorTextSecondary,
+        }}
+      />
+    </Tooltip>
+  );
+}
+
 /**
  * The figures a P&L view opens with (owner ask 2026-12-09: *"what they buy,
- * how much they are making, and how much they have made"*) — three or four
- * compact tiles, label over figure, the figure in tabular numbers and in
- * the text colour; a profit says "Profit" or "Loss" in words (and by sign)
- * beside it, so nothing rests on colour. Wraps to two columns, then one, on
- * a narrow screen.
+ * how much they are making, and how much they have made"*), as one flat
+ * strip: label over figure, the figures parted by hairlines, no card around
+ * each. On a phone it becomes a short statement — label left, figure right,
+ * a rule between — because four 24px figures do not fit side by side.
  */
 export function PnlKpiRow({
   items,
@@ -415,80 +339,281 @@ export function PnlKpiRow({
   readonly testId?: string;
 }) {
   const { token } = theme.useToken();
-  return (
-    <div
-      role="list"
-      data-testid={testId}
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-        gap: SPACE.sm,
-      }}
-    >
-      {items.map((k) => (
-        <div
-          key={k.key}
-          role="listitem"
-          data-testid={`pnl-kpi-${k.key}`}
+  const { t } = useTranslation();
+  const { compact } = useLayoutMode();
+
+  const label = (k: PnlKpi) => (
+    <Flex align="center" gap={SPACE.xs}>
+      <Typography.Text type="secondary" style={{ fontSize: CAPTION }}>
+        {k.label}
+      </Typography.Text>
+      {k.info !== undefined && <InfoTip text={k.info} />}
+    </Flex>
+  );
+  const figure = (k: PnlKpi) => {
+    const loss = k.profit === false;
+    return (
+      <span
+        style={{
+          display: "inline-flex",
+          alignItems: "baseline",
+          gap: SPACE.sm,
+          flexWrap: "wrap",
+          justifyContent: compact ? "flex-end" : undefined,
+        }}
+      >
+        <span
           style={{
-            border: `1px solid ${token.colorBorderSecondary}`,
-            borderRadius: token.borderRadiusLG,
-            background: token.colorFillQuaternary,
-            padding: `${SPACE.sm}px ${SPACE.md}px`,
-            display: "flex",
-            flexDirection: "column",
-            gap: 2,
-            minWidth: 0,
+            fontSize: compact ? TYPE.xl : 24,
+            fontWeight: WEIGHT.strong,
+            lineHeight: 1.3,
+            fontVariantNumeric: "tabular-nums",
+            whiteSpace: "nowrap",
+            color: loss ? token.colorErrorText : token.colorText,
           }}
         >
-          <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-            {k.label}
-          </Typography.Text>
+          {k.value}
+        </span>
+        {loss && (
           <span
             style={{
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "baseline",
-              columnGap: SPACE.sm,
+              fontSize: CAPTION,
+              fontWeight: 500,
+              color: token.colorErrorText,
             }}
           >
-            <span
-              style={{
-                fontSize: 20,
-                fontWeight: 600,
-                lineHeight: 1.3,
-                fontVariantNumeric: "tabular-nums",
-                color: token.colorText,
-                whiteSpace: "nowrap",
-              }}
-            >
-              {k.value}
-            </span>
-            {k.profit !== undefined && (
-              <span style={{ fontSize: TYPE.sm }}>
-                <ProfitLossWord profit={k.profit} />
-              </span>
-            )}
+            {t("invoicePnl.loss", "Loss")}
           </span>
-          {k.note !== undefined && (
-            <Typography.Text
-              type="secondary"
-              style={{ fontSize: TYPE.sm, fontVariantNumeric: "tabular-nums" }}
-            >
-              {k.note}
-            </Typography.Text>
-          )}
-          {k.more?.map((line) => (
-            <Typography.Text
-              key={line}
-              type="secondary"
-              style={{ fontSize: TYPE.sm, fontVariantNumeric: "tabular-nums" }}
-            >
-              {line}
-            </Typography.Text>
-          ))}
-        </div>
-      ))}
+        )}
+      </span>
+    );
+  };
+  const note = (k: PnlKpi) =>
+    k.note === undefined ? null : (
+      <Typography.Text
+        type="secondary"
+        style={{ fontSize: CAPTION, fontVariantNumeric: "tabular-nums" }}
+      >
+        {k.note}
+      </Typography.Text>
+    );
+
+  if (compact)
+    return (
+      <div role="list" data-testid={testId}>
+        {items.map((k, i) => (
+          <div
+            key={k.key}
+            role="listitem"
+            data-testid={`pnl-kpi-${k.key}`}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 2,
+              paddingBlock: SPACE.sm + SPACE.xs,
+              borderTop:
+                i === 0 ? undefined : `1px solid ${token.colorBorderSecondary}`,
+            }}
+          >
+            <Flex justify="space-between" align="center" gap={SPACE.md}>
+              {label(k)}
+              {figure(k)}
+            </Flex>
+            {note(k)}
+          </div>
+        ))}
+      </div>
+    );
+
+  // The hairline is every figure's left border; the strip is pulled left by
+  // one gutter and clipped, so the first figure of each row loses its line
+  // and starts flush with the content — whichever figure wraps to start a row.
+  return (
+    <div style={{ overflow: "hidden" }}>
+      <div
+        role="list"
+        data-testid={testId}
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+          rowGap: SPACE.md,
+          marginInlineStart: -(SPACE.lg + 1),
+        }}
+      >
+        {items.map((k) => (
+          <div
+            key={k.key}
+            role="listitem"
+            data-testid={`pnl-kpi-${k.key}`}
+            style={{
+              borderInlineStart: `1px solid ${token.colorBorderSecondary}`,
+              paddingInline: SPACE.lg,
+              display: "flex",
+              flexDirection: "column",
+              gap: SPACE.xs,
+              minWidth: 0,
+            }}
+          >
+            {label(k)}
+            {figure(k)}
+            {note(k)}
+          </div>
+        ))}
+      </div>
     </div>
   );
+}
+
+/**
+ * A section's heading inside a P&L view: 16px semibold, its counts in
+ * secondary text beside it, and whatever goes on the right of the row (a
+ * search box) when there is room.
+ */
+export function PnlSectionHeading({
+  children,
+  counts,
+  extra,
+}: {
+  readonly children: ReactNode;
+  readonly counts?: ReactNode;
+  readonly extra?: ReactNode;
+}) {
+  return (
+    <Flex
+      align="center"
+      justify="space-between"
+      gap={SPACE.md}
+      wrap
+      style={{ minHeight: 32 }}
+    >
+      <Flex align="baseline" gap={SPACE.sm} wrap>
+        <Typography.Title
+          level={5}
+          style={{ margin: 0, fontSize: TYPE.lg, fontWeight: WEIGHT.strong }}
+        >
+          {children}
+        </Typography.Title>
+        {counts !== undefined && (
+          <Typography.Text
+            type="secondary"
+            style={{ fontSize: CAPTION, fontVariantNumeric: "tabular-nums" }}
+          >
+            {counts}
+          </Typography.Text>
+        )}
+      </Flex>
+      {extra}
+    </Flex>
+  );
+}
+
+/** The one footnote a P&L view ends with. */
+export function PnlFootnote({ children }: { readonly children: ReactNode }) {
+  return (
+    <Typography.Paragraph
+      type="secondary"
+      style={{ margin: 0, fontSize: CAPTION, lineHeight: 1.5 }}
+    >
+      {children}
+    </Typography.Paragraph>
+  );
+}
+
+/** How a status reads: Sold is done, In stock is the neutral state. */
+export type StatusTone = "success" | "neutral" | "purple" | "error";
+
+/**
+ * A status as a small dot and a word (2026-12-09) — quieter than a filled
+ * tag, and the word says it without the dot's colour.
+ */
+export function StatusDot({
+  tone,
+  children,
+}: {
+  readonly tone: StatusTone;
+  readonly children: ReactNode;
+}) {
+  const { token } = theme.useToken();
+  const color =
+    tone === "success"
+      ? token.colorSuccess
+      : tone === "purple"
+        ? token.purple
+        : tone === "error"
+          ? token.colorError
+          : token.colorTextTertiary;
+  return (
+    <span
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 6,
+        whiteSpace: "nowrap",
+        lineHeight: 1.5,
+      }}
+    >
+      <span
+        aria-hidden
+        style={{
+          width: 8,
+          height: 8,
+          borderRadius: "50%",
+          background: color,
+          flexShrink: 0,
+        }}
+      />
+      {children}
+    </span>
+  );
+}
+
+/**
+ * The quiet table style of the P&L views, by a nested theme rather than a
+ * stylesheet so every colour is a resolved token: no header band, secondary
+ * 500-weight headers on the container colour. `.pnl-table` (global.css)
+ * adds the two things a token cannot say — the header's size and that it
+ * never wraps — and tabular figures in every cell.
+ */
+export function PnlTableTheme({ children }: { readonly children: ReactNode }) {
+  const { token } = theme.useToken();
+  return (
+    <ConfigProvider
+      theme={{
+        components: {
+          Table: {
+            headerBg: token.colorBgContainer,
+            headerColor: token.colorTextSecondary,
+            headerSplitColor: "transparent",
+            headerSortActiveBg: token.colorBgContainer,
+            headerSortHoverBg: token.colorFillQuaternary,
+            fixedHeaderSortActiveBg: token.colorBgContainer,
+            // A sorted column keeps the plain ground — no grey band.
+            bodySortBg: token.colorBgContainer,
+            fontWeightStrong: 500,
+          },
+        },
+      }}
+    >
+      <div className="pnl-table">{children}</div>
+    </ConfigProvider>
+  );
+}
+
+/**
+ * A table's columns with its total row drawn as a total: semibold, with a
+ * single rule above it (the row above keeps its own hairline).
+ */
+export function withTotalRow<T, C extends { onCell?: unknown }>(
+  columns: readonly C[],
+  isTotal: (row: T) => boolean,
+  token: GlobalToken,
+): C[] {
+  const style: CSSProperties = {
+    borderTop: `1px solid ${token.colorTextQuaternary}`,
+    fontWeight: WEIGHT.strong,
+  };
+  return columns.map((c) => ({
+    ...c,
+    onCell: (row: T) => (isTotal(row) ? { style } : {}),
+  }));
 }

@@ -1200,7 +1200,16 @@ body {
   font-size: 18px;
 }
 
-/* The inbound P&L's summary (2026-12-08): its Total row reads as a total. */
-.pnl-total-row > td {
-  border-top: 2px solid var(--ant-color-border, #d9d9d9);
+/*
+ * The P&L views' quiet tables (2026-12-09, `PnlTableTheme`): the colours come
+ * from the nested theme; this says what a token cannot — a 13px header that
+ * never wraps, and tabular figures in every cell so a column of rupiah lines
+ * up digit for digit.
+ */
+.pnl-table .ant-table-thead > tr > th {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.pnl-table .ant-table-tbody > tr > td {
+  font-variant-numeric: tabular-nums;
 }

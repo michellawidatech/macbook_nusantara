@@ -1386,6 +1386,14 @@ describe("a closed invoice", () => {
       screen.getByRole("button", { name: /Record payment/ }),
     ).toBeDisabled();
     expect(screen.getByRole("button", { name: /Add expense/ })).toBeDisabled();
+    // 2026-12-09: a slim neutral line, the explanation in its info tip.
+    const notice = screen.getByRole("note", { name: "This invoice is closed" });
+    expect(notice.textContent).toContain("Closed 27 Aug 2026 · read-only");
+    expect(
+      within(notice).getByRole("button", {
+        name: /reopen it to record a payment/,
+      }),
+    ).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /Reopen/ }));
     expect(

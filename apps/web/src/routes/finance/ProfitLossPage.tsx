@@ -1270,7 +1270,25 @@ export function ProfitLossPage() {
       />
       <Modal
         open={inboundPo !== undefined}
-        title={inboundPo?.code}
+        title={
+          inboundPo && (
+            // The view's own caption went (2026-12-09); who and when are here.
+            <Flex align="baseline" gap={SPACE.sm} wrap>
+              <span>{inboundPo.code}</span>
+              <Typography.Text
+                type="secondary"
+                style={{ fontWeight: 400, fontSize: TYPE.md }}
+              >
+                {[
+                  db.suppliers.find((x) => x.id === inboundPo.supplierId)?.name,
+                  inboundPo.date ? fmtDate(inboundPo.date) : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Typography.Text>
+            </Flex>
+          )
+        }
         width={1120}
         onCancel={() => setInboundOf(null)}
         footer={[

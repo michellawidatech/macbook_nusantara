@@ -195,6 +195,12 @@ export interface ProTableProps<T> extends Omit<
   /** Extra controls dropped into the toolbar, after the search box. */
   toolbar?: ReactNode;
   /**
+   * The list's own section heading, on the toolbar's row with the search box
+   * pushed to the right of it (2026-12-09, the P&L views) — one row instead
+   * of a heading with a search box under it. Above the controls on a phone.
+   */
+  heading?: ReactNode;
+  /**
    * Right-hand side of the toolbar — a primary action, a count, a segmented
    * view switch. A function is handed what is currently ticked, which is how
    * Payable and Receivable put the SELECTED total beside *Add payment*
@@ -369,6 +375,7 @@ export function ProTable<T extends object>({
   searchPlaceholder,
   search = true,
   toolbar,
+  heading,
   extra,
   selectable = false,
   rowSelectable,
@@ -766,6 +773,12 @@ export function ProTable<T extends object>({
 
   return (
     <>
+      {compact && heading !== undefined && (
+        <div style={{ marginBottom: SPACE.sm }}>{heading}</div>
+      )}
+      {!compact && heading !== undefined && !hasToolbar && (
+        <div style={{ marginBottom: SPACE.sm }}>{heading}</div>
+      )}
       {compact && (
         <Flex vertical gap={SPACE.sm} style={{ marginBottom: SPACE.md }}>
           {(search || hasFilters || sortChoices.length > 0) && (
@@ -901,14 +914,16 @@ export function ProTable<T extends object>({
           align={compact ? "stretch" : "center"}
           justify="space-between"
           gap={compact ? SPACE.sm : SPACE.md}
-          style={{ marginBottom: SPACE.md }}
+          style={{ marginBottom: heading === undefined ? SPACE.md : SPACE.sm }}
         >
+          {heading}
           <Flex
             className="responsive-controls"
             vertical={compact}
             wrap={!compact}
             align={compact ? "stretch" : "center"}
             gap={compact ? SPACE.sm : SPACE.md}
+            style={heading === undefined ? undefined : { marginLeft: "auto" }}
           >
             {search && (
               <Input.Search
