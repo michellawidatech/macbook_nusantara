@@ -5631,6 +5631,26 @@ export const id: Record<string, string> = {
   // 2026-12-08: P&L per invoice and per inbound tabs, and one purchase
   // invoice's own P&L on its page (finance accounts only).
   "pnl.tabInvoices": "Per faktur",
+  // The plain Sales tab (owner ask 2026-12-09), after Olsera's Laba Rugi.
+  "pnl.tabSales": "Penjualan",
+  "pnl.tabInbound": "Barang masuk",
+  "pnl.noPrevMonth": "Belum ada bulan sebelumnya untuk dibandingkan",
+  "pnl.vsPrevMonth": "{{arrow}} {{pct}} dibanding {{month}}",
+  "pnl.salesTitle": "Penjualan",
+  "pnl.salesNote":
+    "{{n}} faktur · Pendapatan {{revenue}} · Modal {{cost}} · Laba {{profit}}",
+  "pnl.invoiceNo": "Faktur",
+  "pnl.itemsSold": "Barang terjual",
+  "pnl.total": "Total",
+  "pnl.download": "Unduh",
+  "pnl.inboundTitle": "Barang masuk — terjual dan belum terjual",
+  "pnl.inboundNote":
+    "Pembelian bertanggal di periode ini, dengan semua penjualan unitnya sampai hari ini. Potensi laba = unit yang belum terjual dengan harga jualnya, dikurangi modalnya.",
+  "pnl.unitsBought": "Dibeli",
+  "pnl.unitsSoldShort": "Terjual",
+  "pnl.unitsSoldOf": "Terjual",
+  "pnl.notSoldYet": "Belum terjual",
+  "pnl.potentialProfit": "Potensi laba",
   "pnl.tabInbounds": "Per inbound",
   "pnl.searchInvoice": "Cari penjualan atau pelanggan",
   "pnl.customer": "Pelanggan",

@@ -4,7 +4,7 @@
  * invoice's profit, and a transaction number opens its faktur.
  */
 import { App as AntdApp } from "antd";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -34,13 +34,17 @@ describe("profit per invoice", () => {
         </MemoryRouter>
       </AntdApp>,
     );
+    // The page opens on Sales (2026-12-09); the Statement is the next tab.
+    await userEvent.click(screen.getByRole("tab", { name: "Statement" }));
     // The 2026-11-13 tab is gone; the statement's Sales line still carries
     // each invoice's profit. (Its own tab is back as "Per invoice" since
     // 2026-12-08 — test/inboundPnl.test.tsx.)
     expect(
       screen.queryByRole("tab", { name: "Profit per invoice" }),
     ).toBeNull();
-    await userEvent.click(screen.getByText("Sales"));
+    await userEvent.click(
+      within(screen.getByTestId("pnl-details")).getByText("Sales"),
+    );
     // A scrolling table draws its header twice; one is enough.
     expect(
       (await screen.findAllByText("Invoice profit")).length,

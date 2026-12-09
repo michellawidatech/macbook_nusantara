@@ -590,6 +590,13 @@ export interface InboundProfitRow {
   /** Realised + the priced units in stock at asking (2026-12-09). */
   readonly projectedProfit: number;
   readonly projectedMargin: number;
+  /**
+   * The units still in stock at their asking price less what they cost —
+   * `projectedProfit − netProfit`: the Sales tab's *Potential profit* (owner
+   * ask 2026-12-09: *"the potential profit if not sold yet"*, for the
+   * inbound). Priced units only, as the projection.
+   */
+  readonly potentialProfit: number;
   /** Units in stock with no asking price — outside the projection. */
   readonly unpriced: number;
   /** The invoice has counted lines, whose sales are in no figure. */
@@ -630,6 +637,7 @@ export function inboundProfits(db: MockDb, p: Period): InboundProfitRow[] {
         earnedBack: r.earnedBack,
         projectedProfit: r.projectedProfit,
         projectedMargin: r.projectedMargin,
+        potentialProfit: r.projectedProfit - r.netProfit,
         unpriced: r.unpriced.length,
         hasCounted: r.counted.length > 0,
         missingCost: r.missingCost.length,

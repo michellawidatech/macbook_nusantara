@@ -4119,6 +4119,38 @@ Decisions that outlived those documents:
     shown row has some. Copy via `useMarketplaceNotes` (PnlStatement).
   - `test/marketplacePot.test.ts`, `test/invoicePnl.test.tsx`,
     `test/saleDetailPage.test.tsx`, `test/inboundPnl.test.tsx`.
+- **P&L tabs: Statement · Sales · Inbound · By month — 2026-12-09 (later
+  that day).** Owner, with Olsera's "Laporan Laba Rugi" export as the model:
+  *"not complicated, no 6 liners per invoice, just the sales … from who and
+  when, what's the cost, revenue, profit … the potential profit if not sold
+  yet"*, then *"not on the same page — Statement, Sales (the per invoice one),
+  Inbound, By month"*. No schema change.
+  - **Sales** (`SalesProfitTab show="sales"`): one row per invoice — date,
+    invoice, customer, items sold (`InvoiceProfitRow.items` / `itemsText`,
+    returned pieces left out), revenue, cost, profit = revenue − cost (the
+    gross figure, like Olsera; selling costs stay on the Statement). Totals
+    under the heading and in a total row. **Inbound** (`show="inbounds"`):
+    per purchase dated in the period — sold n / bought, revenue, cost,
+    profit of what sold to date, units not sold yet and *potential profit*
+    (`InboundProfitRow.potentialProfit` = projected − realised: unsold priced
+    units at asking − cost). Each has its own Download (.xlsx numbers so
+    Excel sums them; .pdf in Rp) with a Total row. Each tab's body is drawn
+    only while it shows.
+  - **Removed tabs:** Profit per unit, Per invoice, Per inbound (their
+    realised/projected/collected columns live on each sale's and inbound's
+    own P&L). `unitProfits` stays in lib (tested) with no screen.
+  - **By month:** three KPI tiles (Revenue, Gross profit, Net income of the
+    picked month, ▲/▼ % vs the month before), then `MonthlyColumnChart` —
+    grouped columns (slots 1–3 blue/orange/aqua, validated light and dark),
+    ≤24px, 2px gap, 4px rounded data end, a loss below the zero line,
+    hover/focus a month for all six figures — then the six-figure table.
+    Months before the first with any figure are left out (was twelve months
+    of lines along zero). `TimeSeriesChart` stays for Income & Expense.
+  - **Sale P&L:** the six-line Summary is removed (*"no 6 liners per
+    invoice"*): KPI strip, item table, selling costs.
+  - `test/salesProfitTab.test.tsx`, `test/inboundPnl.test.tsx`,
+    `test/invoicePnl.test.tsx`, `test/profitLossSummary.test.tsx`,
+    `test/profitLossInvoices.test.tsx`.
 - **Six lines first on every P&L but the inbound's — 2026-12-09.** Owner:
   *"Make sure the PnL covers these: Revenue, COGS, GP, Opex, EBIT, Net
   income — in order. Then the detail can be seen below these 6 lines."* No

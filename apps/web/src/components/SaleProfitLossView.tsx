@@ -47,17 +47,19 @@
  * ABOVE the tables. The sale's selling costs are its Operating expenses (the
  * costs table is headed so), and with no non-operating result its EBIT and
  * Net income are the same figure — both shown, so it reads as the main P&L.
+ *
+ * ## …and gone again (owner 2026-12-09, later the same day)
+ *
+ * *"No 6 liners per invoice"* — the Summary block is removed; one invoice's
+ * P&L is the KPI strip, the item table (revenue, cost, profit per item) and
+ * its selling costs. The six lines stay on the period's Statement.
  */
 import { Alert, Flex, Typography, theme } from "antd";
 import { ClockCircleOutlined, RollbackOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "../i18n/translate.js";
 import { fmtRp } from "../lib/format.js";
-import {
-  saleProfitLoss,
-  salePnlSummary,
-  type SaleProfitLoss,
-} from "../lib/profitLoss.js";
+import { saleProfitLoss, type SaleProfitLoss } from "../lib/profitLoss.js";
 import type { MockDb, Order } from "../mock/seed.js";
 import { COLUMN, SPACE, TYPE } from "../theme/tokens";
 import { DataTable, type DataTableProps } from "./DataTable";
@@ -68,7 +70,6 @@ import {
   PnlKpiRow,
   PnlSectionHeading,
   InfoTip,
-  PnlSummary,
   PnlTableTheme,
   StatusDot,
   useMarketplaceNotes,
@@ -359,17 +360,6 @@ export function SaleProfitLossView({
           ]}
         />
       </div>
-
-      <Flex vertical gap={SPACE.sm} style={{ width: "100%", maxWidth: 680 }}>
-        <PnlSectionHeading>{t("pnl.summary", "Summary")}</PnlSectionHeading>
-        <PnlSummary
-          lines={salePnlSummary(r)}
-          netInfo={t(
-            "invoicePnl.netIncomeInfo",
-            "One invoice has no non-operating income or expenses, so its net income equals its EBIT.",
-          )}
-        />
-      </Flex>
 
       {r.missingCost.length > 0 && (
         <Alert

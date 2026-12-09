@@ -952,6 +952,29 @@ export interface InvoiceProfitRow {
   readonly realisedProfit: number;
   /** What of `collected` a marketplace holds (`SaleProfitLoss.marketplace`). */
   readonly marketplace: readonly SaleMarketplaceMoney[];
+  /**
+   * What was sold, one entry per product with how many are still sold (a
+   * piece a customer brought back is not) — the Sales tab's *Items* column
+   * (owner ask 2026-12-09: *"what was sold and the profit"*).
+   */
+  readonly items: readonly { readonly name: string; readonly qty: number }[];
+}
+
+/** "AIR 13\" M1 8/256 ×2, MAGSAFE 60W" — a sale's items on one line. */
+export const itemsText = (items: InvoiceProfitRow["items"]): string =>
+  items.map((i) => (i.qty > 1 ? `${i.name} ×${i.qty}` : i.name)).join(", ");
+
+/** A sale's pieces, one entry per product name, returned pieces left out. */
+function itemsOf(
+  pieces: readonly SalePnlItem[],
+): { readonly name: string; readonly qty: number }[] {
+  const byName = new Map<string, number>();
+  for (const p of pieces) {
+    const qty = p.qty - p.returnedQty;
+    if (qty <= 0) continue;
+    byName.set(p.name, (byName.get(p.name) ?? 0) + qty);
+  }
+  return [...byName].map(([name, qty]) => ({ name, qty }));
 }
 
 /**
@@ -999,6 +1022,7 @@ export function invoiceProfits(db: MockDb, p: Period): InvoiceProfitRow[] {
         outstanding: s.outstanding,
         realisedProfit: s.realisedProfit,
         marketplace: s.marketplace,
+        items: itemsOf(s.items),
       };
     })
     .sort((a, b) => b.at.localeCompare(a.at));

@@ -5,6 +5,10 @@
  * the same day). The arithmetic is `lib/profitLoss.ts`; this file draws it.
  *
  * The tabs (owner, the same day, and since):
+ * - **Sales** (owner ask 2026-12-09, the tab the page opens on) — the plain
+ *   one, after Olsera's Laba Rugi export: one row per invoice (date, invoice,
+ *   customer, items, revenue, cost, profit) and one per inbound with what
+ *   sold and the potential profit of what has not. See `SalesProfitTab`.
  * - **Statement** — six lines first (owner 2026-12-09: *"Make sure the PnL
  *   covers these: Revenue, COGS, GP, Opex, EBIT, Net income — in order. Then
  *   the detail can be seen below these 6 lines."*): `PnlSummary`, each with
@@ -48,7 +52,6 @@ import {
   Col,
   DatePicker,
   Flex,
-  Dropdown,
   Modal,
   Radio,
   Row as AntRow,
@@ -58,7 +61,7 @@ import {
   Typography,
   theme,
 } from "antd";
-import { DownloadOutlined, WarningOutlined } from "@ant-design/icons";
+import { DownloadOutlined } from "@ant-design/icons";
 import dayjs, { type Dayjs } from "dayjs";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -73,35 +76,28 @@ import {
   PnlSummary,
   PnlTableTheme,
   StatementRow,
-  useMarketplaceNotes,
   usePnlLineLabel,
   usePnlSummaryLabel,
   type PnlRow,
 } from "../../components/PnlStatement";
 import { PageContainer } from "../../components/PageContainer";
-import { ProTable } from "../../components/ProTable";
-import { TimeSeriesChart } from "../../components/TimeSeriesChart";
+import { SalesProfitTab } from "../../components/SalesProfitTab";
+import { MonthlyColumnChart } from "../../components/MonthlyColumnChart";
 import { useDb } from "../../mock/store.js";
 import { fmtDate, fmtRp } from "../../lib/format.js";
-import {
-  inboundProfits,
-  type InboundProfitRow,
-} from "../../lib/inboundProfit.js";
+import { inboundProfits } from "../../lib/inboundProfit.js";
 import {
   invoiceProfits,
-  type InvoiceProfitRow,
   monthPeriod,
   type MonthFigures,
   monthlyProfitLoss,
   pnlSummary,
   profitLoss,
-  unitProfits,
   type Period,
   type PnlItem,
   type PnlLine,
   type PnlSummaryKey,
   type ProfitLoss,
-  type UnitProfitRow,
 } from "../../lib/profitLoss.js";
 import {
   exportPdf,
@@ -117,9 +113,7 @@ const fmtShort = (n: number): string =>
     : fmtRp(n);
 
 type Mode = "month" | "range";
-type Tab = "statement" | "units" | "invoices" | "inbounds" | "months";
-
-const pct = (x: number): string => `${(x * 100).toFixed(1)}%`;
+type Tab = "statement" | "sales" | "inbounds" | "months";
 
 /** By month's figures, in the summary's order (2026-12-09). */
 const monthFigures: readonly {
@@ -155,10 +149,6 @@ export function ProfitLossPage() {
   /** The purchase invoice whose P&L is open — Per inbound. */
   const [inboundOf, setInboundOf] = useState<string | null>(null);
   const navigate = useNavigate();
-  const marketplaceNotes = useMarketplaceNotes();
-  /** What of a sale's Collected a marketplace holds, every channel added. */
-  const heldOf = (r: InvoiceProfitRow, k: "inBalance" | "awaiting") =>
-    r.marketplace.reduce((n, m) => n + m[k], 0);
   const openInvoice = (orderId: string, face: InvoiceView) => {
     setInvoiceFace(face);
     setInvoiceOf(orderId);
@@ -177,7 +167,6 @@ export function ProfitLossPage() {
   /** Revenue, COGS, Gross profit, Opex, EBIT, Net income (2026-12-09). */
   const summary = useMemo(() => pnlSummary(report), [report]);
   const summaryLabel = usePnlSummaryLabel();
-  const perUnit = useMemo(() => unitProfits(db, period), [db, period]);
   /**
    * Each sale's profit, by its number (owner ask 2026-11-16: *"Statement and
    * Profit per invoice should be combined … make the transaction number
@@ -395,6 +384,7 @@ export function ProfitLossPage() {
           onChange={(v) => v && setMonth(v)}
           format="MMMM YYYY"
           aria-label={t("pnl.month", "Month")}
+          style={{ width: 180 }}
         />
       ) : (
         <DatePicker.RangePicker
@@ -558,685 +548,94 @@ export function ProfitLossPage() {
     </AntRow>
   );
 
-  const unitsTab = (
-    <ProTable<UnitProfitRow>
-      lazy
-      persistKey="pnl.perUnit"
-      rowKey="skuId"
-      dataSource={perUnit}
-      searchPlaceholder={t("pnl.searchProduct", "Search a product")}
-      locale={{
-        emptyText: t("pnl.noSales", "No sale was recorded in this period."),
-      }}
-      columns={[
-        {
-          title: t("pnl.product", "Product"),
-          key: "name",
-          dataIndex: "name",
-          searchable: true,
-          sortValue: (r) => r.name,
-        },
-        {
-          title: t("pnl.sold", "Sold"),
-          key: "sold",
-          dataIndex: "sold",
-          align: "right",
-          width: COLUMN.qty,
-          sortValue: (r) => r.sold,
-        },
-        {
-          title: t("pnl.revenue", "Revenue"),
-          key: "revenue",
-          align: "right",
-          width: COLUMN.money,
-          sortValue: (r) => r.revenue,
-          render: (_, r) => fmtRp(r.revenue),
-        },
-        {
-          title: t("pnl.cost", "Cost"),
-          key: "cost",
-          align: "right",
-          width: COLUMN.money,
-          sortValue: (r) => r.cost,
-          render: (_, r) => fmtRp(r.cost),
-        },
-        {
-          title: t("pnl.profit", "Profit"),
-          key: "profit",
-          align: "right",
-          width: COLUMN.money,
-          sortValue: (r) => r.profit,
-          render: (_, r) => fmtPnl(r.profit),
-        },
-        {
-          title: t("pnl.perUnit", "Average profit per unit"),
-          key: "perUnit",
-          align: "right",
-          width: COLUMN.money + 40,
-          sortValue: (r) => r.perUnit,
-          render: (_, r) => <strong>{fmtPnl(r.perUnit)}</strong>,
-        },
-        {
-          title: t("pnl.margin", "Margin"),
-          key: "margin",
-          align: "right",
-          width: COLUMN.qty,
-          sortValue: (r) => r.margin,
-          render: (_, r) => `${(r.margin * 100).toFixed(1)}%`,
-        },
-      ]}
-    />
+  /**
+   * By month (owner ask 2026-12-09: *"pls fix this UI"*): the picked month's
+   * three headline figures against the month before, then a column per
+   * figure per month, then the six-figure table. Months before the first
+   * one with anything in it are left out — twelve months of a shop that has
+   * three months of data drew nine empty months.
+   */
+  const firstActive = months.findIndex((m) =>
+    monthFigures.some((f) => f.value(m) !== 0),
   );
-
-  /** A table's rows, written as .xlsx or .pdf — what the list shows. */
-  const exportRows = <R,>(
-    fmt: "xlsx" | "pdf",
-    name: string,
-    title: string,
-    rows: readonly R[],
-    columns: TableExportOptions<R>["columns"],
-  ) =>
-    (fmt === "xlsx" ? exportXlsx<R> : exportPdf<R>)({
-      title,
-      sheetName: title,
-      filename: `${name}-${stamp}.${fmt}`,
-      headLines: headLines(),
-      landscape: true,
-      columns,
-      rows,
-    });
-
-  const invoicesTab = (
-    <ProTable<InvoiceProfitRow>
-      lazy
-      persistKey="pnl.perInvoice"
-      rowKey="orderId"
-      dataSource={invoiceRows}
-      searchPlaceholder={t("pnl.searchInvoice", "Search a sale or customer")}
-      locale={{
-        emptyText: t("pnl.noSales", "No sale was recorded in this period."),
-      }}
-      extra={(_, shown) => (
-        <ExportMenu
-          disabled={shown.length === 0}
-          onExport={(fmt) =>
-            exportRows(
-              fmt,
-              "laba-rugi-per-faktur",
-              t("pnl.tabInvoices", "Per invoice"),
-              shown,
-              [
-                {
-                  key: "code",
-                  title: t("pnl.ref", "Transaction"),
-                  width: 22,
-                  value: (r) => r.code,
-                },
-                {
-                  key: "at",
-                  title: t("pnl.date", "Date"),
-                  width: 14,
-                  value: (r) => fmtDate(r.at),
-                },
-                {
-                  key: "customer",
-                  title: t("pnl.customer", "Customer"),
-                  width: 24,
-                  pdfWeight: 1.4,
-                  value: (r) => r.customer,
-                },
-                {
-                  key: "revenue",
-                  title: t("invoicePnl.saleValue", "Sale value"),
-                  numeric: true,
-                  value: (r) => fmtRp(r.revenue),
-                },
-                {
-                  key: "cost",
-                  title: t("pnl.cogsShort", "COGS"),
-                  numeric: true,
-                  value: (r) => fmtRp(r.cost),
-                },
-                {
-                  key: "profit",
-                  title: t("pnl.grossProfit", "Gross profit"),
-                  numeric: true,
-                  value: (r) => fmtPnl(r.profit),
-                },
-                {
-                  key: "costs",
-                  title: t("invoicePnl.costs", "Selling costs"),
-                  numeric: true,
-                  value: (r) => fmtRp(r.costs),
-                },
-                {
-                  key: "net",
-                  title: t("pnl.projectedProfit", "Projected profit"),
-                  numeric: true,
-                  value: (r) => fmtPnl(r.netProfit),
-                },
-                {
-                  key: "margin",
-                  title: t("pnl.margin", "Margin"),
-                  numeric: true,
-                  width: 10,
-                  value: (r) => pct(r.netMargin),
-                },
-                {
-                  key: "collected",
-                  title: t("pnl.collected", "Collected"),
-                  numeric: true,
-                  value: (r) => fmtRp(r.collected),
-                },
-                {
-                  key: "outstanding",
-                  title: t("invoicePnl.outstanding", "Outstanding"),
-                  numeric: true,
-                  value: (r) => fmtRp(r.outstanding),
-                },
-                {
-                  key: "realised",
-                  title: t("pnl.realisedProfit", "Realised profit"),
-                  numeric: true,
-                  value: (r) => fmtPnl(r.realisedProfit),
-                },
-                {
-                  key: "inBalance",
-                  title: t(
-                    "pnl.inMarketplaceBalance",
-                    "In marketplace balance",
-                  ),
-                  numeric: true,
-                  value: (r) => fmtRp(heldOf(r, "inBalance")),
-                },
-                ...(shown.some((r) => heldOf(r, "awaiting") > 0)
-                  ? [
-                      {
-                        key: "awaiting",
-                        title: t("pnl.awaitingReleaseCol", "Awaiting release"),
-                        numeric: true,
-                        value: (r: InvoiceProfitRow) =>
-                          fmtRp(heldOf(r, "awaiting")),
-                      },
-                    ]
-                  : []),
-              ],
-            )
-          }
-        />
-      )}
-      columns={[
-        {
-          title: t("pnl.ref", "Transaction"),
-          key: "code",
-          dataIndex: "code",
-          width: COLUMN.code,
-          searchable: true,
-          sortValue: (r) => r.code,
-          render: (_, r) => (
-            <Button
-              type="link"
-              size="small"
-              style={{ paddingInline: 0 }}
-              aria-label={t("inboundPnl.openSale", "Open the P&L of {{code}}", {
-                code: r.code,
-              })}
-              onClick={() => openInvoice(r.orderId, "pnl")}
-            >
-              {r.code}
-            </Button>
-          ),
-        },
-        {
-          title: t("pnl.date", "Date"),
-          key: "at",
-          width: COLUMN.date,
-          defaultSortOrder: "descend",
-          sortValue: (r) => Date.parse(r.at),
-          render: (_, r) => fmtDate(r.at),
-        },
-        {
-          title: t("pnl.customer", "Customer"),
-          key: "customer",
-          dataIndex: "customer",
-          searchable: true,
-          sortValue: (r) => r.customer,
-        },
-        {
-          title: t("invoicePnl.saleValue", "Sale value"),
-          key: "revenue",
-          align: "right",
-          width: COLUMN.money,
-          sortValue: (r) => r.revenue,
-          render: (_, r) => fmtRp(r.revenue),
-        },
-        {
-          title: t("pnl.cogsShort", "COGS"),
-          key: "cost",
-          align: "right",
-          width: COLUMN.money,
-          sortValue: (r) => r.cost,
-          render: (_, r) => fmtRp(r.cost),
-        },
-        {
-          title: t("pnl.grossProfit", "Gross profit"),
-          key: "profit",
-          align: "right",
-          width: COLUMN.money,
-          sortValue: (r) => r.profit,
-          render: (_, r) => fmtPnl(r.profit),
-        },
-        {
-          title: t("invoicePnl.costs", "Selling costs"),
-          key: "costs",
-          align: "right",
-          width: COLUMN.money,
-          sortValue: (r) => r.costs,
-          render: (_, r) => fmtRp(r.costs),
-        },
-        {
-          title: t("pnl.projectedProfit", "Projected profit"),
-          key: "net",
-          align: "right",
-          width: COLUMN.money + 8,
-          sortValue: (r) => r.netProfit,
-          render: (_, r) => (
-            <Flex vertical gap={0} align="flex-end">
-              <strong>{fmtPnl(r.netProfit)}</strong>
-              <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-                {t("inboundPnl.marginNote", "margin {{pct}}", {
-                  pct: pct(r.netMargin),
-                })}
-              </Typography.Text>
-            </Flex>
-          ),
-        },
-        {
-          title: t("pnl.realisedCollected", "Realised profit (collected)"),
-          key: "realised",
-          align: "right",
-          width: COLUMN.money + 8,
-          sortValue: (r) => r.realisedProfit,
-          render: (_, r) => (
-            <Flex vertical gap={0} align="flex-end">
-              <strong>{fmtPnl(r.realisedProfit)}</strong>
-              <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-                {r.outstanding > 0
-                  ? t("pnl.outstandingNote", "{{amount}} outstanding", {
-                      amount: fmtRp(r.outstanding),
-                    })
-                  : t("invoicePnl.paidInFull", "Paid in full")}
-              </Typography.Text>
-              {marketplaceNotes(r.marketplace, true).map((line) => (
-                <Typography.Text
-                  key={line}
-                  type="secondary"
-                  style={{ fontSize: TYPE.sm }}
-                >
-                  {line}
-                </Typography.Text>
-              ))}
-            </Flex>
-          ),
-        },
-      ]}
-    />
-  );
-
-  /** "3 units", or "3 units · 10 pcs" when the invoice had counted lines. */
-  const boughtText = (r: InboundProfitRow) =>
-    r.piecesBought > 0
-      ? t("pnl.unitsAndPieces", "{{units}} units · {{pieces}} pcs", {
-          units: r.unitsBought,
-          pieces: r.piecesBought,
-        })
-      : String(r.unitsBought);
-
-  const inboundsTab = (
-    <Flex vertical gap={SPACE.sm}>
-      <Typography.Text type="secondary">
-        {t(
-          "pnl.inboundRule",
-          "Inbounds dated in this period, with all sales of their units to date; projected profit values units in stock at their current selling price.",
-        )}
-      </Typography.Text>
-      <ProTable<InboundProfitRow>
-        lazy
-        persistKey="pnl.perInbound"
-        rowKey="poId"
-        dataSource={inboundRows}
-        searchPlaceholder={t(
-          "pnl.searchInbound",
-          "Search an inbound or supplier",
-        )}
-        locale={{
-          emptyText: t(
-            "pnl.noInbounds",
-            "No inbound was received in this period.",
-          ),
-        }}
-        extra={(_, shown) => (
-          <ExportMenu
-            disabled={shown.length === 0}
-            onExport={(fmt) =>
-              exportRows(
-                fmt,
-                "laba-rugi-per-inbound",
-                t("pnl.tabInbounds", "Per inbound"),
-                shown,
-                [
-                  {
-                    key: "code",
-                    title: t("pnl.inbound", "Inbound"),
-                    width: 22,
-                    value: (r) => r.code,
-                  },
-                  {
-                    key: "supplier",
-                    title: t("pnl.supplier", "Supplier"),
-                    width: 22,
-                    pdfWeight: 1.4,
-                    value: (r) => r.supplier,
-                  },
-                  {
-                    key: "date",
-                    title: t("pnl.date", "Date"),
-                    width: 14,
-                    value: (r) => fmtDate(r.date),
-                  },
-                  {
-                    key: "bought",
-                    title: t("inboundPnl.qtyPurchased", "Qty purchased"),
-                    numeric: true,
-                    width: 12,
-                    value: (r) => boughtText(r),
-                  },
-                  {
-                    key: "totalCost",
-                    title: t("inboundPnl.purchaseCost", "Purchase cost"),
-                    numeric: true,
-                    value: (r) => fmtRp(r.totalCost),
-                  },
-                  {
-                    key: "sold",
-                    title: t("pnl.unitsSold", "Units sold"),
-                    numeric: true,
-                    width: 8,
-                    value: (r) => r.unitsSold,
-                  },
-                  {
-                    key: "revenue",
-                    title: t("pnl.revenue", "Revenue"),
-                    numeric: true,
-                    value: (r) => fmtRp(r.soldRevenue),
-                  },
-                  {
-                    key: "soldCost",
-                    title: t("pnl.cogsShort", "COGS"),
-                    numeric: true,
-                    value: (r) => fmtRp(r.soldCost),
-                  },
-                  {
-                    key: "losses",
-                    title: t("inboundPnl.losses", "Write-downs & write-offs"),
-                    numeric: true,
-                    value: (r) => fmtRp(r.losses),
-                  },
-                  {
-                    key: "net",
-                    title: t("pnl.realisedProfit", "Realised profit"),
-                    numeric: true,
-                    value: (r) => fmtPnl(r.netProfit),
-                  },
-                  {
-                    key: "margin",
-                    title: t("pnl.margin", "Margin"),
-                    numeric: true,
-                    width: 10,
-                    value: (r) => pct(r.margin),
-                  },
-                  {
-                    key: "projected",
-                    title: t("pnl.projectedProfit", "Projected profit"),
-                    numeric: true,
-                    value: (r) => fmtPnl(r.projectedProfit),
-                  },
-                  {
-                    key: "projectedMargin",
-                    title: t("pnl.projectedMargin", "Projected margin"),
-                    numeric: true,
-                    width: 10,
-                    value: (r) => pct(r.projectedMargin),
-                  },
-                  {
-                    key: "unpriced",
-                    title: t(
-                      "pnl.unpricedUnits",
-                      "Units without selling price",
-                    ),
-                    numeric: true,
-                    width: 10,
-                    value: (r) => r.unpriced,
-                  },
-                  {
-                    key: "held",
-                    title: t("pnl.inStock", "In stock"),
-                    numeric: true,
-                    width: 8,
-                    value: (r) => r.unitsInStock,
-                  },
-                  {
-                    key: "heldCost",
-                    title: t("pnl.stockCost", "Stock at cost"),
-                    numeric: true,
-                    value: (r) => fmtRp(r.inStockCost),
-                  },
-                  {
-                    key: "earned",
-                    title: t("pnl.capitalRecovered", "Capital recovered"),
-                    numeric: true,
-                    width: 10,
-                    value: (r) => pct(r.earnedBack),
-                  },
-                ],
-              )
-            }
-          />
-        )}
-        columns={[
-          // 2026-12-09: nine columns at 1512px — the date under the code
-          // (its sort is the column's), Projected profit beside Realised.
-          {
-            title: t("pnl.inbound", "Inbound"),
-            key: "code",
-            dataIndex: "code",
-            width: COLUMN.code,
-            searchable: true,
-            searchValue: (r) => `${r.code} ${r.invoice}`,
-            defaultSortOrder: "descend",
-            sortValue: (r) => `${r.date} ${r.code}`,
-            render: (_, r) => (
-              <Flex vertical gap={0} align="flex-start">
-                <Button
-                  type="link"
-                  size="small"
-                  style={{ paddingInline: 0 }}
-                  aria-label={t("pnl.openInbound", "Open the P&L of {{code}}", {
-                    code: r.code,
-                  })}
-                  onClick={() => setInboundOf(r.poId)}
-                >
-                  {r.code}
-                </Button>
-                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-                  {fmtDate(r.date)}
-                </Typography.Text>
-                {r.missingCost > 0 && (
-                  <Typography.Text type="warning" style={{ fontSize: TYPE.sm }}>
-                    <WarningOutlined />{" "}
-                    {t("pnl.inboundCostMissing", "Cost not recorded")}
-                  </Typography.Text>
-                )}
-                {r.hasCounted && (
-                  <Typography.Text
-                    type="secondary"
-                    style={{ fontSize: TYPE.sm }}
-                  >
-                    {t("pnl.inboundCounted", "Counted products excluded")}
-                  </Typography.Text>
-                )}
-              </Flex>
-            ),
-          },
-          {
-            title: t("pnl.supplier", "Supplier"),
-            key: "supplier",
-            dataIndex: "supplier",
-            searchable: true,
-            sortValue: (r) => r.supplier,
-          },
-          {
-            title: t("inboundPnl.purchaseCost", "Purchase cost"),
-            key: "bought",
-            align: "right",
-            width: COLUMN.money,
-            sortValue: (r) => r.totalCost,
-            render: (_, r) => (
-              <Flex vertical gap={0} align="flex-end">
-                <Typography.Text>{fmtRp(r.totalCost)}</Typography.Text>
-                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-                  {boughtText(r)}
-                </Typography.Text>
-              </Flex>
-            ),
-          },
-          {
-            title: t("pnl.revenue", "Revenue"),
-            key: "revenue",
-            align: "right",
-            width: COLUMN.money,
-            sortValue: (r) => r.soldRevenue,
-            render: (_, r) => (
-              <Flex vertical gap={0} align="flex-end">
-                <Typography.Text>{fmtRp(r.soldRevenue)}</Typography.Text>
-                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-                  {t("pnl.unitsSoldNote", "{{n}} sold", { n: r.unitsSold })}
-                </Typography.Text>
-              </Flex>
-            ),
-          },
-          {
-            title: t("pnl.cogsShort", "COGS"),
-            key: "soldCost",
-            align: "right",
-            width: COLUMN.money,
-            sortValue: (r) => r.soldCost,
-            render: (_, r) => (
-              <Flex vertical gap={0} align="flex-end">
-                <Typography.Text>{fmtRp(r.soldCost)}</Typography.Text>
-                {r.losses !== 0 && (
-                  <Typography.Text
-                    type="secondary"
-                    style={{ fontSize: TYPE.sm }}
-                  >
-                    {t("inboundPnl.lossesNote", "+ {{amount}} write-downs", {
-                      amount: fmtRp(r.losses),
-                    })}
-                  </Typography.Text>
-                )}
-              </Flex>
-            ),
-          },
-          {
-            title: t("pnl.realisedProfit", "Realised profit"),
-            key: "net",
-            align: "right",
-            width: COLUMN.money + 8,
-            sortValue: (r) => r.netProfit,
-            render: (_, r) => (
-              <Flex vertical gap={0} align="flex-end">
-                <strong>{fmtPnl(r.netProfit)}</strong>
-                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-                  {t("inboundPnl.marginNote", "margin {{pct}}", {
-                    pct: pct(r.margin),
-                  })}
-                </Typography.Text>
-              </Flex>
-            ),
-          },
-          {
-            title: t("pnl.projectedProfit", "Projected profit"),
-            key: "projected",
-            align: "right",
-            width: COLUMN.money + 8,
-            sortValue: (r) => r.projectedProfit,
-            render: (_, r) => (
-              <Flex vertical gap={0} align="flex-end">
-                <strong>{fmtPnl(r.projectedProfit)}</strong>
-                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-                  {t("inboundPnl.marginNote", "margin {{pct}}", {
-                    pct: pct(r.projectedMargin),
-                  })}
-                </Typography.Text>
-                {r.unpriced > 0 && (
-                  <Typography.Text type="warning" style={{ fontSize: TYPE.sm }}>
-                    <WarningOutlined />{" "}
-                    {t("pnl.unpricedNote", "{{n}} without selling price", {
-                      n: r.unpriced,
-                    })}
-                  </Typography.Text>
-                )}
-              </Flex>
-            ),
-          },
-          {
-            title: t("pnl.inStock", "In stock"),
-            key: "held",
-            align: "right",
-            width: COLUMN.money,
-            sortValue: (r) => r.inStockCost,
-            render: (_, r) => (
-              <Flex vertical gap={0} align="flex-end">
-                <Typography.Text>{fmtRp(r.inStockCost)}</Typography.Text>
-                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-                  {r.unitsInStock === 1
-                    ? t("inboundPnl.oneUnit", "1 unit")
-                    : t("inboundPnl.unitsCount", "{{n}} units", {
-                        n: r.unitsInStock,
-                      })}
-                </Typography.Text>
-              </Flex>
-            ),
-          },
-          {
-            title: t("pnl.capitalRecovered", "Capital recovered"),
-            key: "earned",
-            align: "right",
-            width: COLUMN.qty,
-            sortValue: (r) => r.earnedBack,
-            render: (_, r) => pct(r.earnedBack),
-          },
-        ]}
-      />
-    </Flex>
-  );
+  const shownMonths =
+    firstActive === -1
+      ? months.slice(-1)
+      : months.slice(Math.min(firstActive, Math.max(0, months.length - 3)));
+  const thisMonth = shownMonths[shownMonths.length - 1];
+  const prevMonth = shownMonths[shownMonths.length - 2];
+  const headline: readonly {
+    readonly key: PnlSummaryKey;
+    readonly value: (m: MonthFigures) => number;
+  }[] = [
+    { key: "revenue", value: (m) => m.revenue },
+    { key: "grossProfit", value: (m) => m.grossProfit },
+    { key: "netIncome", value: (m) => m.netProfit },
+  ];
 
   const monthsTab = (
     <Flex vertical gap={SPACE.md}>
+      {thisMonth && (
+        <AntRow gutter={[SPACE.md, SPACE.md]} data-testid="pnl-months-kpis">
+          {headline.map((h) => {
+            const now = h.value(thisMonth);
+            const before = prevMonth ? h.value(prevMonth) : undefined;
+            const change =
+              before === undefined || before === 0
+                ? undefined
+                : (now - before) / Math.abs(before);
+            return (
+              <Col key={h.key} xs={24} md={8}>
+                <Card size="small">
+                  <Typography.Text type="secondary">
+                    {summaryLabel(h.key)} ·{" "}
+                    {dayjs(thisMonth.month).format("MMMM YYYY")}
+                  </Typography.Text>
+                  <div
+                    style={{
+                      fontSize: 28,
+                      fontWeight: 600,
+                      lineHeight: 1.3,
+                      color: now < 0 ? token.colorError : undefined,
+                    }}
+                  >
+                    {fmtRp(now)}
+                  </div>
+                  <Typography.Text
+                    type="secondary"
+                    style={{ fontSize: TYPE.sm }}
+                  >
+                    {change === undefined
+                      ? t("pnl.noPrevMonth", "No earlier month to compare")
+                      : t("pnl.vsPrevMonth", "{{arrow}} {{pct}} vs {{month}}", {
+                          arrow: change >= 0 ? "▲" : "▼",
+                          pct: `${Math.abs(change * 100).toFixed(1)}%`,
+                          month: dayjs(prevMonth!.month).format("MMM YYYY"),
+                        })}
+                  </Typography.Text>
+                </Card>
+              </Col>
+            );
+          })}
+        </AntRow>
+      )}
       <Card>
-        <TimeSeriesChart
-          categories={months.map((m) => dayjs(m.month).format("MMM YY"))}
-          // The summary's six, in its order (2026-12-09); the two costs
-          // start switched off (see the file's head).
-          series={monthFigures.map((f) => ({
-            key: f.key,
-            label: summaryLabel(f.key),
-            values: months.map(f.value),
+        <MonthlyColumnChart
+          categories={shownMonths.map((m) => dayjs(m.month).format("MMM YY"))}
+          series={headline.map((h) => ({
+            key: h.key,
+            label: summaryLabel(h.key),
+            values: shownMonths.map(h.value),
           }))}
-          defaultHidden={["cogs", "operating"]}
-          format={fmtRp}
+          details={monthFigures.map((f) => ({
+            label: summaryLabel(f.key),
+            values: shownMonths.map((m) =>
+              f.deduct ? -f.value(m) : f.value(m),
+            ),
+            strong: !f.deduct && f.key !== "revenue",
+          }))}
+          format={fmtPnl}
           formatTick={fmtShort}
-          height={320}
         />
       </Card>
       <div data-testid="pnl-months-table">
@@ -1245,7 +644,7 @@ export function ProfitLossPage() {
             size="small"
             rowKey={(m) => m.month.toISOString()}
             paginated={false}
-            dataSource={[...months].reverse()}
+            dataSource={[...shownMonths].reverse()}
             columns={[
               {
                 title: t("pnl.month", "Month"),
@@ -1256,9 +655,24 @@ export function ProfitLossPage() {
                 title: summaryLabel(f.key),
                 key: f.key,
                 align: "right" as const,
-                // Costs in brackets, as on the statement.
-                render: (_: unknown, m: MonthFigures) =>
-                  fmtPnl(f.deduct ? -f.value(m) : f.value(m)),
+                // Costs in brackets, as on the statement; a loss in red.
+                render: (_: unknown, m: MonthFigures) => {
+                  const v = f.deduct ? -f.value(m) : f.value(m);
+                  return (
+                    <span
+                      style={{
+                        color:
+                          !f.deduct && v < 0 ? token.colorError : undefined,
+                        fontWeight:
+                          f.key === "grossProfit" || f.key === "netIncome"
+                            ? 600
+                            : undefined,
+                      }}
+                    >
+                      {fmtPnl(v)}
+                    </span>
+                  );
+                },
               })),
             ]}
           />
@@ -1291,19 +705,34 @@ export function ProfitLossPage() {
               children: statement,
             },
             {
-              key: "units",
-              label: t("pnl.tabUnits", "Profit per unit"),
-              children: unitsTab,
-            },
-            {
-              key: "invoices",
-              label: t("pnl.tabInvoices", "Per invoice"),
-              children: invoicesTab,
+              key: "sales",
+              label: t("pnl.tabSales", "Sales"),
+              children: tab === "sales" && (
+                <SalesProfitTab
+                  show="sales"
+                  sales={invoiceRows}
+                  inbounds={[]}
+                  headLines={headLines}
+                  stamp={stamp}
+                  onOpenSale={(id) => openInvoice(id, "pnl")}
+                  onOpenInbound={setInboundOf}
+                />
+              ),
             },
             {
               key: "inbounds",
-              label: t("pnl.tabInbounds", "Per inbound"),
-              children: inboundsTab,
+              label: t("pnl.tabInbound", "Inbound"),
+              children: tab === "inbounds" && (
+                <SalesProfitTab
+                  show="inbounds"
+                  sales={[]}
+                  inbounds={inboundRows}
+                  headLines={headLines}
+                  stamp={stamp}
+                  onOpenSale={(id) => openInvoice(id, "pnl")}
+                  onOpenInbound={setInboundOf}
+                />
+              ),
             },
             {
               key: "months",
@@ -1367,34 +796,6 @@ export function ProfitLossPage() {
         }}
       />
     </PageContainer>
-  );
-}
-
-/** A tab's own Export: what its list shows, as .xlsx or .pdf. */
-function ExportMenu({
-  disabled,
-  onExport,
-}: {
-  readonly disabled: boolean;
-  readonly onExport: (fmt: "xlsx" | "pdf") => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Dropdown
-      disabled={disabled}
-      trigger={["click"]}
-      menu={{
-        items: [
-          { key: "xlsx", label: t("pnl.formatXlsx", "Excel (.xlsx)") },
-          { key: "pdf", label: t("pnl.formatPdf", "PDF (.pdf)") },
-        ],
-        onClick: ({ key }) => onExport(key as "xlsx" | "pdf"),
-      }}
-    >
-      <Button icon={<DownloadOutlined />} disabled={disabled}>
-        {t("pnl.exportShown", "Export what is shown")}
-      </Button>
-    </Dropdown>
   );
 }
 

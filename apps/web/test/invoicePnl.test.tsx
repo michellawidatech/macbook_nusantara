@@ -118,36 +118,14 @@ describe("the faktur's P&L view", () => {
     expect(costs.textContent).toContain("Shipping / ongkir");
     expect(costs.textContent).toContain(fmtPnl(40_000));
 
-    // 2026-12-09 (owner: "Revenue, COGS, GP, Opex, EBIT, Net income — in
-    // order"): the six lines under the KPI strip, ABOVE the item table.
-    const summary = within(view).getByTestId("pnl-summary");
-    const lines = within(summary).getAllByTestId("pnl-summary-line");
-    expect(lines.map((l) => l.getAttribute("data-key"))).toEqual([
-      "revenue",
-      "cogs",
-      "grossProfit",
-      "operating",
-      "ebit",
-      "netIncome",
-    ]);
-    const shown = [
-      ["Revenue", fmtPnl(r.totalRevenue)],
-      ["Cost of goods sold (COGS)", fmtPnl(-r.totalCogs)],
-      ["Gross profit", fmtPnl(r.grossProfit)],
-      ["Operating expenses", fmtPnl(-r.totalCosts)],
-      ["EBIT", fmtPnl(r.netProfit)],
-      ["Net income", fmtPnl(r.netProfit)],
-    ];
-    lines.forEach((l, i) => {
-      expect(l.textContent).toContain(shown[i]![0]);
-      expect(l.textContent).toContain(shown[i]![1]);
-    });
-    expect(lines[5]!.textContent).toContain(`${(r.margin * 100).toFixed(1)}%`);
-    const before = (a: Element, b: Element) =>
-      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-    expect(before(kpis, summary)).toBe(true);
-    expect(before(summary, items)).toBe(true);
-    expect(before(summary, costs)).toBe(true);
+    // 2026-12-09, later (owner: "no 6 liners per invoice"): no six-line
+    // summary on one invoice — the KPI strip, then the item table.
+    expect(within(view).queryByTestId("pnl-summary")).toBeNull();
+    expect(
+      (kpis.compareDocumentPosition(items) &
+        Node.DOCUMENT_POSITION_FOLLOWING) !==
+        0,
+    ).toBe(true);
     // The old gross → net block under the tables is gone.
     expect(within(view).queryByTestId("sale-pnl-net")).toBeNull();
 

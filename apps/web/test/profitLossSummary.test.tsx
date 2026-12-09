@@ -75,6 +75,8 @@ function page() {
 describe("the Statement tab", () => {
   it("opens with the six lines in order, the details below them", async () => {
     page();
+    // The page opens on Sales (2026-12-09); the Statement is the next tab.
+    await userEvent.click(screen.getByRole("tab", { name: "Statement" }));
     const summary = await screen.findByTestId("pnl-summary");
     const lines = within(summary).getAllByTestId("pnl-summary-line");
     expect(lines.map((l) => l.getAttribute("data-key"))).toEqual([
