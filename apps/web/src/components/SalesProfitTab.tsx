@@ -22,9 +22,9 @@
  * Each table has a total row and its own Download (.xlsx / .pdf) of every
  * row, with the total.
  */
-import { useMemo } from "react";
-import { Button, Dropdown, Flex, Table, Typography, theme } from "antd";
-import { DownloadOutlined } from "@ant-design/icons";
+import { useMemo, useState } from "react";
+import { Button, Dropdown, Flex, Input, Table, Typography, theme } from "antd";
+import { DownloadOutlined, SearchOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { DataTable } from "./DataTable";
 import { PnlTableTheme } from "./PnlStatement";
@@ -58,8 +58,8 @@ export interface SalesProfitTabProps {
 
 export function SalesProfitTab({
   show,
-  sales,
-  inbounds,
+  sales: allSales,
+  inbounds: allInbounds,
   headLines,
   stamp,
   onOpenSale,
@@ -67,6 +67,35 @@ export function SalesProfitTab({
 }: SalesProfitTabProps) {
   const { t } = useTranslation();
   const { token } = theme.useToken();
+  /**
+   * Search (owner ask 2026-12-09): narrows the table, its totals and its
+   * Download alike — a sale by invoice, customer or item; an inbound by its
+   * code, supplier invoice or supplier.
+   */
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const sales = useMemo(
+    () =>
+      q === ""
+        ? allSales
+        : allSales.filter((r) =>
+            [r.code, r.customer, itemsText(r.items)].some((x) =>
+              x.toLowerCase().includes(q),
+            ),
+          ),
+    [allSales, q],
+  );
+  const inbounds = useMemo(
+    () =>
+      q === ""
+        ? allInbounds
+        : allInbounds.filter((r) =>
+            [r.code, r.invoice, r.supplier].some((x) =>
+              (x ?? "").toLowerCase().includes(q),
+            ),
+          ),
+    [allInbounds, q],
+  );
 
   /** A profit: red, and minus-signed, when it is a loss. */
   const profitCell = (n: number, strong = false) => (
@@ -264,6 +293,7 @@ export function SalesProfitTab({
     note: string,
     disabled: boolean,
     onExport: (fmt: Fmt) => void,
+    placeholder: string,
   ) => (
     <Flex justify="space-between" align="flex-end" gap={SPACE.sm} wrap>
       <Flex vertical gap={0}>
@@ -274,21 +304,32 @@ export function SalesProfitTab({
           {note}
         </Typography.Text>
       </Flex>
-      <Dropdown
-        disabled={disabled}
-        trigger={["click"]}
-        menu={{
-          items: [
-            { key: "xlsx", label: t("pnl.formatXlsx", "Excel (.xlsx)") },
-            { key: "pdf", label: t("pnl.formatPdf", "PDF (.pdf)") },
-          ],
-          onClick: ({ key }) => onExport(key as Fmt),
-        }}
-      >
-        <Button icon={<DownloadOutlined />} disabled={disabled}>
-          {t("pnl.download", "Download")}
-        </Button>
-      </Dropdown>
+      <Flex gap={SPACE.sm} wrap>
+        <Input
+          allowClear
+          prefix={<SearchOutlined />}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          style={{ width: 280 }}
+        />
+        <Dropdown
+          disabled={disabled}
+          trigger={["click"]}
+          menu={{
+            items: [
+              { key: "xlsx", label: t("pnl.formatXlsx", "Excel (.xlsx)") },
+              { key: "pdf", label: t("pnl.formatPdf", "PDF (.pdf)") },
+            ],
+            onClick: ({ key }) => onExport(key as Fmt),
+          }}
+        >
+          <Button icon={<DownloadOutlined />} disabled={disabled}>
+            {t("pnl.download", "Download")}
+          </Button>
+        </Dropdown>
+      </Flex>
     </Flex>
   );
 
@@ -317,6 +358,7 @@ export function SalesProfitTab({
             ),
             sales.length === 0,
             exportSales,
+            t("pnl.searchSales", "Search invoice, customer or item"),
           )}
           <PnlTableTheme>
             <DataTable<InvoiceProfitRow>
@@ -325,10 +367,9 @@ export function SalesProfitTab({
               rowKey="orderId"
               dataSource={sales}
               locale={{
-                emptyText: t(
-                  "pnl.noSales",
-                  "No sale was recorded in this period.",
-                ),
+                emptyText: q
+                  ? t("pnl.noMatch", "Nothing matches the search.")
+                  : t("pnl.noSales", "No sale was recorded in this period."),
               }}
               columns={[
                 {
@@ -412,6 +453,7 @@ export function SalesProfitTab({
             ),
             inbounds.length === 0,
             exportInbounds,
+            t("pnl.searchInbound", "Search an inbound or supplier"),
           )}
           <PnlTableTheme>
             <DataTable<InboundProfitRow>
@@ -420,10 +462,12 @@ export function SalesProfitTab({
               rowKey="poId"
               dataSource={inbounds}
               locale={{
-                emptyText: t(
-                  "pnl.noInbounds",
-                  "No inbound was received in this period.",
-                ),
+                emptyText: q
+                  ? t("pnl.noMatch", "Nothing matches the search.")
+                  : t(
+                      "pnl.noInbounds",
+                      "No inbound was received in this period.",
+                    ),
               }}
               columns={[
                 {

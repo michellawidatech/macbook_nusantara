@@ -117,4 +117,22 @@ describe("the Sales tab", () => {
     expect(written.rows).toHaveLength(rows.length);
     expect(written.totals.profit).toBe(rows.reduce((n, r) => n + r.profit, 0));
   });
+
+  it("narrows the list, its totals and its Download with the search", async () => {
+    page();
+    await userEvent.click(screen.getByRole("tab", { name: "Sales" }));
+    const sales = await screen.findByTestId("pnl-sales");
+    await userEvent.type(
+      within(sales).getByRole("textbox", {
+        name: "Search invoice, customer or item",
+      }),
+      "SI-PNL-SALES",
+    );
+    expect(sales.textContent).toContain("1 invoices");
+    await userEvent.click(
+      within(sales).getByRole("button", { name: /Download/ }),
+    );
+    await userEvent.click(await screen.findByText("Excel (.xlsx)"));
+    expect(written.rows).toHaveLength(1);
+  });
 });

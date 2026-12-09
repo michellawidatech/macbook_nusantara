@@ -5633,6 +5633,8 @@ export const id: Record<string, string> = {
   "pnl.tabInvoices": "Per faktur",
   // The plain Sales tab (owner ask 2026-12-09), after Olsera's Laba Rugi.
   "pnl.tabSales": "Penjualan",
+  "pnl.searchSales": "Cari faktur, pelanggan atau barang",
+  "pnl.noMatch": "Tidak ada yang cocok dengan pencarian.",
   "pnl.tabInbound": "Barang masuk",
   "pnl.noPrevMonth": "Belum ada bulan sebelumnya untuk dibandingkan",
   "pnl.vsPrevMonth": "{{arrow}} {{pct}} dibanding {{month}}",
