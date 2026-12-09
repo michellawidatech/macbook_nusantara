@@ -38,7 +38,11 @@
  */
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button, Flex, Tooltip, Typography } from "antd";
-import { InboxOutlined, PlusOutlined } from "@ant-design/icons";
+import {
+  InboxOutlined,
+  PlusOutlined,
+  UnorderedListOutlined,
+} from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { EditableTable } from "../../components/EditableTable";
 import { SkuPicker, skuFullName } from "../../components/SkuPicker";
@@ -87,8 +91,12 @@ const INPUT_COLUMN_WIDTH = 132;
 const PRODUCT_COLUMN_WIDTH = 248;
 const MONEY_COLUMN_WIDTH = 112;
 const NUMBER_COLUMN_WIDTH = 32;
-/** "Lihat semua unit (12/12)" — the Indonesian is the longer label. */
-const UNITS_COLUMN_WIDTH = 184;
+/**
+ * "Units 12/12" with a list icon (2026-12-09: the old "See all units (12/12)"
+ * pushed the row past a 1512px screen and cut the button off). The full
+ * wording stays in the tooltip and the aria-label.
+ */
+const UNITS_COLUMN_WIDTH = 120;
 /** The row's own buttons, when a screen passes any: it says how wide. */
 const ACTIONS_COLUMN_WIDTH = COLUMN.actions;
 
@@ -462,21 +470,34 @@ export function PurchaseLinesTable({
       // button moved.
       render: (_: unknown, l: PurchaseLine) =>
         l.counted ? null : (
-          <Button
-            size="small"
-            disabled={l.skuId === ""}
-            onClick={() => onOpenDetails(l)}
-            aria-label={t(
-              "inbound.openDetailsAria",
-              "Serials and QC for {{product}}",
-              { product: productName(l.skuId) },
+          <Tooltip
+            title={t(
+              "inbound.openDetails",
+              "See all units ({{done}}/{{total}})",
+              {
+                done: l.received,
+                total: l.qty,
+              },
             )}
           >
-            {t("inbound.openDetails", "See all units ({{done}}/{{total}})", {
-              done: l.received,
-              total: l.qty,
-            })}
-          </Button>
+            <Button
+              size="small"
+              icon={<UnorderedListOutlined />}
+              disabled={l.skuId === ""}
+              onClick={() => onOpenDetails(l)}
+              aria-label={t(
+                "inbound.openDetailsAria",
+                "Serials and QC for {{product}}",
+                { product: productName(l.skuId) },
+              )}
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {t("inbound.unitsShort", "Units {{done}}/{{total}}", {
+                done: l.received,
+                total: l.qty,
+              })}
+            </Button>
+          </Tooltip>
         ),
     },
     ...(actions
