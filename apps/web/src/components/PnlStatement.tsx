@@ -338,3 +338,101 @@ export function PnlItemList({
     </ul>
   );
 }
+
+/** One figure of a P&L's KPI row (2026-12-09). */
+export interface PnlKpi {
+  /** Names the tile for a test: `pnl-kpi-<key>`. */
+  readonly key: string;
+  readonly label: string;
+  /** The figure, already formatted (brackets round a loss). */
+  readonly value: string;
+  /** For a profit: "Profit"/"Loss" in words beside the figure. */
+  readonly profit?: boolean;
+  /** One short secondary line under the figure. */
+  readonly note?: ReactNode;
+}
+
+/**
+ * The figures a P&L view opens with (owner ask 2026-12-09: *"what they buy,
+ * how much they are making, and how much they have made"*) — three or four
+ * compact tiles, label over figure, the figure in tabular numbers and in
+ * the text colour; a profit says "Profit" or "Loss" in words (and by sign)
+ * beside it, so nothing rests on colour. Wraps to two columns, then one, on
+ * a narrow screen.
+ */
+export function PnlKpiRow({
+  items,
+  testId,
+}: {
+  readonly items: readonly PnlKpi[];
+  readonly testId?: string;
+}) {
+  const { token } = theme.useToken();
+  return (
+    <div
+      role="list"
+      data-testid={testId}
+      style={{
+        display: "grid",
+        gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+        gap: SPACE.sm,
+      }}
+    >
+      {items.map((k) => (
+        <div
+          key={k.key}
+          role="listitem"
+          data-testid={`pnl-kpi-${k.key}`}
+          style={{
+            border: `1px solid ${token.colorBorderSecondary}`,
+            borderRadius: token.borderRadiusLG,
+            background: token.colorFillQuaternary,
+            padding: `${SPACE.sm}px ${SPACE.md}px`,
+            display: "flex",
+            flexDirection: "column",
+            gap: 2,
+            minWidth: 0,
+          }}
+        >
+          <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+            {k.label}
+          </Typography.Text>
+          <span
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "baseline",
+              columnGap: SPACE.sm,
+            }}
+          >
+            <span
+              style={{
+                fontSize: 20,
+                fontWeight: 600,
+                lineHeight: 1.3,
+                fontVariantNumeric: "tabular-nums",
+                color: token.colorText,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {k.value}
+            </span>
+            {k.profit !== undefined && (
+              <span style={{ fontSize: TYPE.sm }}>
+                <ProfitLossWord profit={k.profit} />
+              </span>
+            )}
+          </span>
+          {k.note !== undefined && (
+            <Typography.Text
+              type="secondary"
+              style={{ fontSize: TYPE.sm, fontVariantNumeric: "tabular-nums" }}
+            >
+              {k.note}
+            </Typography.Text>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

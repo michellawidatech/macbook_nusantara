@@ -55,7 +55,8 @@ import type { MockDb } from "../mock/seed.js";
 import { customerLabel } from "./customers.js";
 import { keptDps } from "./dp.js";
 import { isRecordedPayout, POT_CHANNELS } from "./marketplacePot.js";
-import { paymentsOf } from "./salePayments.js";
+import { customerDebtOf } from "./payableReceivable.js";
+import { billAfterReturns, paymentsOf } from "./salePayments.js";
 import { saleReturnStatus, type SaleReturnStatus } from "./saleStatus.js";
 import { costIndex } from "./service.js";
 import { lineCost } from "./stock.js";
@@ -858,6 +859,12 @@ export interface InvoiceProfitRow {
   readonly netProfit: number;
   /** `netProfit / revenue`; 0 when the sale is worth nothing now. */
   readonly netMargin: number;
+  /** What the customer has paid of the bill (`SaleProfitLoss.collected`). */
+  readonly collected: number;
+  /** What is still to be paid (`SaleProfitLoss.outstanding`). */
+  readonly outstanding: number;
+  /** `netProfit − outstanding` (`SaleProfitLoss.realisedProfit`). */
+  readonly realisedProfit: number;
 }
 
 /**
@@ -901,6 +908,9 @@ export function invoiceProfits(db: MockDb, p: Period): InvoiceProfitRow[] {
         costs: s.totalCosts,
         netProfit: s.netProfit,
         netMargin: s.margin,
+        collected: s.collected,
+        outstanding: s.outstanding,
+        realisedProfit: s.realisedProfit,
       };
     })
     .sort((a, b) => b.at.localeCompare(a.at));
@@ -942,6 +952,42 @@ export interface SaleProfitLoss {
    */
   readonly feesPending: boolean;
   readonly returned: SaleReturnStatus;
+  /** The bill after returns (`billAfterReturns`) — what is to be paid. */
+  readonly bill: number;
+  /**
+   * What the customer has paid of the bill: `bill − outstanding`. Settled
+   * money net of refunds, money a marketplace holds for the sale, and a
+   * trade-in's TUKAR_TAMBAH share — what the sale's balance counts as paid.
+   */
+  readonly collected: number;
+  /**
+   * What is still to be paid: `customerDebtOf` (the Receivables rule — DUE
+   * parts, the unaccounted gap, pending money no marketplace holds), capped
+   * at the bill.
+   */
+  readonly outstanding: number;
+  /**
+   * Made (owner ask 2026-12-09): `netProfit − outstanding` — the profit the
+   * money collected so far covers. Equals `netProfit` (the projected profit)
+   * once the sale is paid; below zero while most of it is not.
+   */
+  readonly realisedProfit: number;
+}
+
+/**
+ * What a sale's customer has paid and still owes (2026-12-09): the bill
+ * after returns; outstanding by the Receivables rule (`customerDebtOf`),
+ * capped at the bill; collected the rest — settled money net of refunds,
+ * money a marketplace holds for it, and a trade-in's share.
+ */
+export function saleCollection(o: Order): {
+  readonly bill: number;
+  readonly collected: number;
+  readonly outstanding: number;
+} {
+  const bill = billAfterReturns(o);
+  const outstanding = Math.max(0, Math.min(bill, customerDebtOf(o)));
+  return { bill, collected: bill - outstanding, outstanding };
 }
 
 /** The statement of one sale (see `SaleProfitLoss`), or undefined. */
@@ -1035,6 +1081,8 @@ function saleStatement(ctx: SaleContext, o: Order): SaleProfitLoss {
       !isRecordedPayout(db.settlements.find((s) => s.paymentId === p.id)),
   );
 
+  const { bill, collected, outstanding } = saleCollection(o);
+
   return {
     orderId: o.id,
     code: o.code,
@@ -1058,5 +1106,9 @@ function saleStatement(ctx: SaleContext, o: Order): SaleProfitLoss {
       })),
     feesPending,
     returned: saleReturnStatus(o.serials, back, o.lines),
+    bill,
+    collected,
+    outstanding,
+    realisedProfit: netProfit - outstanding,
   };
 }

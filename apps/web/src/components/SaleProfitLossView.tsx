@@ -16,20 +16,29 @@
  *   decides; this draws.
  *
  * Laid out like the Statement on Financial & Report → Profit & Loss (the
- * same `StatementRow`, brackets round what is taken off), with one headline
- * above it: net profit and the margin, said in words as well as by sign —
- * "Profit"/"Loss" — so it never rests on colour alone.
+ * same `StatementRow`, brackets round what is taken off).
+ *
+ * ## Made and making (owner ask 2026-12-09)
+ *
+ * *"The P&L should show, per invoice: what they buy, how much they are
+ * making, and how much they have made."* The single net-profit headline
+ * became a KPI row (`PnlKpiRow`): **Sale value** (revenue after returns),
+ * **Realised profit** (made: net profit less what is still outstanding —
+ * `SaleProfitLoss.realisedProfit`), **Projected profit** (making: the net
+ * profit once the sale is paid) and **Outstanding**, with "Collected Rp X of
+ * Rp Y" under it while the bill is open. Profit figures say Profit/Loss in
+ * words and by sign. Copy reworded to standard finance terms the same day.
  */
 import { Alert, Flex, Typography, theme } from "antd";
 import { useTranslation } from "react-i18next";
-import { fmtDate } from "../lib/format.js";
+import { fmtDate, fmtRp } from "../lib/format.js";
 import { saleProfitLoss, type PnlLine } from "../lib/profitLoss.js";
 import type { MockDb, Order } from "../mock/seed.js";
 import { SPACE, TYPE } from "../theme/tokens";
 import {
   fmtPnl,
+  PnlKpiRow,
   PnlLineRows,
-  ProfitLossWord,
   StatementRow,
   usePnlLineLabel,
 } from "./PnlStatement";
@@ -48,7 +57,7 @@ export function SaleProfitLossView({
   if (r === undefined) return null;
 
   const border = token.colorBorderSecondary;
-  const profit = r.netProfit >= 0;
+  const paid = r.outstanding <= 0;
   const margin = `${(r.margin * 100).toFixed(1)}%`;
 
   // A sale's statement is short: a line with nothing on it is left out,
@@ -70,32 +79,69 @@ export function SaleProfitLossView({
       data-testid="sale-pnl"
       style={{ maxWidth: 720, marginInline: "auto", lineHeight: 1.5 }}
     >
-      <Flex vertical gap={SPACE.xs} data-testid="sale-pnl-headline">
+      <Flex vertical gap={SPACE.sm} data-testid="sale-pnl-headline">
         <Typography.Text type="secondary">
-          {`${t("invoicePnl.title", "Profit & loss of this sale")} · ${
+          {`${t("invoicePnl.title", "Sales invoice P&L")} · ${
             r.code
           } · ${fmtDate(r.at)}`}
         </Typography.Text>
-        <Typography.Text strong style={{ fontSize: TYPE.md }}>
-          {t("pnl.netProfit", "Net profit")}
-        </Typography.Text>
-        <Flex align="baseline" gap={SPACE.md} wrap>
-          <span
-            style={{
-              fontSize: 28,
-              fontWeight: 600,
-              lineHeight: 1.25,
-              fontVariantNumeric: "tabular-nums",
-              color: token.colorText,
-            }}
-          >
-            {fmtPnl(r.netProfit)}
-          </span>
-          <ProfitLossWord profit={profit} />
-          <Typography.Text style={{ fontVariantNumeric: "tabular-nums" }}>
-            {t("invoicePnl.margin", "Margin {{pct}}", { pct: margin })}
+        <PnlKpiRow
+          testId="sale-pnl-kpis"
+          items={[
+            {
+              key: "value",
+              label: t("invoicePnl.saleValue", "Sale value"),
+              value: fmtRp(r.totalRevenue),
+              note: t("invoicePnl.afterReturns", "After returns"),
+            },
+            {
+              key: "realised",
+              label: t("pnl.realisedProfit", "Realised profit"),
+              value: fmtPnl(r.realisedProfit),
+              profit: r.realisedProfit >= 0,
+              note: paid
+                ? t("invoicePnl.fullyCollected", "Fully collected")
+                : t(
+                    "invoicePnl.collectedOf",
+                    "Collected {{paid}} of {{bill}}",
+                    {
+                      paid: fmtRp(r.collected),
+                      bill: fmtRp(r.bill),
+                    },
+                  ),
+            },
+            {
+              key: "projected",
+              label: t("pnl.projectedProfit", "Projected profit"),
+              value: fmtPnl(r.netProfit),
+              profit: r.netProfit >= 0,
+              note: t("invoicePnl.margin", "Margin {{pct}}", { pct: margin }),
+            },
+            {
+              key: "outstanding",
+              label: t("invoicePnl.outstanding", "Outstanding"),
+              value: fmtRp(r.outstanding),
+              note: paid
+                ? t("invoicePnl.paidInFull", "Paid in full")
+                : t(
+                    "invoicePnl.collectedOf",
+                    "Collected {{paid}} of {{bill}}",
+                    {
+                      paid: fmtRp(r.collected),
+                      bill: fmtRp(r.bill),
+                    },
+                  ),
+            },
+          ]}
+        />
+        {!paid && (
+          <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+            {t(
+              "invoicePnl.realisedNote",
+              "Realised profit reflects payments collected; it equals projected profit once the invoice is paid in full.",
+            )}
           </Typography.Text>
-        </Flex>
+        )}
       </Flex>
 
       {r.missingCost.length > 0 && (
@@ -104,14 +150,11 @@ export function SaleProfitLossView({
           showIcon
           title={t(
             "invoicePnl.costMissing",
-            "Cost missing — profit overstated",
+            "Cost not recorded — profit overstated",
           )}
           description={
             <>
-              {t(
-                "invoicePnl.costMissingHint",
-                "These pieces have no cost recorded, so their cost is counted as Rp 0:",
-              )}{" "}
+              {t("invoicePnl.costMissingHint", "Costed at Rp 0:")}{" "}
               {r.missingCost.map((i) => i.description).join(", ")}
             </>
           }
@@ -121,13 +164,10 @@ export function SaleProfitLossView({
         <Alert
           type="info"
           showIcon
-          title={t(
-            "invoicePnl.feesPending",
-            "The marketplace's fees are not in yet",
-          )}
+          title={t("invoicePnl.feesPending", "Marketplace fees pending")}
           description={t(
             "invoicePnl.feesPendingHint",
-            "Its payout has not been uploaded, so what the marketplace keeps is not taken off. Net profit will come down once it is.",
+            "Net profit will decrease once the payout report is uploaded.",
           )}
         />
       )}
@@ -139,20 +179,17 @@ export function SaleProfitLossView({
             r.returned === "RETURNED"
               ? t(
                   "invoicePnl.returned",
-                  "This sale was returned — the returns below take it back.",
+                  "This invoice was fully returned; the return lines reverse it.",
                 )
               : t(
                   "invoicePnl.partlyReturned",
-                  "Part of this sale was returned — the returns below take that part back.",
+                  "This invoice was partly returned; the return lines reverse that portion.",
                 )
           }
         />
       )}
 
-      <div
-        role="table"
-        aria-label={t("invoicePnl.title", "Profit & loss of this sale")}
-      >
+      <div role="table" aria-label={t("invoicePnl.title", "Sales invoice P&L")}>
         <StatementRow
           row={{ kind: "heading", label: t("pnl.revenue", "Revenue") }}
           border={border}
@@ -167,14 +204,17 @@ export function SaleProfitLossView({
           border={border}
         />
         <StatementRow
-          row={{ kind: "heading", label: t("pnl.cogs", "Cost of goods sold") }}
+          row={{
+            kind: "heading",
+            label: t("invoicePnl.cogs", "Cost of goods sold"),
+          }}
           border={border}
         />
         {lineRows(r.cogs)}
         <StatementRow
           row={{
             kind: "total",
-            label: t("pnl.totalCogs", "Total cost of goods sold"),
+            label: t("invoicePnl.totalCogs", "Total cost of goods sold"),
             amount: r.totalCogs,
           }}
           border={border}
@@ -190,7 +230,7 @@ export function SaleProfitLossView({
         <StatementRow
           row={{
             kind: "heading",
-            label: t("invoicePnl.costs", "Costs of this sale"),
+            label: t("invoicePnl.costs", "Selling costs"),
           }}
           border={border}
         />
@@ -205,7 +245,7 @@ export function SaleProfitLossView({
           >
             {t(
               "invoicePnl.noCosts",
-              "No fee or expense is recorded against this sale.",
+              "No selling costs recorded for this invoice.",
             )}
           </Typography.Paragraph>
         ) : (
@@ -214,7 +254,7 @@ export function SaleProfitLossView({
         <StatementRow
           row={{
             kind: "total",
-            label: t("invoicePnl.totalCosts", "Total costs of this sale"),
+            label: t("invoicePnl.totalCosts", "Total selling costs"),
             amount: r.totalCosts,
           }}
           border={border}

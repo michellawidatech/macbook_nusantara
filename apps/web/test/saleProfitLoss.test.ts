@@ -284,6 +284,168 @@ describe("saleProfitLoss", () => {
   });
 });
 
+/**
+ * Made and making on a sale (owner ask 2026-12-09). Projected profit is the
+ * net profit — what the sale makes once it is paid. Realised profit is what
+ * the money collected so far covers: the net profit less what is still
+ * outstanding, so it equals the projection once the bill is paid and can be
+ * below zero while most of it is not.
+ */
+function cashSale(payments: MockDb["orders"][number]["payments"]) {
+  const db = empty();
+  const unit = db.units.find((u) => costIndex(db)(u).total > 0)!;
+  const unitCost = costIndex(db)(unit).total;
+  db.orders.push({
+    id: "o-cash-pnl",
+    code: "SI-2030/01-000078",
+    ts: IN,
+    customerId: null,
+    serials: [unit.serial],
+    prices: { [unit.serial]: 9_000_000 },
+    discount: 0,
+    source: "OFFLINE",
+    payMethod: "TUNAI",
+    settled: false,
+    total: 9_000_000,
+    payments,
+  } as MockDb["orders"][number]);
+  return { db, unit, unitCost, order: db.orders[0]! };
+}
+
+describe("realised and projected profit", () => {
+  it("is the projection less what is outstanding, on a half-paid sale", () => {
+    const { db, unitCost } = cashSale([
+      {
+        id: "p-half",
+        method: "TUNAI",
+        amount: 4_500_000,
+        state: "SETTLED",
+        at: IN,
+      },
+      {
+        id: "p-due",
+        method: "TUNAI",
+        amount: 4_500_000,
+        state: "DUE",
+        at: IN,
+        dueAt: "2030-02-10",
+      },
+    ]);
+    const r = saleProfitLoss(db, "o-cash-pnl")!;
+    expect(r.netProfit).toBe(9_000_000 - unitCost);
+    expect(r.bill).toBe(9_000_000);
+    expect(r.collected).toBe(4_500_000);
+    expect(r.outstanding).toBe(4_500_000);
+    expect(r.realisedProfit).toBe(4_500_000 - unitCost);
+    expect(r.realisedProfit).toBe(r.netProfit - r.outstanding);
+    const [row] = invoiceProfits(db, MONTH);
+    expect(row!.realisedProfit).toBe(r.realisedProfit);
+    expect(row!.collected).toBe(4_500_000);
+    expect(row!.outstanding).toBe(4_500_000);
+  });
+
+  it("is below zero while most of the bill is unpaid", () => {
+    const { db, unitCost } = cashSale([
+      {
+        id: "p-dp",
+        method: "TUNAI",
+        amount: 500_000,
+        state: "SETTLED",
+        at: IN,
+      },
+    ]);
+    const r = saleProfitLoss(db, "o-cash-pnl")!;
+    // Nothing recorded for the rest: an unaccounted 8.5jt is outstanding.
+    expect(r.outstanding).toBe(8_500_000);
+    expect(r.realisedProfit).toBe(500_000 - unitCost);
+    expect(r.realisedProfit).toBeLessThan(0);
+  });
+
+  it("equals the projection once the sale is fully paid", () => {
+    const { db } = cashSale([
+      {
+        id: "p-all",
+        method: "TUNAI",
+        amount: 9_000_000,
+        state: "SETTLED",
+        at: IN,
+      },
+    ]);
+    const r = saleProfitLoss(db, "o-cash-pnl")!;
+    expect(r.collected).toBe(9_000_000);
+    expect(r.outstanding).toBe(0);
+    expect(r.realisedProfit).toBe(r.netProfit);
+  });
+
+  it("counts a trade-in as paid, as the sale's balance does", () => {
+    const { db } = cashSale([
+      {
+        id: "p-ti",
+        method: "TUKAR_TAMBAH",
+        amount: 3_000_000,
+        state: "SETTLED",
+        at: IN,
+        inBalance: false,
+      },
+      {
+        id: "p-rest",
+        method: "TUNAI",
+        amount: 6_000_000,
+        state: "SETTLED",
+        at: IN,
+      },
+    ]);
+    const r = saleProfitLoss(db, "o-cash-pnl")!;
+    expect(r.collected).toBe(9_000_000);
+    expect(r.realisedProfit).toBe(r.netProfit);
+  });
+
+  it("takes a refund off what was collected", () => {
+    const { db, order, unitCost } = cashSale([
+      {
+        id: "p-all",
+        method: "TUNAI",
+        amount: 9_000_000,
+        state: "SETTLED",
+        at: IN,
+      },
+    ]);
+    order.refunds = [
+      { id: "rf-1", method: "TUNAI", amount: 2_000_000, at: BACK },
+    ];
+    let r = saleProfitLoss(db, "o-cash-pnl")!;
+    // Handed back with nothing taken off the bill: 2jt is owed again.
+    expect(r.collected).toBe(7_000_000);
+    expect(r.outstanding).toBe(2_000_000);
+    expect(r.realisedProfit).toBe(r.netProfit - 2_000_000);
+
+    // With the return that the refund paid for, the bill comes down too.
+    order.adjustments = [
+      {
+        id: "adj-rf",
+        type: "RETUR",
+        code: "SG-2030/01-000009",
+        amount: 2_000_000,
+        reason: "Partial refund",
+        at: BACK,
+      },
+    ];
+    r = saleProfitLoss(db, "o-cash-pnl")!;
+    expect(r.bill).toBe(7_000_000);
+    expect(r.collected).toBe(7_000_000);
+    expect(r.outstanding).toBe(0);
+    expect(r.netProfit).toBe(7_000_000 - unitCost);
+    expect(r.realisedProfit).toBe(r.netProfit);
+  });
+
+  it("counts money a marketplace holds for the sale as collected", () => {
+    const { db } = shopeeSale();
+    const r = saleProfitLoss(db, "o-sale-pnl")!;
+    expect(r.outstanding).toBe(0);
+    expect(r.realisedProfit).toBe(r.netProfit);
+  });
+});
+
 describe("every sale's statement, added up", () => {
   it("is the statement of all time, less the takings entered by hand", () => {
     const db = structuredClone(getDb());

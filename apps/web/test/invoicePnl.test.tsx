@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { InvoiceModal } from "../src/components/Invoice.js";
 import { fmtPnl } from "../src/components/PnlStatement.js";
+import { fmtRp } from "../src/lib/format.js";
 import { StaffContext } from "../src/hooks/useStaff.js";
 import { saleProfitLoss } from "../src/lib/profitLoss.js";
 import type { Staff } from "../src/lib/session.js";
@@ -84,13 +85,21 @@ describe("the faktur's P&L view", () => {
 
     await userEvent.click(screen.getByText("Profit & loss"));
     const view = await screen.findByTestId("sale-pnl");
-    const headline = within(view).getByTestId("sale-pnl-headline");
-    expect(headline.textContent).toContain("Net profit");
-    expect(headline.textContent).toContain(fmtPnl(r.netProfit));
-    expect(headline.textContent).toContain(`${(r.margin * 100).toFixed(1)}%`);
-    expect(headline.textContent).toContain(
-      r.netProfit >= 0 ? "Profit" : "Loss",
-    );
+    // 2026-12-09: four figures — sale value, made, in the making, owed.
+    const kpis = within(view).getByTestId("sale-pnl-kpis");
+    const kpi = (key: string) =>
+      within(kpis).getByTestId(`pnl-kpi-${key}`).textContent ?? "";
+    expect(kpi("value")).toContain("Sale value");
+    expect(kpi("value")).toContain(fmtRp(r.totalRevenue));
+    expect(kpi("projected")).toContain("Projected profit");
+    expect(kpi("projected")).toContain(fmtPnl(r.netProfit));
+    expect(kpi("projected")).toContain(`${(r.margin * 100).toFixed(1)}%`);
+    expect(kpi("projected")).toContain(r.netProfit >= 0 ? "Profit" : "Loss");
+    // Paid in full: realised IS the projection, nothing outstanding.
+    expect(kpi("realised")).toContain("Realised profit");
+    expect(kpi("realised")).toContain(fmtPnl(r.netProfit));
+    expect(kpi("outstanding")).toContain("Outstanding");
+    expect(kpi("outstanding")).toContain("Paid in full");
     // The statement's lines, the sale's courier among its costs.
     for (const text of [
       "Sales",
@@ -120,6 +129,39 @@ describe("the faktur's P&L view", () => {
     expect(paper).toContain("FAKTUR PENJUALAN");
   });
 
+  it("shows what is collected and outstanding on a sale not fully paid", async () => {
+    const { db, order } = sale();
+    order.settled = false;
+    order.payments = [
+      {
+        id: "p-dp",
+        method: "TUNAI",
+        amount: 3_050_000,
+        state: "SETTLED",
+        at: IN,
+      },
+      {
+        id: "p-due",
+        method: "TUNAI",
+        amount: 6_000_000,
+        state: "DUE",
+        at: IN,
+        dueAt: "2030-02-01",
+      },
+    ];
+    const r = saleProfitLoss(db, order.id)!;
+    open(staff(true), db, order);
+    await userEvent.click(screen.getByText("Profit & loss"));
+    const kpis = await screen.findByTestId("sale-pnl-kpis");
+    const kpi = (key: string) =>
+      within(kpis).getByTestId(`pnl-kpi-${key}`).textContent ?? "";
+    expect(kpi("outstanding")).toContain(fmtRp(6_000_000));
+    expect(kpi("outstanding")).toContain(
+      `Collected ${fmtRp(3_050_000)} of ${fmtRp(9_050_000)}`,
+    );
+    expect(kpi("realised")).toContain(fmtPnl(r.netProfit - 6_000_000));
+  });
+
   it("warns when a piece's cost is unknown", async () => {
     const { db, order } = sale();
     order.serials.push("NO-SUCH-SERIAL");
@@ -127,7 +169,7 @@ describe("the faktur's P&L view", () => {
     open(staff(true), db, order);
     await userEvent.click(screen.getByText("Profit & loss"));
     expect(
-      await screen.findByText("Cost missing — profit overstated"),
+      await screen.findByText("Cost not recorded — profit overstated"),
     ).toBeInTheDocument();
   });
 

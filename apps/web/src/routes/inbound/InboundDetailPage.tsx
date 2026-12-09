@@ -4851,7 +4851,7 @@ export function InboundDetailPage({
         )}
         {finance && face === "pnl" ? (
           <Card>
-            <InboundProfitLossView db={storeDb} poId={po.id} />
+            <InboundProfitLossView db={storeDb} poId={po.id} saleLinks />
           </Card>
         ) : (
           <>
