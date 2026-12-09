@@ -1130,7 +1130,7 @@ describe("the invoice's lines", () => {
     expect(lineQty()).toHaveValue("3");
     expect(
       screen.getByRole("button", { name: /Serials and QC for/ }),
-    ).toHaveTextContent("See all units (0/3)");
+    ).toHaveTextContent("Units 0/3");
     // One price box for the line, never one per unit.
     expect(screen.getAllByLabelText(/^Unit price of /)).toHaveLength(1);
   });

@@ -3307,6 +3307,7 @@ export const id: Record<string, string> = {
   "inbound.discountTooBig":
     "Diskon tidak boleh lebih besar dari nilai barisnya ({{amount}}).",
   "inbound.openDetails": "Lihat semua unit ({{done}}/{{total}})",
+  "inbound.unitsShort": "Unit {{done}}/{{total}}",
   "inbound.openDetailsAria": "Serial dan QC untuk {{product}}",
   "inbound.detailsSubtitle":
     "{{count}} unit · {{price}} per unit · HPP baris {{cogs}}",
