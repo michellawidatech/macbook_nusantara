@@ -4829,6 +4829,8 @@ export const id: Record<string, string> = {
   "invoicePnl.netIncomeInfo":
     "Satu faktur tidak memiliki pendapatan atau beban non-operasional, sehingga laba bersihnya sama dengan EBIT.",
   "invoicePnl.costsNote": "Biaya penjualan faktur ini",
+  "invoicePnl.costsInfo":
+    "Biaya yang dicatat khusus untuk faktur ini: biaya marketplace dari laporan pencairan, ongkir, kompensasi pelanggan, dan biaya bank. Biaya toko seperti gaji, sewa, dan iklan ada di laporan laba rugi bulanan.",
   "pnl.detailTitle": "Laba Rugi — rincian transaksi",
   "pnl.detailSheet": "Transaksi",
   "pnl.date": "Tanggal",

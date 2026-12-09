@@ -67,6 +67,7 @@ import {
   PnlFootnote,
   PnlKpiRow,
   PnlSectionHeading,
+  InfoTip,
   PnlSummary,
   PnlTableTheme,
   StatusDot,
@@ -430,7 +431,14 @@ export function SaleProfitLossView({
             <PnlSectionHeading
               counts={t("invoicePnl.costsNote", "This invoice's selling costs")}
             >
-              {t("pnl.operating", "Operating expenses")}
+              {t("pnl.operating", "Operating expenses")}{" "}
+              {/* Owner asked "what is selling cost" (2026-12-09). */}
+              <InfoTip
+                text={t(
+                  "invoicePnl.costsInfo",
+                  "Costs recorded against this invoice only: marketplace fees from the payout report, delivery (ongkir), customer compensation and bank fees. Shop-wide costs such as salaries, rent and advertising are in the monthly P&L.",
+                )}
+              />
             </PnlSectionHeading>
             {costs.length === 0 ? (
               <Typography.Text type="secondary">
