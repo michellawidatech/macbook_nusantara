@@ -199,17 +199,17 @@ export interface ReturnEdit {
 }
 
 /**
- * Apply an edit to one return document.
+ * Apply an edit to one return document: its date and its reason.
  *
- * `afterGrade` is what the history prints, so a corrected condition has to
- * move with the unit's own grade — the caller writes that in the same
- * mutation, exactly as `applyStockHistoryEdit` does for a movement's reading.
+ * The condition is not on the document — the store contract has no column for
+ * it (2026-12-17) — so a corrected condition is written on the UNIT by the
+ * caller, in the same mutation, while the unit still says what this return
+ * left it at (`unitStillAsReturned`).
  */
 export function applyReturnEdit<R extends UndoRec & ReturnEdit>(
   rec: R,
   edit: ReturnEdit,
-): R & { afterGrade?: string } {
-  const grade = edit.grades?.[rec.serial];
+): R {
   return {
     ...rec,
     date: edit.date,
@@ -217,8 +217,80 @@ export function applyReturnEdit<R extends UndoRec & ReturnEdit>(
     ...(edit.reasonDetail
       ? { reasonDetail: edit.reasonDetail }
       : { reasonDetail: undefined }),
-    ...(grade === undefined ? {} : { afterGrade: grade }),
   };
+}
+
+/** The slice of a ledger row these rules read. */
+export interface ReturnEventLike {
+  readonly serial: string;
+  readonly type: string;
+  readonly refCode?: string;
+  readonly note?: string;
+  /** The unit's own row number — what "newest" means on a ledger. */
+  readonly seq: number;
+}
+
+/**
+ * Written into a customer return's `RETUR_PELANGGAN` note when the return
+ * changed the unit's grade — in practice a sealed unit (`NEW`) coming back
+ * second-hand. The undo reads it back (`gradeBeforeReturn`) to put the grade
+ * the unit went out at back on it. It is the ledger's copy of what the
+ * `beforeGrade` field tried to hold, which the store contract never accepted.
+ */
+const GRADE_BEFORE = "was graded ";
+
+/** The note a customer return's `RETUR_PELANGGAN` carries. */
+export function returnNote(input: {
+  readonly why: string;
+  readonly code: string;
+  readonly before: string | undefined;
+  readonly after: string | undefined;
+}): string {
+  return [
+    input.why,
+    `restocked on arrival (${input.code})`,
+    input.before !== undefined && input.before !== input.after
+      ? `${GRADE_BEFORE}${input.before}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" — ");
+}
+
+/**
+ * The grade a customer return found the unit at, when the return changed it;
+ * undefined when it did not (the unit's grade is then still the one it went
+ * out at, and there is nothing to restore).
+ */
+export function gradeBeforeReturn(
+  events: readonly ReturnEventLike[],
+  serial: string,
+  code: string,
+): string | undefined {
+  const row = events.find(
+    (e) =>
+      e.serial === serial && e.type === "RETUR_PELANGGAN" && e.refCode === code,
+  );
+  const m = row?.note?.match(/was graded ([A-Z]+)\b/);
+  return m?.[1];
+}
+
+/**
+ * Whether a unit still says what this return left it at: its newest ledger
+ * row is the return's own, or an earlier correction of it. A later regrade,
+ * move or sale is somebody else's answer and an edit of the return must not
+ * overwrite it.
+ */
+export function unitStillAsReturned(
+  events: readonly ReturnEventLike[],
+  serial: string,
+  code: string,
+): boolean {
+  let newest: ReturnEventLike | undefined;
+  for (const e of events)
+    if (e.serial === serial && (newest === undefined || e.seq > newest.seq))
+      newest = e;
+  return newest?.refCode === code;
 }
 
 /** Sales a row's return codes name, by their `RETUR` adjustments. */

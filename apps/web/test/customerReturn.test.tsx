@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CustomerReturnPanel } from "../src/routes/returns/CustomerReturnPage.js";
 import { ReturnHistoryTable } from "../src/routes/returns/ReturnHistoryTable.js";
 import { getDb, mutate } from "../src/mock/store.js";
+import { diffStore, encodeChangeset, type StoreShape } from "@nusantara/store";
 import { orderBalance } from "../src/lib/salePayments.js";
 import type { SalePayment } from "../src/lib/salePayments.js";
 import { onHand } from "../src/lib/stock.js";
@@ -296,6 +297,7 @@ beforeEach(() => {
 describe("taking a unit back", () => {
   it("buys back a paid unit at full price, and hands the money back", async () => {
     sellOne([paid("p-ret-1", 5_000_000)]);
+    const before = getDb();
     renderPanel();
     await scanBack(SOLD);
     await pickReason();
@@ -303,6 +305,22 @@ describe("taking a unit back", () => {
     // The section of the owner's screenshot is gone.
     expect(screen.queryByLabelText("Refund value")).not.toBeInTheDocument();
     await record();
+
+    /*
+     * What the shop's server would be sent (2026-12-17). Tests run the store
+     * locally and never encode, so a return carrying fields the store
+     * contract does not know — `beforeGrade`, `adjustment` — passed here for
+     * three months while every real one was refused with "Not saved —
+     * Unrecognized keys" behind a toast saying it was recorded.
+     */
+    expect(() =>
+      encodeChangeset(
+        diffStore(
+          before as unknown as StoreShape,
+          getDb() as unknown as StoreShape,
+        ),
+      ),
+    ).not.toThrow();
 
     const o = order();
     expect(o.adjustments).toMatchObject([{ type: "RETUR", amount: 5_000_000 }]);
