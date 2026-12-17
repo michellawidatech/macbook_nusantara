@@ -200,9 +200,7 @@ export function IncomeExpensePage() {
   /** Why a typed row cannot be deleted, in words; undefined when it can. */
   const deleteBlockText = (r: Row) => {
     if (!r.adjustment) return undefined;
-    if (
-      adjustmentDeletionBlock(r.adjustment.date, db.settings) === "BOOKS_CLOSED"
-    )
+    if (adjustmentDeletionBlock(r.adjustment.date, db) === "BOOKS_CLOSED")
       return t(
         "cashflow.deleteClosed",
         "The book is closed over this month. Reopen it to delete this adjustment.",

@@ -69,6 +69,7 @@ import {
   type StoreDelta,
 } from "./project.js";
 import { assertChangesetInStore } from "./scope.js";
+import { assertNotFrozen } from "./freeze.js";
 
 /** Collections whose rows are only ever inserted. */
 const APPEND_ONLY: ReadonlySet<CollectionName> = new Set<CollectionName>([
@@ -576,6 +577,10 @@ export async function commitStore(
             }
           }
         }
+
+        // 4½. A reconciled day is frozen (2026-12-17, ./freeze.ts).
+        if (mode === "live")
+          await assertNotFrozen(tx, ctx.store, input.staffId, plans, ctx.now);
 
         // 5. Write.
         for (const p of plans) {

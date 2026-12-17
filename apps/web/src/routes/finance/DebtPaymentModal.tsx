@@ -210,7 +210,7 @@ export function DebtPaymentModal({
              * would be a tick that could never be saved. The rows come back
              * when the book is reopened.
              */
-            db.orders.filter((o) => !isSaleLocked(o, db.settings)),
+            db.orders.filter((o) => !isSaleLocked(o, db)),
             db.customers,
             walkIn,
           ).map((g) => ({

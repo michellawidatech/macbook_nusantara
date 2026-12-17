@@ -5124,6 +5124,44 @@ Decisions that outlived those documents:
   generalise it. `DeleteAction`'s disabled button now sits in a span so its
   reason tooltip actually shows (React drops mouse events on a disabled
   button).
+- **Customer returns save, 2026-12-17.** Every return since 2026-09-21 had
+  been refused in the browser ("Not saved — Unrecognized keys: beforeGrade,
+  adjustment") right after a "Return recorded" toast: the form wrote three
+  fields the store contract's strict `unitReturn` never had, and prod's
+  `UnitReturn` was empty. `ReturnRec` carries only contract fields now; the
+  grade a return changed is in its `RETUR_PELANGGAN` note (`returnNote` /
+  `gradeBeforeReturn`, lib/returnUndo.ts). ⚠️ Tests run the store locally and
+  never encode, so a field the contract lacks passes them: a test of a new
+  writer should `encodeChangeset(diffStore(before, after))` as
+  `customerReturn.test.tsx` does.
+- **A reconciled day is frozen — 2026-12-17.** *"The reconciliation should be
+  like freeze so the day before that cannot change anymore."* This REVERSES
+  2026-10-27's "a reconciled period that is later edited is FLAGGED, not
+  refused".
+  - **The rule is `frozenThrough`** (packages/domain reconFreeze.ts): the last
+    day BEFORE TODAY with both pots' DAILY reconciliation not `OPEN`, and
+    before any `OPEN` one. Today never freezes — the count is taken at
+    closing, and a sale rung up after it must still go in (the day then reads
+    ✗). Gaps behind it are frozen too; a day saved with a difference, or
+    reopened, keeps itself and every later day open. Months decide nothing.
+  - **Frozen = a SETTLED BANK or CASH movement dated that day** (sale payment
+    or refund, typed income/expense, supplier payment, deposit, an old-debt
+    payment, a deduction on a payout that landed in the bank) cannot be added,
+    changed or removed. Pending and owed money, the Shopee seller balance, a
+    marketplace part, another bank's transfer, a trade-in, and anything that is
+    not money stay editable — a Shopee payout recorded today for last week
+    still goes in.
+  - Three layers: the old book-close doors read it again (`lib/bookClose.ts`
+    — pass `db`, not `db.settings`); `mutate` refuses any other change via
+    `frozenViolation` (lib/reconFreeze.ts, comparing `cashflowRows`) and
+    throws `FrozenDayError` after a toast; the server refuses by collection
+    (packages/db store/freeze.ts, step 4½ of `commitStore`, live mode only).
+  - **Only a superadmin (Ko Ersen) reopens or deletes a frozen day's
+    reconciliation**, on the Daily log; staff see a lock and "Frozen". The
+    server checks it too.
+  - ⚠️ A monthly statement's corrections (Accept a TYPO / DEDUCTION) on days
+    already frozen by the daily count are refused like any other edit — reopen
+    the day first.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

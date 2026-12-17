@@ -122,13 +122,29 @@ describe("canUndoReturn", () => {
     ).toEqual({ ok: false, why: "MARKETPLACE" });
   });
 
-  it("is not refused by a book closed before the close was retired (2026-10-27)", () => {
+  it("is refused once the sale's day is reconciled and frozen (2026-12-17)", () => {
+    const frozen = (status: string) => ({
+      reconciliations: (["BANK", "CASH"] as const).map((pot) => ({
+        kind: "DAILY",
+        pot,
+        periodStart: "2026-09-30",
+        status,
+      })),
+    });
     expect(
       canUndoReturn({
         recs: [rec()],
         sales: [sale({ settled: true })],
         units: shelf(),
-        settings: { booksClosedAt: "2026-09-30T16:59:59.999Z" },
+        settings: frozen("MATCHED"),
+      }),
+    ).toEqual({ ok: false, why: "BOOKS_CLOSED" });
+    expect(
+      canUndoReturn({
+        recs: [rec()],
+        sales: [sale({ settled: true })],
+        units: shelf(),
+        settings: frozen("OPEN"),
       }),
     ).not.toEqual({ ok: false, why: "BOOKS_CLOSED" });
   });

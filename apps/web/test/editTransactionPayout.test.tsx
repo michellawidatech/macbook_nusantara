@@ -199,8 +199,11 @@ describe("the reference ID follows the channel", () => {
 
 describe("the retired book close (2026-10-27)", () => {
   // A month a shop closed before the retirement stays stored, and is ignored:
-  // reconciliation flags an edited period instead of locking it.
-  const closed = { booksClosedAt: "2026-10-31T16:59:59.999Z" };
+  // since 2026-12-17 only a reconciled day freezes (`lib/bookClose.ts`).
+  const closed = {
+    booksClosedAt: "2026-10-31T16:59:59.999Z",
+    reconciliations: [],
+  };
 
   it("locks no sale, even a settled one inside the old closed month", () => {
     const sale = {

@@ -621,7 +621,7 @@ export function EditTransactionModal({
     // The book, closed over this date (owner ask 2026-09-24). Transaction
     // History already disables the button; this is the writer refusing, so no
     // other door into this dialog can get around it.
-    if (isSaleLocked(order, db.settings)) {
+    if (isSaleLocked(order, db)) {
       message.error(
         t(
           "editSale.bookClosed",

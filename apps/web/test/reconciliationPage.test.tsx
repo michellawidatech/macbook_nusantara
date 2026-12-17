@@ -19,6 +19,12 @@ import { fmtRp } from "../src/lib/format.js";
 
 vi.setConfig({ testTimeout: 90_000 });
 
+// An owner: reopening and deleting a frozen day are theirs (2026-12-17).
+vi.mock("../src/lib/session.js", async (original) => ({
+  ...(await original<typeof import("../src/lib/session.js")>()),
+  useSession: () => ({ data: { role: "SUPERADMIN" } }),
+}));
+
 const t = makeT("en");
 const today = dayjs().format("YYYY-MM-DD");
 const pos = (pot: "BANK" | "CASH", day = today) =>

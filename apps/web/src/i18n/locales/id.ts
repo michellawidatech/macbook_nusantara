@@ -3113,6 +3113,8 @@ export const id: Record<string, string> = {
   "store.loadFailed": "Data toko tidak bisa dimuat",
   "store.retry": "Coba lagi",
   "store.notSaved": "Tidak tersimpan — {{reason}}",
+  "store.frozenDay":
+    "Tidak tersimpan — {{day}} sudah direkonsiliasi dan dibekukan. Minta owner membuka kembali hari itu di Rekonsiliasi.",
   "store.offline":
     "Offline — {{count}} perubahan menunggu disimpan. Perubahan tetap ada dan dikirim begitu koneksi kembali.",
 
@@ -5171,6 +5173,9 @@ export const id: Record<string, string> = {
   "recon.monthTitle": "Rekening koran — {{month}}",
   "recon.statusReconciled": "Sudah direkonsiliasi",
   "recon.delete": "Hapus",
+  "recon.frozen": "Dibekukan",
+  "recon.frozenTip":
+    "Sudah direkonsiliasi dan dibekukan: uangnya tidak bisa diubah. Owner bisa membukanya kembali.",
   "recon.dayDeleted": "Rekonsiliasi {{day}} dihapus.",
   "recon.monthDeleted": "Rekonsiliasi {{month}} dihapus.",
   "recon.deleteDayTitle": "Hapus rekonsiliasi {{day}}?",
@@ -5444,6 +5449,8 @@ export const id: Record<string, string> = {
   "task.need.verifyDp": "Perlu verifikasi DP",
   "transactions.deleteDp":
     "Sebagian penjualan ini dibayar dengan DP reservasi.",
+  "transactions.deleteFrozen":
+    "Pembayarannya ada di hari yang sudah direkonsiliasi dan dibekukan. Owner bisa membuka kembali hari itu di Rekonsiliasi.",
   // Reservation requests the bot files from a chat (2026-10-27).
   "nav.reservationRequests": "{{count}} permintaan reservasi menunggu",
   "qc.neverServiced": "Belum pernah servis / dibongkar",

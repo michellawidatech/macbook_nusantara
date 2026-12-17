@@ -174,7 +174,7 @@ const DETAILS_BUTTON_WIDTH = 88;
 const sourcesOf = (d: MockDb) => ({
   events: d.events,
   expenses: d.expenses,
-  settings: d.settings,
+  settings: d,
 });
 
 export function ServicePage() {
@@ -1161,7 +1161,7 @@ export function ServicePage() {
               },
             )}
           </Typography.Paragraph>
-          {deleting && instantClosed(deleting.rec.openedAt, db.settings) && (
+          {deleting && instantClosed(deleting.rec.openedAt, db) && (
             <Typography.Text type="danger">
               {t(
                 "service.visitInClosedBook",

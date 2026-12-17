@@ -359,7 +359,7 @@ export function ReturnHistoryTable() {
       recs,
       sales,
       units: new Map(db.units.map((u) => [u.serial, u])),
-      settings: db.settings,
+      settings: db,
       countedCodes: r.moveIds,
     });
   };
