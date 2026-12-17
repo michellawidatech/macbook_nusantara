@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FrozenDayError, getDb, mutate } from "../src/mock/store.js";
 import type { Expense, Reconciliation } from "../src/mock/seed.js";
 
+vi.setConfig({ testTimeout: 90_000 });
+
 let role: "SUPERADMIN" | "ADMIN" = "ADMIN";
 vi.mock("../src/lib/session.js", async (original) => ({
   ...(await original<typeof import("../src/lib/session.js")>()),
@@ -154,21 +156,20 @@ describe("the Daily log", () => {
     renderPage();
     const row = rowOf();
     expect(within(row).getAllByText("Frozen").length).toBeGreaterThan(0);
-    expect(
-      within(row).queryByRole("button", { name: /Reopen/ }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(row).queryByRole("button", { name: /Delete/ }),
-    ).not.toBeInTheDocument();
+    expect(within(row).queryByText(/Reopen/)).not.toBeInTheDocument();
+    expect(within(row).queryByText("Delete")).not.toBeInTheDocument();
   });
 
   it("lets an owner reopen it or delete it", () => {
     role = "SUPERADMIN";
     renderPage();
     const row = rowOf();
+    // By text, not by role: a role query over this table takes seconds.
     expect(
-      within(row).getByRole("button", { name: /Reopen Bank/ }),
-    ).toBeInTheDocument();
-    expect(within(row).getByRole("button", { name: /Delete/ })).toBeEnabled();
+      within(row).getByText("Reopen Bank").closest("button"),
+    ).not.toBeNull();
+    expect(
+      within(row).getByText("Delete").closest("button"),
+    ).not.toBeDisabled();
   });
 });
