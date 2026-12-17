@@ -6819,6 +6819,11 @@ describe("a reconciled day is frozen (2026-12-17)", () => {
       { expenses: [typed] },
       { expenses: [{ ...typed, note: "ZZ freeze, corrected" }] },
     );
+    // Money from another bank is in neither pot the count adds up.
+    await commit(
+      { expenses: [] },
+      { expenses: [{ ...expense("exp-f-4", day), method: "TRANSFER_LUAR" }] },
+    );
     // The day after is open.
     await commit({ expenses: [] }, { expenses: [expense("exp-f-2", later)] });
 

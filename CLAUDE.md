@@ -5139,14 +5139,18 @@ Decisions that outlived those documents:
   2026-10-27's "a reconciled period that is later edited is FLAGGED, not
   refused".
   - **The rule is `frozenThrough`** (packages/domain reconFreeze.ts): the last
-    day with BOTH pots' DAILY reconciliation not `OPEN`, before any `OPEN`
-    one. Gaps behind it are frozen too; a day saved with a difference, or
+    day BEFORE TODAY with both pots' DAILY reconciliation not `OPEN`, and
+    before any `OPEN` one. Today never freezes — the count is taken at
+    closing, and a sale rung up after it must still go in (the day then reads
+    ✗). Gaps behind it are frozen too; a day saved with a difference, or
     reopened, keeps itself and every later day open. Months decide nothing.
-  - **Frozen = a SETTLED money movement dated that day** (sale payment or
-    refund, typed income/expense, supplier payment, deposit, an old-debt
-    payment, a marketplace deduction on a payout that landed then) cannot be
-    added, changed or removed. Pending and owed money, and anything that is not
-    money, stay editable.
+  - **Frozen = a SETTLED BANK or CASH movement dated that day** (sale payment
+    or refund, typed income/expense, supplier payment, deposit, an old-debt
+    payment, a deduction on a payout that landed in the bank) cannot be added,
+    changed or removed. Pending and owed money, the Shopee seller balance, a
+    marketplace part, another bank's transfer, a trade-in, and anything that is
+    not money stay editable — a Shopee payout recorded today for last week
+    still goes in.
   - Three layers: the old book-close doors read it again (`lib/bookClose.ts`
     — pass `db`, not `db.settings`); `mutate` refuses any other change via
     `frozenViolation` (lib/reconFreeze.ts, comparing `cashflowRows`) and

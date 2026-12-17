@@ -87,6 +87,13 @@ describe("the store refuses a frozen day's money", () => {
     expect(getDb().expenses.some((e) => e.id === "exp-fz-1")).toBe(false);
   });
 
+  it("takes money that is in neither the drawer nor the bank", () => {
+    mutate((d) => {
+      d.expenses.push({ ...expense("exp-fz-3", DAY), method: "TRANSFER_LUAR" });
+    });
+    expect(getDb().expenses.some((e) => e.id === "exp-fz-3")).toBe(true);
+  });
+
   it("takes words, and the next day's money", () => {
     mutate((d) => {
       d.expenses.find((e) => e.id === "exp-fz-0")!.note = "ZZ freeze, typo";

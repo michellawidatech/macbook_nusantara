@@ -8,7 +8,8 @@
  * so a stale tab or another till cannot get round it. It runs after the
  * conflict check, so each row's `base` is what the database holds.
  *
- * What is frozen is a SETTLED movement dated on or before the last frozen day
+ * What is frozen is a SETTLED BANK or CASH movement dated on or before the
+ * last frozen day
  * (`frozenThrough`, packages/domain): a sale's payment or refund, a typed
  * income or expense, a supplier payment or deposit, a payment on a debt from
  * before the app, and what a marketplace kept of a payout that landed then.
@@ -39,6 +40,31 @@ type Obj = Record<string, unknown>;
 
 const str = (v: unknown): string =>
   v === undefined || v === null ? "" : String(v);
+
+/**
+ * The methods whose money is in the drawer or the bank — what the daily count
+ * adds up (apps/web `accountOfMethod`). A marketplace part (`channel`), money
+ * out of the balance (`inBalance: false`), another bank's transfer, a
+ * trade-in, a supplier credit or the Shopee seller balance is in neither, so
+ * it is not frozen: a Shopee payout recorded today for last week still goes in.
+ */
+const POT_METHODS = new Set([
+  "TUNAI",
+  "COD",
+  "TRANSFER",
+  "KARTU_KREDIT",
+  "QRIS",
+  "DEBIT",
+  "MARKETPLACE",
+]);
+
+const inPot = (m: Obj): boolean =>
+  m["inBalance"] !== false &&
+  (m["channel"] === undefined || m["channel"] === null) &&
+  POT_METHODS.has(str(m["method"]));
+
+const settled = (m: Obj) =>
+  (m["state"] === undefined || m["state"] === "SETTLED") && inPot(m);
 
 /** What a movement IS, for comparing two versions of it. */
 const print = (m: Obj | undefined, day: unknown): string =>
@@ -79,7 +105,7 @@ function changedFrozen(
   after: readonly Obj[] | undefined,
   through: string,
   dayOf: (m: Obj) => unknown = (m) => m["at"],
-  counts: (m: Obj) => boolean = () => true,
+  counts: (m: Obj) => boolean = inPot,
 ): string | undefined {
   const b = new Map((before ?? []).map((m) => [str(m["id"]), m]));
   const a = new Map((after ?? []).map((m) => [str(m["id"]), m]));
@@ -103,9 +129,6 @@ const asList = (row: unknown, field: string): Obj[] | undefined => {
   const v = (row as Obj | undefined)?.[field];
   return Array.isArray(v) ? (v as Obj[]) : undefined;
 };
-
-const settled = (m: Obj) =>
-  m["state"] === undefined || m["state"] === "SETTLED";
 
 /** Refuse a commit that would move a frozen day's money. */
 export async function assertNotFrozen(
@@ -201,12 +224,24 @@ export async function assertNotFrozen(
           if (same || row === undefined) break;
           const pay = await tx.payment.findUnique({
             where: { id: str(row["paymentId"]) },
-            select: { paidAt: true, status: true, voidedAt: true },
+            select: {
+              paidAt: true,
+              status: true,
+              voidedAt: true,
+              channel: true,
+              inBalance: true,
+              method: { select: { code: true } },
+            },
           });
           if (
             pay?.paidAt &&
             pay.status === "LUNAS" &&
             pay.voidedAt === null &&
+            inPot({
+              method: pay.method.code,
+              channel: pay.channel,
+              inBalance: pay.inBalance,
+            }) &&
             isFrozenDay(pay.paidAt.toISOString(), through)
           )
             day = jakartaDateOf(pay.paidAt);
