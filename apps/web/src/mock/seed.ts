@@ -1025,26 +1025,16 @@ export interface ReturnRec {
    * writes such an income; the server's projection is the truth.
    */
   refundReceived?: number;
-  /**
-   * The unit's grade BEFORE this return recorded it — snapshotted at write
-   * time so the history can show "A → B" without inferring "before" from the
-   * timeline (owner ask 2026-09-21).
+  /*
+   * ⚠️ No `beforeGrade`, `afterGrade` or `adjustment` (removed 2026-12-17).
+   * They were written here from 2026-09-21 and the store contract
+   * (`packages/store` `unitReturn`, a strict object) never had them, so every
+   * customer return was refused in the browser before it reached the server
+   * ("Not saved — Unrecognized keys") while the form said it was recorded.
+   * The grade a return found is in its `RETUR_PELANGGAN` note
+   * (`lib/returnUndo.ts` `returnNote` / `gradeBeforeReturn`); the money is on
+   * the sale.
    */
-  beforeGrade?: string;
-  /**
-   * The unit's grade AS RECORDED by this return. Undefined means the return
-   * did not overwrite it; the unit's current grade is still the before-value.
-   */
-  afterGrade?: string;
-  /**
-   * Money received AFTER the refund — positive when the customer paid extra
-   * on a dearer exchange, negative when the shop handed money back on a
-   * plain return or a cheaper exchange, zero on an even swap. Set on the
-   * FIRST unit's ReturnRec of a press, so the history's row does not double
-   * it. Mock-only; the schema holds `refund` on `Order` and this is the
-   * portion attributable to this document.
-   */
-  adjustment?: number;
 }
 /**
  * One machine inside a reservation. Mirrors `ReservationItem`.

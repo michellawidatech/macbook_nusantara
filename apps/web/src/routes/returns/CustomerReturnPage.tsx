@@ -150,6 +150,7 @@ import {
   splitByWeight,
   type ReturnSaleInput,
 } from "../../lib/returns.js";
+import { returnNote } from "../../lib/returnUndo.js";
 import {
   useDb,
   mutate,
@@ -1199,45 +1200,33 @@ export function CustomerReturnPanel({
 
       // One return per unit, each waiting for the unit — unchanged.
       d.returns.unshift(
-        ...unitBacks.map((b, i): ReturnRec => {
-          const currentGrade = d.units.find(
-            (u) => u.serial === b.serial,
-          )?.grade;
-          const chosenGrade = picks[b.serial]?.grade;
-          const afterGrade =
-            chosenGrade === null || chosenGrade === undefined
-              ? undefined
-              : chosenGrade;
-          return {
-            id: nextId("r"),
-            code: codeOf.get(b)!,
-            kind: "CUSTOMER",
-            serial: b.serial,
-            reason: reason!,
-            reasonDetail: needsDetail ? reasonDetail.trim() : undefined,
-            date: day,
-            // ARRIVED at once (owner ask 2026-09-23): *"auto record it, no
-            // need to add additional to receive it."* The form already asks
-            // the condition per unit, which was the only thing the receive
-            // step added.
-            status: "ARRIVED",
-            ...(firstReplacement === undefined
-              ? {}
-              : { exchangeSerial: firstReplacement }),
-            ...(i === 0 && plan.topUp > 0 ? { fee: plan.topUp } : {}),
-            // Grade snapshot (owner ask 2026-09-21): the "before" is what the
-            // unit was graded before this row wrote its `afterGrade`; the
-            // "after" is what was chosen on the form, or absent if unchanged.
-            ...(currentGrade === undefined
-              ? {}
-              : { beforeGrade: currentGrade }),
-            ...(afterGrade === undefined ? {} : { afterGrade }),
-            // Signed adjustment recorded on the FIRST unit only, so a return
-            // with three units back does not add its refund up three times.
-            ...(i === 0 && plan.topUp > 0 ? { adjustment: plan.topUp } : {}),
-            ...(i === 0 && plan.refund > 0 ? { adjustment: -plan.refund } : {}),
-          };
-        }),
+        ...unitBacks.map((b, i): ReturnRec => ({
+          id: nextId("r"),
+          code: codeOf.get(b)!,
+          kind: "CUSTOMER",
+          serial: b.serial,
+          reason: reason!,
+          reasonDetail: needsDetail ? reasonDetail.trim() : undefined,
+          date: day,
+          // ARRIVED at once (owner ask 2026-09-23): *"auto record it, no
+          // need to add additional to receive it."* The form already asks
+          // the condition per unit, which was the only thing the receive
+          // step added.
+          status: "ARRIVED",
+          ...(firstReplacement === undefined
+            ? {}
+            : { exchangeSerial: firstReplacement }),
+          ...(i === 0 && plan.topUp > 0 ? { fee: plan.topUp } : {}),
+          /*
+           * ⚠️ Only the store contract's fields (`packages/store`
+           * `unitReturn`, a STRICT object). The grade snapshot and the
+           * signed money written here from 2026-09-21 had no column, and
+           * every return was refused in the browser — "Not saved —
+           * Unrecognized keys" — behind a toast saying it was recorded
+           * (2026-12-17). The grade the return found is in the
+           * RETUR_PELANGGAN note below; the money is on the sale.
+           */
+        })),
       );
 
       /*
@@ -1255,14 +1244,20 @@ export function CustomerReturnPanel({
           chosen === null || chosen === undefined
             ? gradeForCondition("SECOND", u?.grade)
             : chosen;
+        const was = u?.grade;
         if (u) u.grade = grade as typeof u.grade;
         appendEvent(d, b.serial, {
           type: "RETUR_PELANGGAN",
           toStatus: "TERSEDIA",
           toLocationId: intoWarehouse,
-          note: [why, `restocked on arrival (${codeOf.get(b)!})`]
-            .filter(Boolean)
-            .join(" — "),
+          // Says the grade it went out at when this changes it, which is what
+          // an undo puts back (`gradeBeforeReturn`).
+          note: returnNote({
+            why,
+            code: codeOf.get(b)!,
+            before: was,
+            after: grade,
+          }),
           refCode: codeOf.get(b)!,
         });
       }

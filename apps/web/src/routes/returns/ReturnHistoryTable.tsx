@@ -57,6 +57,8 @@ import {
   applyReturnEdit,
   canUndoReturn,
   enteredPayments,
+  gradeBeforeReturn,
+  unitStillAsReturned,
   type UndoCheck,
 } from "../../lib/returnUndo.js";
 import { billAfterReturns, withOwed } from "../../lib/salePayments.js";
@@ -244,9 +246,7 @@ export function ReturnHistoryTable() {
           key: r.id,
           product: skuName(unit?.skuId),
           serial: r.serial,
-          ...((r.afterGrade ?? unit?.grade)
-            ? { grade: r.afterGrade ?? unit?.grade }
-            : {}),
+          ...(unit?.grade ? { grade: unit.grade } : {}),
         });
         continue;
       }
@@ -433,16 +433,20 @@ export function ReturnHistoryTable() {
           const grade = v.grades?.[was.serial];
           // The unit follows the correction only while it still says what
           // this return recorded — a later regrade is somebody else's answer.
-          if (grade !== undefined && grade !== was.afterGrade) {
-            const u = d.units.find((x) => x.serial === was.serial);
-            if (u && u.grade === was.afterGrade) {
-              u.grade = grade as typeof u.grade;
-              appendEvent(d, was.serial, {
-                type: "KOREKSI",
-                refCode: was.code,
-                note: `Return condition corrected ${was.afterGrade ?? "?"} → ${grade}`,
-              });
-            }
+          const u = d.units.find((x) => x.serial === was.serial);
+          if (
+            grade !== undefined &&
+            u !== undefined &&
+            grade !== u.grade &&
+            unitStillAsReturned(d.events, was.serial, was.code)
+          ) {
+            const before = u.grade;
+            u.grade = grade as typeof u.grade;
+            appendEvent(d, was.serial, {
+              type: "KOREKSI",
+              refCode: was.code,
+              note: `Return condition corrected ${before ?? "?"} → ${grade}`,
+            });
           }
         }
         // A counted line has no ReturnRec; its move carries the note.
@@ -479,9 +483,10 @@ export function ReturnHistoryTable() {
         if (u === undefined) continue;
         if (rec.kind === "CUSTOMER") {
           // Back out to the customer it was sold to, at the grade it went out
-          // at. `beforeGrade` is the snapshot the return took for exactly
-          // this; without one the current grade is the best that is known.
-          if (rec.beforeGrade) u.grade = rec.beforeGrade as typeof u.grade;
+          // at — the return's own ledger row says so when it changed it
+          // (`gradeBeforeReturn`); otherwise the current grade IS that one.
+          const wentOutAt = gradeBeforeReturn(d.events, rec.serial, rec.code);
+          if (wentOutAt) u.grade = wentOutAt as typeof u.grade;
           appendEvent(d, rec.serial, {
             type: "KOREKSI",
             toStatus: "TERJUAL",
