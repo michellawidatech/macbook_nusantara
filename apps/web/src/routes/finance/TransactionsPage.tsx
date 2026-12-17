@@ -332,6 +332,11 @@ export function TransactionsPage() {
           "transactions.deleteDp",
           "A reservation's DP paid part of this sale.",
         );
+      case "FROZEN":
+        return t(
+          "transactions.deleteFrozen",
+          "Its payment is on a reconciled day, which is frozen. An owner can reopen the day in Reconciliation.",
+        );
       default:
         return undefined;
     }

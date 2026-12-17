@@ -37,6 +37,7 @@ import {
   Popconfirm,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
   Upload,
   theme,
@@ -46,6 +47,7 @@ import {
   CheckSquareOutlined,
   CloseOutlined,
   DeleteOutlined,
+  LockOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
@@ -84,6 +86,8 @@ import {
 } from "../../lib/reconciliation.js";
 import type { Reconciliation } from "../../mock/seed.js";
 import { currentStaffName, mutate, nextId, useDb } from "../../mock/store.js";
+import { frozenDay } from "../../lib/bookClose.js";
+import { isSuperadmin, useSession } from "../../lib/session.js";
 import { COLUMN, SPACE } from "../../theme/tokens";
 import type { TFunction } from "../../i18n/translate.js";
 import {
@@ -172,6 +176,14 @@ export function ReconciliationPage() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const db = useDb();
+  /*
+   * Reconciled days are frozen (2026-12-17): only an owner reopens one, or
+   * deletes its reconciliation — either un-freezes it. Staff see the lock.
+   */
+  const isOwner = isSuperadmin(useSession().data);
+  const frozenThrough = frozenDay(db);
+  const isFrozen = (day: string) =>
+    frozenThrough !== undefined && day <= frozenThrough;
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "monthly" ? "monthly" : "daily";
   const monthOpen = params.get("month");
@@ -343,7 +355,25 @@ export function ReconciliationPage() {
             sortValue: (r: DayRow) => r.day,
             dateRange: true,
             dateValue: (r: DayRow) => `${r.day}T12:00:00`,
-            render: (v: string) => fmtDate(v),
+            render: (v: string) =>
+              isFrozen(v) ? (
+                <Flex gap={6} align="center">
+                  <span>{fmtDate(v)}</span>
+                  <Tooltip
+                    title={t(
+                      "recon.frozenTip",
+                      "Reconciled and frozen: its money cannot change. An owner can reopen it.",
+                    )}
+                  >
+                    <LockOutlined
+                      aria-label={t("recon.frozen", "Frozen")}
+                      style={{ color: token.colorTextSecondary }}
+                    />
+                  </Tooltip>
+                </Flex>
+              ) : (
+                fmtDate(v)
+              ),
           },
           {
             title: t("recon.bank", "Bank"),
@@ -370,31 +400,36 @@ export function ReconciliationPage() {
           {
             key: "actions",
             width: COLUMN.actionsPair,
-            render: (_: unknown, r: DayRow) => (
-              <Flex vertical gap={4} align="start">
-                {potButton(r.bank)}
-                {potButton(r.cash)}
-                <Popconfirm
-                  title={t(
-                    "recon.deleteDayTitle",
-                    "Delete the reconciliation of {{day}}?",
-                    { day: fmtDate(r.day) },
-                  )}
-                  description={t(
-                    "recon.deleteKeepsCorrections",
-                    "Corrections already made to transactions stay.",
-                  )}
-                  okText={t("recon.delete", "Delete")}
-                  okButtonProps={{ danger: true }}
-                  cancelText={t("common.cancel", "Cancel")}
-                  onConfirm={() => deleteDay(r)}
-                >
-                  <Button size="small" danger icon={<DeleteOutlined />}>
-                    {t("recon.delete", "Delete")}
-                  </Button>
-                </Popconfirm>
-              </Flex>
-            ),
+            render: (_: unknown, r: DayRow) =>
+              isFrozen(r.day) && !isOwner ? (
+                <Typography.Text type="secondary">
+                  {t("recon.frozen", "Frozen")}
+                </Typography.Text>
+              ) : (
+                <Flex vertical gap={4} align="start">
+                  {potButton(r.bank)}
+                  {potButton(r.cash)}
+                  <Popconfirm
+                    title={t(
+                      "recon.deleteDayTitle",
+                      "Delete the reconciliation of {{day}}?",
+                      { day: fmtDate(r.day) },
+                    )}
+                    description={t(
+                      "recon.deleteKeepsCorrections",
+                      "Corrections already made to transactions stay.",
+                    )}
+                    okText={t("recon.delete", "Delete")}
+                    okButtonProps={{ danger: true }}
+                    cancelText={t("common.cancel", "Cancel")}
+                    onConfirm={() => deleteDay(r)}
+                  >
+                    <Button size="small" danger icon={<DeleteOutlined />}>
+                      {t("recon.delete", "Delete")}
+                    </Button>
+                  </Popconfirm>
+                </Flex>
+              ),
           },
         ]}
       />

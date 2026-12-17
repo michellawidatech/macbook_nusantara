@@ -63,6 +63,15 @@ import {
 import { purgePlaceholderUnits } from "../lib/inboundQc.js";
 import { ApiOfflineError, ApiRequestError, api } from "../lib/api.js";
 import { fmtNone } from "../lib/format.js";
+import { FROZEN_PREFIX, frozenViolation } from "../lib/reconFreeze.js";
+
+/** A change to a reconciled — frozen — day's money (`lib/reconFreeze.ts`). */
+export class FrozenDayError extends Error {
+  constructor(readonly day: string) {
+    super(`${day} is reconciled and frozen.`);
+    this.name = "FrozenDayError";
+  }
+}
 
 // Pages keep references to rows they read and occasionally compare them after
 // a write; a frozen object would throw where a plain one never did.
@@ -309,6 +318,17 @@ export function mutate(fn: (draft: MockDb) => void): Promise<boolean> {
     fn(draft as MockDb);
   });
   if (after === before) return Promise.resolve(true);
+  /*
+   * A reconciled day is frozen (2026-12-17, `lib/reconFreeze.ts`): a change
+   * that would move its money is refused here, whichever screen made it —
+   * said in a toast, and thrown so the caller stops before it reports
+   * success or closes its dialog.
+   */
+  const frozen = frozenViolation(before, after);
+  if (frozen !== undefined) {
+    for (const l of errorListeners) l(`${FROZEN_PREFIX}${frozen}`);
+    throw new FrozenDayError(frozen);
+  }
   db = after;
   if (!remote) {
     notify();

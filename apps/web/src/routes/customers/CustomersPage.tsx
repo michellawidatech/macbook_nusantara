@@ -508,7 +508,7 @@ export function CustomersPage() {
 
       <PaymentsModal
         open={paying !== null}
-        locked={isSaleLocked(paying ?? undefined, db.settings)}
+        locked={isSaleLocked(paying ?? undefined, db)}
         orderId={paying?.id ?? ""}
         code={paying?.code ?? ""}
         total={paying ? billAfterReturns(paying) : 0}

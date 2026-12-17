@@ -27,6 +27,8 @@ import {
   setStoreStaff,
   useStoreStatus,
 } from "../mock/store.js";
+import { fmtDate } from "../lib/format.js";
+import { FROZEN_PREFIX } from "../lib/reconFreeze.js";
 
 export function StoreGate({
   staffName,
@@ -62,6 +64,16 @@ export function StoreGate({
   useEffect(
     () =>
       onStoreError((reason) => {
+        if (reason.startsWith(FROZEN_PREFIX)) {
+          message.error(
+            t(
+              "store.frozenDay",
+              "Not saved — {{day}} is reconciled and frozen. Ask an owner to reopen the day in Reconciliation.",
+              { day: fmtDate(reason.slice(FROZEN_PREFIX.length)) },
+            ),
+          );
+          return;
+        }
         message.error(
           t("store.notSaved", "Not saved — {{reason}}", { reason }),
         );

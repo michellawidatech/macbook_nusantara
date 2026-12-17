@@ -398,10 +398,17 @@ describe("planVisitDeletion", () => {
   });
 });
 
-describe("the closed book, by day — retired 2026-10-27", () => {
-  it("closes no day, even one inside a book closed before the retirement", () => {
-    const settings = { booksClosedAt: "2026-10-31T16:59:59.999Z" };
-    expect(dayClosed("2026-10-15", settings)).toBe(false);
+describe("a frozen day (2026-12-17)", () => {
+  it("is closed through the last reconciled day, and not after it", () => {
+    const settings = {
+      reconciliations: (["BANK", "CASH"] as const).map((pot) => ({
+        kind: "DAILY",
+        pot,
+        periodStart: "2026-10-31",
+        status: "MATCHED",
+      })),
+    };
+    expect(dayClosed("2026-10-15", settings)).toBe(true);
     expect(dayClosed("2026-11-01", settings)).toBe(false);
     expect(dayClosed("2026-10-15", {})).toBe(false);
   });

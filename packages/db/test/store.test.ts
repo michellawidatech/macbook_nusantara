@@ -38,6 +38,7 @@ import {
   truncateAll,
 } from "../src/index.js";
 import { ADAPTERS } from "../src/store/adapters/index.js";
+import { jakartaDateOf } from "@nusantara/domain";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -6734,4 +6735,140 @@ describe("a unit's value written down, as nusantara_app (2026-11-24)", () => {
       }),
     ).rejects.toThrow(/terkunci/);
   }, 180_000);
+});
+
+describe("a reconciled day is frozen (2026-12-17)", () => {
+  const read = async (): Promise<Record<string, Row[]>> =>
+    decodeStore(
+      (await snapshotStore(db, { staffId: ACTOR, store: "main" })).db,
+    ) as unknown as Record<string, Row[]>;
+  const commitAs = (
+    staffId: string,
+    before: Partial<StoreShape>,
+    after: Partial<StoreShape>,
+  ) =>
+    commitStore(db, {
+      staffId,
+      store: "main",
+      changes: encodeChangeset(
+        diffStore(before as StoreShape, after as StoreShape),
+      ),
+    });
+  const commit = (before: Partial<StoreShape>, after: Partial<StoreShape>) =>
+    commitAs(ACTOR, before, after);
+  const pots = (day: string, status = "MATCHED"): Row[] =>
+    (["BANK", "CASH"] as const).map((pot) => ({
+      id: `rc-freeze-${pot}`,
+      kind: "DAILY",
+      pot,
+      periodStart: day,
+      periodEnd: day,
+      posBalance: 0,
+      actualBalance: 0,
+      status,
+      staff: "Store Test",
+      createdAt: `${day}T10:00:00.000Z`,
+      updatedAt: `${day}T10:00:00.000Z`,
+      edits: [],
+      asides: [],
+    }));
+  const expense = (id: string, date: string, amount = 50_000): Row => ({
+    id,
+    kind: "OPERATIONAL",
+    amount,
+    date,
+    method: "TRANSFER",
+    note: "ZZ freeze",
+  });
+
+  it("refuses money on a frozen day, takes it on the next, and lets only an owner reopen", async () => {
+    await loadDemo();
+    const snap = await read();
+    // A day before today: today itself never freezes.
+    const today = jakartaDateOf(new Date());
+    const past = (p: Row) =>
+      p["state"] === "SETTLED" && jakartaDateOf(p["at"] as string) < today;
+    const sale = snap["orders"]!.find((o) =>
+      ((o["payments"] as Row[] | undefined) ?? []).some(past),
+    )!;
+    const pay = (sale["payments"] as Row[]).find(past)!;
+    const day = jakartaDateOf(pay["at"] as string);
+    const next = new Date(`${day}T00:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    const later = next.toISOString().slice(0, 10);
+
+    // Nothing frozen yet: an expense on that day goes in.
+    await commit({ expenses: [] }, { expenses: [expense("exp-f-0", day)] });
+    // Both pots reconciled: the day freezes.
+    await commit({ reconciliations: [] }, { reconciliations: pots(day) });
+
+    await expect(
+      commit({ expenses: [] }, { expenses: [expense("exp-f-1", day)] }),
+    ).rejects.toThrow(/dibekukan/);
+    const typed = (await read())["expenses"]!.find(
+      (e) => e["id"] === "exp-f-0",
+    )!;
+    await expect(
+      commit({ expenses: [typed] }, { expenses: [{ ...typed, amount: 1 }] }),
+    ).rejects.toThrow(/dibekukan/);
+    await expect(
+      commit({ expenses: [typed] }, { expenses: [{ ...typed, date: later }] }),
+    ).rejects.toThrow(/dibekukan/);
+    // A note is not money.
+    await commit(
+      { expenses: [typed] },
+      { expenses: [{ ...typed, note: "ZZ freeze, corrected" }] },
+    );
+    // The day after is open.
+    await commit({ expenses: [] }, { expenses: [expense("exp-f-2", later)] });
+
+    // A sale's settled payment on that day: its amount is frozen.
+    const order = (await read())["orders"]!.find(
+      (o) => o["id"] === sale["id"],
+    )!;
+    await expect(
+      commit(
+        { orders: [order] },
+        {
+          orders: [
+            {
+              ...order,
+              payments: (order["payments"] as Row[]).map((p) =>
+                p["id"] === pay["id"]
+                  ? { ...p, amount: (p["amount"] as number) - 1 }
+                  : p,
+              ),
+            },
+          ],
+        },
+      ),
+    ).rejects.toThrow(/dibekukan/);
+
+    // Staff cannot reopen it; an owner can, and the day thaws.
+    await db.staffStore.create({
+      data: {
+        staffId: "staff_store_0",
+        store: "main",
+        role: "ADMIN",
+        canApprove: false,
+        canViewFinance: true,
+      },
+    });
+    const recs = (await read())["reconciliations"]!.filter((r) =>
+      (r["id"] as string).startsWith("rc-freeze-"),
+    );
+    const bank = recs.find((r) => r["pot"] === "BANK")!;
+    await expect(
+      commitAs(
+        "staff_store_0",
+        { reconciliations: [bank] },
+        { reconciliations: [{ ...bank, status: "OPEN" }] },
+      ),
+    ).rejects.toThrow(/hanya owner/);
+    await commit(
+      { reconciliations: [bank] },
+      { reconciliations: [{ ...bank, status: "OPEN" }] },
+    );
+    await commit({ expenses: [] }, { expenses: [expense("exp-f-3", day)] });
+  });
 });

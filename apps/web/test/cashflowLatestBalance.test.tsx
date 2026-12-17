@@ -202,7 +202,7 @@ describe("deleting an adjustment", () => {
     expect(
       screen.getByRole("button", { name: "Delete ZZ ISI BENSIN" }),
     ).toBeEnabled();
-    expect(adjustmentDeletionBlock(DAY, getDb().settings)).toBeUndefined();
+    expect(adjustmentDeletionBlock(DAY, getDb())).toBeUndefined();
   });
 
   it("takes both halves of a cash ↔ bank move, and only those", () => {

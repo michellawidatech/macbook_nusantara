@@ -242,6 +242,7 @@ type EditDb = Pick<
   | "incomes"
   | "customers"
   | "settings"
+  | "reconciliations"
 >;
 
 /** Why `source` cannot be set to `amount`; undefined when it can. */
@@ -251,7 +252,7 @@ export function editBlock(
   amount?: number,
 ): EditBlock | undefined {
   if (amount !== undefined && !(amount > 0)) return "NOT_POSITIVE";
-  const closed = (at: string | undefined) => isBookClosed(at, db.settings);
+  const closed = (at: string | undefined) => isBookClosed(at, db);
   const dayClosed = (day: string) =>
     closed(dayjs(day).startOf("day").toISOString());
   switch (source.kind) {
@@ -259,7 +260,7 @@ export function editBlock(
     case "refund": {
       const o = db.orders.find((x) => x.id === source.orderId);
       if (o === undefined) return "NOT_FOUND";
-      if (isSaleLocked(o, db.settings)) return "SALE_LOCKED";
+      if (isSaleLocked(o, db)) return "SALE_LOCKED";
       if (source.kind === "salePayment") {
         if (!paymentsOf(o).some((p) => p.id === source.paymentId))
           return "NOT_FOUND";

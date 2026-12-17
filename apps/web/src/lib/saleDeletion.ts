@@ -28,9 +28,9 @@
  * - `LINKED_MONEY` — an Income & Expense line names it. (A marketplace payout
  *   no longer refuses it, 2026-10-22 — everything is recoverable.)
  *
- * A closed month refused it too, until the book close was retired on
- * 2026-10-27 (`lib/bookClose.ts`): reconciliation flags an edited period
- * instead.
+ * - `FROZEN` — money it took landed on a reconciled, frozen day
+ *   (2026-12-17, `lib/bookClose.ts`): deleting it would change a balance
+ *   somebody has already counted. An owner reopens the day first.
  *
  * Pure apart from `deleteSale`, which is a mutation body for `mutate`.
  * `test/saleDeletion.test.ts` is the spec.
@@ -38,18 +38,31 @@
 import type { MockDb, Order } from "../mock/seed.js";
 import { newestRowOwnedByDocument } from "@nusantara/domain";
 import { reprojectHolds } from "./reservations.js";
+import { isBookClosed } from "./bookClose.js";
 
 export type SaleDeletionBlock =
-  "RETURNED" | "TRADE_IN" | "UNIT_MOVED" | "LINKED_MONEY" | "DP";
+  "RETURNED" | "TRADE_IN" | "UNIT_MOVED" | "LINKED_MONEY" | "DP" | "FROZEN";
 
 /** Why `order` cannot be deleted, or undefined when it can. */
 export function saleDeletionBlock(
   db: Pick<
     MockDb,
-    "events" | "returns" | "settlements" | "expenses" | "incomes" | "stockMoves"
+    | "events"
+    | "returns"
+    | "settlements"
+    | "expenses"
+    | "incomes"
+    | "stockMoves"
+    | "reconciliations"
   >,
   order: Order,
 ): SaleDeletionBlock | undefined {
+  if (
+    (order.payments ?? []).some(
+      (p) => p.state === "SETTLED" && isBookClosed(p.at, db),
+    )
+  )
+    return "FROZEN";
   const serials = new Set(order.serials);
   if (
     (order.adjustments?.length ?? 0) > 0 ||
