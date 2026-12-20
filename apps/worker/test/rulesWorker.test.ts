@@ -165,6 +165,8 @@ async function turn(id: string, text: string, step: number): Promise<string> {
     },
   });
   const result = await draftPass({
+    // A long scripted conversation: past the 2026-12-20 three-reply limit.
+    replyLimit: 99,
     db: agent,
     logger,
     anthropic: {},
@@ -533,6 +535,8 @@ describe("the owner's asks of 2026-11-16, through the worker", () => {
       },
     });
     await draftPass({
+      // A long scripted conversation: past the 2026-12-20 three-reply limit.
+      replyLimit: 99,
       db: agent,
       logger,
       anthropic: {},
@@ -687,6 +691,8 @@ describe("the tester's chat at night, through the worker (owner, 2026-11-16)", (
       },
     });
     await draftPass({
+      // A long scripted conversation: past the 2026-12-20 three-reply limit.
+      replyLimit: 99,
       db: agent,
       logger,
       anthropic: {},

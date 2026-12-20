@@ -30,6 +30,8 @@ export type WaitReason =
   | { kind: "handed_over"; topic: string | null }
   /** The bot could not answer (the model failed, a turn timed out, the watchdog). */
   | { kind: "bot_failed" }
+  /** The bot used its replies for this conversation (2026-12-20). */
+  | { kind: "bot_limit" }
   /** Staff switched the bot off for this chat. */
   | { kind: "bot_off" }
   /** A colleague typed a reply a few minutes ago; the bot is holding off. */
@@ -64,6 +66,7 @@ export function waitReason(
 ): WaitReason | null {
   if (m.direction !== "IN") return null;
   if (m.status === "PERLU_STAF") {
+    if (m.handoff?.forcedBy === "limit") return { kind: "bot_limit" };
     return m.handoff?.forcedBy && BOT_GAVE_UP.has(m.handoff.forcedBy)
       ? { kind: "bot_failed" }
       : { kind: "handed_over", topic: m.handoff?.topic ?? null };

@@ -5162,6 +5162,34 @@ Decisions that outlived those documents:
   - ⚠️ A monthly statement's corrections (Accept a TYPO / DEDUCTION) on days
     already frozen by the daily count are refused like any other edit — reopen
     the day first.
+- **Three bot replies, then a person; ten minutes, then Ko Ersen —
+  2026-12-20.** *"The chatbot will need to answer for the first 2-3 chat …
+  then escalate to staff. If the staff have not answer in 10 minutes, then it
+  will escalate to Ko Ersen (+62 813-9999-6795)."* Built without further
+  questions (owner: just build it).
+  - **`BOT_REPLY_LIMIT` (3) bot turns per conversation** — a conversation is
+    the last 24 h after the thread's reset point (`/new`, Clear chat), so a
+    customer back tomorrow is greeted again. A turn is one `answeredAt`
+    however many lines it answered; a colleague's reply does not count
+    (`botTurnsSince`, packages/agent replyLimit.ts). Past it the draft pass
+    (`handOverAtLimit`) calls no model: the waiting lines go PERLU_STAF with
+    `forcedBy: "limit"` and a "Perlu dibalas — bot sudah membalas 3 kali"
+    task, the customer hears `LIMIT_LINE` ONCE, later lines go over silently,
+    and the staff alert fires as for any hand-over. ⚠️ This REVERSES
+    2026-10-27's "a hand-over does not hold the thread" once the limit is
+    reached. /chat captions it "Bot has answered its 3 replies — your turn".
+    `DraftDeps.replyLimit` lets a long scripted test conversation through.
+  - **`escalatePass`** (apps/worker escalatePass.ts, every tick before the
+    send): a chat waiting on a PERSON — PERLU_STAF, or BARU with the bot off —
+    for `ESCALATE_AFTER_MS` (10 min) gets ONE WhatsApp line to
+    `ESCALATION_NUMBER` (6281399996795, `CHATBOT_ESCALATION_NUMBER` in
+    worker.env overrides) per waiting stretch (`payload.escalateFor`), looking
+    back 2 h at most. The bot and the watchdog leave that number's own chat
+    alone, like the staff alert numbers.
+  - ⚠️ On Chakra (the official API) a free-form line reaches only a number
+    that wrote to the shop in the last 24 h — Ko Ersen's alerts, like every
+    staff alert, are delivered only while he has. A Meta-approved template
+    would lift that; none exists yet.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

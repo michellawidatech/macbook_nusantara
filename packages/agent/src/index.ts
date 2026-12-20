@@ -469,3 +469,14 @@ export {
   reviewModelOf,
   type ReviewModel,
 } from "./reviewModel.js";
+export {
+  BOT_LIMIT_WINDOW_MS,
+  BOT_REPLY_LIMIT,
+  ESCALATE_AFTER_MS,
+  ESCALATE_LOOKBACK_MS,
+  ESCALATION_NUMBER,
+  LIMIT_LINE,
+  botTurnsSince,
+  escalationText,
+  limitWindowStart,
+} from "./replyLimit.js";

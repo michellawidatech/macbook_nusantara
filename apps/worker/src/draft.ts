@@ -171,6 +171,10 @@ import {
   modelErrorReason,
   staffTypedReply,
   type CallGuard,
+  BOT_REPLY_LIMIT,
+  LIMIT_LINE,
+  botTurnsSince,
+  limitWindowStart,
 } from "@nusantara/agent";
 import {
   CHATBOT_STORE,
@@ -189,13 +193,16 @@ import {
   loadTesters,
 } from "@nusantara/agent";
 
-/** Alert numbers that are not testers: the bot leaves those chats alone. */
-async function alertOnlyNumbers(db: PrismaClient): Promise<string[]> {
+/**
+ * Alert numbers that are not testers — the staff list and the owner's
+ * escalation number (2026-12-20): the bot leaves those chats alone.
+ */
+export async function alertOnlyNumbers(db: PrismaClient): Promise<string[]> {
   const [alerts, testers] = await Promise.all([
     loadNotifyNumbers(db),
     loadTesters(db),
   ]);
-  return alerts.filter((n) => !testers.includes(n));
+  return [...alerts, escalationNumber()].filter((n) => !testers.includes(n));
 }
 import {
   queueStaffAlerts,
@@ -203,6 +210,7 @@ import {
   upsertChatAction,
 } from "./actions.js";
 import { resetPass } from "./reset.js";
+import { escalationNumber } from "./escalatePass.js";
 import { claimThread, inPool, leaseHolder, releaseThread } from "./lease.js";
 
 /** The visits the chatbot reads are Gading Serpong's (2026-12-04). */
@@ -215,6 +223,11 @@ const GS = { storeId: CHATBOT_STORE } as const;
 export const SAME_PHOTOS_LINE = "Ini sama kayak yang aku kirim di atas ya kak";
 
 export interface DraftDeps {
+  /**
+   * Bot replies per conversation before staff take over (2026-12-20).
+   * Defaults to `BOT_REPLY_LIMIT`; a test of a long conversation raises it.
+   */
+  readonly replyLimit?: number;
   readonly db: PrismaClient;
   readonly logger: Logger;
   readonly anthropic: AnthropicEnv;
@@ -928,6 +941,22 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
       if (failed >= MAX_DRAFT_FAILURES) {
         failures.delete(from);
         await giveUp(from, "failed", { failures: failed });
+        return;
+      }
+      // The bot's replies for this conversation are used up (owner,
+      // 2026-12-20): a person takes the chat from here.
+      if (
+        await handOverAtLimit(db, from, {
+          now: now(),
+          maxBatch,
+          limit: deps.replyLimit ?? BOT_REPLY_LIMIT,
+        })
+      ) {
+        escalated += 1;
+        logger.info(
+          { evt: "worker.draft.limit", ctx: { from, limit: BOT_REPLY_LIMIT } },
+          "the bot has answered its share of this conversation — handed to staff",
+        );
         return;
       }
       // The turn's own deadline, as a backstop to the model's (guardClient):
@@ -2256,7 +2285,8 @@ async function escalate(
     | "no_reply"
     | "failed"
     | "deadline"
-    | "stale",
+    | "stale"
+    | "limit",
   /**
    * The holding line, when the customer must hear back (2026-10-27: a
    * failed turn used to hand over in silence). Queued in this transaction.
@@ -2269,7 +2299,9 @@ async function escalate(
       ? taskNote("template", TASK_REASON.windowClosed)
       : why === "nothing_to_read"
         ? taskNote("reply", TASK_REASON.noText)
-        : taskNote("reply", TASK_REASON.botFailed);
+        : why === "limit"
+          ? taskNote("reply", TASK_REASON.limit)
+          : taskNote("reply", TASK_REASON.botFailed);
   const at = new Date();
   return db.$transaction(async (tx) => {
     /** The holding line as sent, once the emoji rule has been applied. */
@@ -2392,6 +2424,49 @@ export async function holdTheLine(
     neverSilentLine(await earlierReplies(db, from, resetAt), opts.now),
   );
   return claimed > 0 ? "sent" : "nothing";
+}
+
+/**
+ * The bot answers the first `BOT_REPLY_LIMIT` messages of a conversation and
+ * no more (owner, 2026-12-20: *"only 2-3 chats, then escalate to staff"*).
+ * Past the limit the waiting lines go to a person: the first time with
+ * `LIMIT_LINE` to the customer, after that silently — the task stays open and
+ * the staff alert repeats at most once per `STAFF_ALERT_QUIET_MS`. Nothing is
+ * drafted, so no model is called. True when the thread was handed over.
+ *
+ * This reverses the 2026-10-27 "a hand-over does not hold the thread" for a
+ * conversation past its limit; below it, the bot still answers newer lines.
+ */
+export async function handOverAtLimit(
+  db: PrismaClient,
+  from: string,
+  opts: { now: Date; maxBatch?: number; limit?: number },
+): Promise<boolean> {
+  const resetAt = await resetPointFor(db, from);
+  const since = limitWindowStart(opts.now, resetAt);
+  const limit = opts.limit ?? BOT_REPLY_LIMIT;
+  if ((await botTurnsSince(db, from, since)) < limit) return false;
+  const batch = await db.waMessage.findMany({
+    where: { from, direction: "IN", status: "BARU" },
+    orderBy: [{ ts: "asc" }, { id: "asc" }],
+    take: opts.maxBatch ?? DEFAULT_MAX_BATCH,
+    select: { id: true, ts: true },
+  });
+  if (batch.length === 0) return false;
+  const ids = batch.map((m) => m.id);
+  const anchor = batch[batch.length - 1]!;
+  // Told once per conversation: a later line goes to the person quietly.
+  const told = await db.waMessage.count({
+    where: {
+      from,
+      direction: "IN",
+      ts: { gt: since },
+      entities: { path: ["handoff", "forcedBy"], equals: "limit" },
+    },
+  });
+  const say = told === 0 && isWithinWindow(anchor.ts, opts.now);
+  await escalate(db, ids, anchor.id, "limit", say ? LIMIT_LINE : undefined);
+  return true;
 }
 
 /**

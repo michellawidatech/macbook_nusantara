@@ -194,6 +194,8 @@ async function draft(
   timeoutMs?: number,
 ) {
   return draftPass({
+    // A long scripted conversation: past the 2026-12-20 three-reply limit.
+    replyLimit: 99,
     db: agent,
     logger,
     anthropic: { apiKey: "sk-ant-test" },

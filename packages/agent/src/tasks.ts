@@ -94,6 +94,8 @@ export const TASK_REASON = {
   windowClosed: "jendela 24 jam sudah tutup",
   noText: "pesan tanpa teks",
   botFailed: "bot gagal membalas, cek log worker",
+  /** The bot's replies for this conversation are used up (2026-12-20). */
+  limit: "bot sudah membalas 3 kali, lanjut staf",
   noPhotos: "belum ada fotonya",
   noPrice: "harga belum diisi di POS",
   confirmFailed: "konfirmasi gagal",

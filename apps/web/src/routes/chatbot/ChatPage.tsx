@@ -188,6 +188,11 @@ function waitCaption(
   switch (why?.kind) {
     case "bot_failed":
       return t("chat.wait.botFailed", "Bot couldn't reply — handed to you");
+    case "bot_limit":
+      return t(
+        "chat.wait.botLimit",
+        "Bot has answered its 3 replies — your turn",
+      );
     case "bot_off":
       return t(
         "chat.wait.botOff",

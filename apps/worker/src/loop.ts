@@ -34,6 +34,7 @@ import { memoryPass } from "./memoryPass.js";
 import { followUpPass } from "./followUp.js";
 import { watchPass } from "./watchPass.js";
 import { stalePass } from "./stale.js";
+import { escalatePass } from "./escalatePass.js";
 import { reviewTick } from "./reviewPass.js";
 import { igSendPass } from "./igSend.js";
 import { igSyncPass, igTokenState, type IgTokenState } from "./igSync.js";
@@ -217,6 +218,12 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
       }),
     { rescued: 0, withStaff: 0 },
   );
+
+  // A chat waiting on staff for ten minutes goes to the owner (2026-12-20) —
+  // before the send below, so the alert goes out this tick.
+  await pass(logger, "escalate", () => escalatePass({ db, logger }), {
+    escalated: 0,
+  });
 
   const send = await pass(logger, "send", () => sendPass(sendDeps), noSend);
 

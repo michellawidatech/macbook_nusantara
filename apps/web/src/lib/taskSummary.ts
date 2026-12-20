@@ -66,7 +66,8 @@ export type TaskReason =
   | "noPrice"
   | "confirmFailed"
   | "notAutomatic"
-  | "notTold";
+  | "notTold"
+  | "limit";
 
 /** The stored Indonesian head, back to its job. */
 const NEED_OF_HEAD: Record<string, TaskNeed> = {
@@ -118,6 +119,7 @@ const REASON_OF_TEXT: Record<string, TaskReason> = {
   "konfirmasi gagal": "confirmFailed",
   "belum bisa dibuat otomatis": "notAutomatic",
   "belum disampaikan ke pelanggan": "notTold",
+  "bot sudah membalas 3 kali, lanjut staf": "limit",
 };
 
 export function taskNeedLabel(t: TFunction, need: TaskNeed): string {
@@ -217,6 +219,11 @@ export function taskReasonLabel(t: TFunction, reason: TaskReason): string {
       return t("task.reason.notAutomatic", "could not be made automatically");
     default:
       return t("task.reason.notTold", "the customer has not been told");
+    case "limit":
+      return t(
+        "task.reason.limit",
+        "the bot has replied 3 times, staff take over",
+      );
   }
 }
 
