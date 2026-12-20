@@ -113,6 +113,7 @@ import {
   sendReply,
   setAutoReply,
   type InboxChannel,
+  type InboxConversation,
   type ReplyEvaluation,
   type SentItem,
 } from "../../lib/inboxApi.js";
@@ -256,11 +257,8 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
       colorWarning,
     },
   } = theme.useToken();
-  const [drafting, setDrafting] = useState(false);
-  const [sending, setSending] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [status, setStatus] = useState<AgentStatus | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mediaOpen, setMediaOpen] = useState(false);
   const [pictureOpen, setPictureOpen] = useState(false);
@@ -298,14 +296,6 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
     0,
     waitingCounts.count - waitingCounts.instagram,
   );
-
-  // Asked once, so "Write it for me" can say why it is off before anyone
-  // presses it.
-  useEffect(() => {
-    agentStatus()
-      .then(setStatus)
-      .catch(() => setStatus(null));
-  }, []);
 
   /**
    * Land on the chat whose request is the NEWEST one waiting for a person
@@ -375,12 +365,6 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
     };
   }, [active, activeUnread > 0]);
 
-  /* The reply being written, one per conversation, kept on this device. */
-  const [reply, setReply] = usePersistentState<string>(
-    active ? draftKey(`chat.reply.${active}`) : null,
-    "",
-    asString,
-  );
   /** The other inbox: the list starts over, and so does the auto-pick. */
   // The list's search box (owner, 2026-12-03): name, number or @username.
   const [threadQuery, setThreadQuery] = useState("");
@@ -622,27 +606,6 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
   const errorText = (err: unknown, fallback: string) =>
     err instanceof Error ? err.message : fallback;
 
-  const send = async () => {
-    const text = reply.trim();
-    if (!text || !active) return;
-    setSending(true);
-    try {
-      await sendReply(active, text);
-      setReply("");
-      // Committed to the outbox; the worker sends. "Queued", not "sent".
-      message.success(
-        t("chat.queued", "Queued. It goes out in a few seconds."),
-      );
-      refresh();
-    } catch (err) {
-      message.error(
-        errorText(err, t("chat.sendFailed", "Could not send the reply.")),
-      );
-    } finally {
-      setSending(false);
-    }
-  };
-
   /**
    * The per-thread AI switch. Not optimistic: it is a claim about what happens
    * to a customer while nobody is looking, so it waits for the server.
@@ -762,58 +725,6 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
       );
     } finally {
       setDeleteBusy(false);
-    }
-  };
-
-  /** Ask the bot for a draft. It lands in the box; nothing is sent. */
-  const draft = async () => {
-    if (!conversation) return;
-    // A tester's `/new` started the conversation over: draft from after it.
-    const resets = new Set(
-      conversation.messages.filter((m) => m.reset).map((m) => m.id),
-    );
-    const since =
-      bubbles.reduce((at, b, i) => (resets.has(b.messageId) ? i : at), -1) + 1;
-    const turns = bubbles
-      .slice(since)
-      // A photo has no words, and an unsent line is not what the customer has.
-      .filter((b) => b.text && !b.sent?.retractedAt)
-      .map((b) => ({
-        role: b.side === "in" ? ("user" as const) : ("assistant" as const),
-        text: b.text,
-      }));
-    if (turns.length === 0) return;
-    setDrafting(true);
-    try {
-      const result = await draftReply({
-        turns,
-        ...(active ? { waId: active } : {}),
-      });
-      setReply(result.reply);
-      if (result.handoff) {
-        message.info(
-          t(
-            "chat.draftWouldHandOver",
-            "The bot would hand this to a person ({{topic}}). Its holding line is in the box — answer it yourself.",
-            { topic: handoffTopicLabel(t, result.handoff.topic) },
-          ),
-        );
-      } else {
-        message.success(
-          result.sources.some((s) => /^K\d+$/.test(s))
-            ? t(
-                "chat.draftFromAnswers",
-                "Draft ready, from the shop's approved answers.",
-              )
-            : t("chat.draftReady", "Draft ready."),
-        );
-      }
-    } catch (err) {
-      message.error(
-        errorText(err, t("chat.draftFailed", "Could not get a draft.")),
-      );
-    } finally {
-      setDrafting(false);
     }
   };
 
@@ -1437,143 +1348,16 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
           />
         )}
 
-        {compact ? (
-          // A phone's composer (mockup d2): the tools as labelled chips over
-          // the box, and Send beside it in words.
-          <Flex vertical gap={8}>
-            <Flex gap={6} style={{ overflowX: "auto" }}>
-              <Button
-                shape="round"
-                icon={<CameraOutlined aria-hidden />}
-                disabled={!windowOpen}
-                onClick={() => setPictureOpen(true)}
-                style={{ flexShrink: 0 }}
-              >
-                {t("chat.photoChip", "Photo")}
-              </Button>
-              <Button
-                shape="round"
-                icon={<PictureOutlined aria-hidden />}
-                disabled={!windowOpen}
-                onClick={() => setMediaOpen(true)}
-                style={{ flexShrink: 0 }}
-              >
-                {t("chat.unitPhotosChip", "Unit photos")}
-              </Button>
-              <Button
-                shape="round"
-                icon={<ThunderboltOutlined aria-hidden />}
-                loading={drafting}
-                disabled={!status?.enabled || !windowOpen}
-                onClick={() => void draft()}
-                style={{ flexShrink: 0 }}
-              >
-                {t("chat.writeItForMe", "Write it for me")}
-              </Button>
-            </Flex>
-            <Flex gap={8} align="flex-end">
-              <Input.TextArea
-                value={reply}
-                onChange={(e) => setReply(e.target.value)}
-                autoSize={{ minRows: 1, maxRows: 5 }}
-                disabled={!windowOpen}
-                aria-label={t("chat.reply", "Reply")}
-                placeholder={t("chat.writeAReply", "Write a reply")}
-                style={{ flex: 1 }}
-              />
-              <Button
-                type="primary"
-                loading={sending}
-                disabled={!reply.trim() || !windowOpen}
-                onClick={() => void send()}
-                style={{ flexShrink: 0 }}
-              >
-                {t("chat.send", "Send")}
-              </Button>
-            </Flex>
-          </Flex>
-        ) : (
-          <Flex gap={8}>
-            <Input.TextArea
-              value={reply}
-              onChange={(e) => setReply(e.target.value)}
-              autoSize={{ minRows: 2, maxRows: 5 }}
-              disabled={!windowOpen}
-              aria-label={t("chat.reply", "Reply")}
-              placeholder={t(
-                "chat.typeYourReplyOrPress",
-                "Type your reply, or press Write it for me and edit what comes back.",
-              )}
-            />
-            <Flex gap={6} vertical>
-              <Tooltip
-                title={
-                  status?.enabled
-                    ? t(
-                        "chat.draftHint",
-                        "The bot reads this chat and writes a reply for you. Nothing is sent until you press Send.",
-                      )
-                    : t(
-                        "chat.draftNeedsLogin",
-                        "Needs a Claude login on the server",
-                      )
-                }
-              >
-                <Button
-                  icon={<ThunderboltOutlined />}
-                  loading={drafting}
-                  disabled={!status?.enabled || !windowOpen}
-                  onClick={() => void draft()}
-                >
-                  {t("chat.writeItForMe", "Write it for me")}
-                </Button>
-              </Tooltip>
-              <Flex gap={6}>
-                {/* One 📎, two sources: a unit's QC photos from the POS, or a
-                  picture from this computer or phone (2026-10-27). */}
-                <Dropdown
-                  trigger={["click"]}
-                  disabled={!windowOpen}
-                  menu={{
-                    items: [
-                      {
-                        key: "unit",
-                        label: t("chat.attachMedia", "Attach a unit's photos"),
-                      },
-                      {
-                        key: "device",
-                        label: t(
-                          "chat.attachPicture",
-                          "Send a picture from this device",
-                        ),
-                      },
-                    ],
-                    onClick: ({ key }) =>
-                      key === "unit"
-                        ? setMediaOpen(true)
-                        : setPictureOpen(true),
-                  }}
-                >
-                  <Button
-                    icon={<PaperClipOutlined />}
-                    aria-label={t("chat.attach", "Attach")}
-                    disabled={!windowOpen}
-                  />
-                </Dropdown>
-                <Button
-                  type="primary"
-                  icon={<SendOutlined />}
-                  loading={sending}
-                  disabled={!reply.trim() || !windowOpen}
-                  onClick={() => void send()}
-                  style={{ flex: 1 }}
-                >
-                  {t("chat.send", "Send")}
-                </Button>
-              </Flex>
-            </Flex>
-          </Flex>
-        )}
+        <ReplyBox
+          phone={active}
+          conversation={conversation}
+          bubbles={bubbles}
+          windowOpen={windowOpen}
+          compact={compact}
+          onSent={refresh}
+          onAttachUnit={() => setMediaOpen(true)}
+          onAttachPicture={() => setPictureOpen(true)}
+        />
       </Card>
     );
 
@@ -1669,6 +1453,265 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
         onSend={(serials) => void attach(serials)}
       />
     </>
+  );
+}
+
+interface ReplyBoxProps {
+  phone: string;
+  conversation: InboxConversation;
+  bubbles: Bubble[];
+  windowOpen: boolean;
+  compact: boolean;
+  /** Queued: the inbox reads the thread again so the reply shows. */
+  onSent: () => void;
+  onAttachUnit: () => void;
+  onAttachPicture: () => void;
+}
+
+/**
+ * The reply box, its draft and its buttons (2026-12-20: *"why is typing in
+ * the chatbot so slow"*). The text lives HERE, not on the inbox: held on
+ * `ChatInbox`, every keystroke redrew every bubble of the conversation, the
+ * thread list, the request strip and the profile panel — a long chat dropped
+ * keys. `test/chatReplyTyping.test.tsx` holds it to that.
+ */
+function ReplyBox({
+  phone,
+  conversation,
+  bubbles,
+  windowOpen,
+  compact,
+  onSent,
+  onAttachUnit,
+  onAttachPicture,
+}: ReplyBoxProps) {
+  const { t } = useTranslation();
+  const { message } = App.useApp();
+  const [drafting, setDrafting] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [status, setStatus] = useState<AgentStatus | null>(null);
+
+  // Asked once, so "Write it for me" can say why it is off before anyone
+  // presses it.
+  useEffect(() => {
+    agentStatus()
+      .then(setStatus)
+      .catch(() => setStatus(null));
+  }, []);
+
+  /* The reply being written, one per conversation, kept on this device. */
+  const [reply, setReply] = usePersistentState<string>(
+    draftKey(`chat.reply.${phone}`),
+    "",
+    asString,
+  );
+
+  const errorText = (err: unknown, fallback: string) =>
+    err instanceof Error ? err.message : fallback;
+
+  const send = async () => {
+    const text = reply.trim();
+    if (!text) return;
+    setSending(true);
+    try {
+      await sendReply(phone, text);
+      setReply("");
+      // Committed to the outbox; the worker sends. "Queued", not "sent".
+      message.success(
+        t("chat.queued", "Queued. It goes out in a few seconds."),
+      );
+      onSent();
+    } catch (err) {
+      message.error(
+        errorText(err, t("chat.sendFailed", "Could not send the reply.")),
+      );
+    } finally {
+      setSending(false);
+    }
+  };
+
+  /** Ask the bot for a draft. It lands in the box; nothing is sent. */
+  const draft = async () => {
+    // A tester's `/new` started the conversation over: draft from after it.
+    const resets = new Set(
+      conversation.messages.filter((m) => m.reset).map((m) => m.id),
+    );
+    const since =
+      bubbles.reduce((at, b, i) => (resets.has(b.messageId) ? i : at), -1) + 1;
+    const turns = bubbles
+      .slice(since)
+      // A photo has no words, and an unsent line is not what the customer has.
+      .filter((b) => b.text && !b.sent?.retractedAt)
+      .map((b) => ({
+        role: b.side === "in" ? ("user" as const) : ("assistant" as const),
+        text: b.text,
+      }));
+    if (turns.length === 0) return;
+    setDrafting(true);
+    try {
+      const result = await draftReply({
+        turns,
+        waId: phone,
+      });
+      setReply(result.reply);
+      if (result.handoff) {
+        message.info(
+          t(
+            "chat.draftWouldHandOver",
+            "The bot would hand this to a person ({{topic}}). Its holding line is in the box — answer it yourself.",
+            { topic: handoffTopicLabel(t, result.handoff.topic) },
+          ),
+        );
+      } else {
+        message.success(
+          result.sources.some((s) => /^K\d+$/.test(s))
+            ? t(
+                "chat.draftFromAnswers",
+                "Draft ready, from the shop's approved answers.",
+              )
+            : t("chat.draftReady", "Draft ready."),
+        );
+      }
+    } catch (err) {
+      message.error(
+        errorText(err, t("chat.draftFailed", "Could not get a draft.")),
+      );
+    } finally {
+      setDrafting(false);
+    }
+  };
+
+  return compact ? (
+    // A phone's composer (mockup d2): the tools as labelled chips over
+    // the box, and Send beside it in words.
+    <Flex vertical gap={8}>
+      <Flex gap={6} style={{ overflowX: "auto" }}>
+        <Button
+          shape="round"
+          icon={<CameraOutlined aria-hidden />}
+          disabled={!windowOpen}
+          onClick={onAttachPicture}
+          style={{ flexShrink: 0 }}
+        >
+          {t("chat.photoChip", "Photo")}
+        </Button>
+        <Button
+          shape="round"
+          icon={<PictureOutlined aria-hidden />}
+          disabled={!windowOpen}
+          onClick={onAttachUnit}
+          style={{ flexShrink: 0 }}
+        >
+          {t("chat.unitPhotosChip", "Unit photos")}
+        </Button>
+        <Button
+          shape="round"
+          icon={<ThunderboltOutlined aria-hidden />}
+          loading={drafting}
+          disabled={!status?.enabled || !windowOpen}
+          onClick={() => void draft()}
+          style={{ flexShrink: 0 }}
+        >
+          {t("chat.writeItForMe", "Write it for me")}
+        </Button>
+      </Flex>
+      <Flex gap={8} align="flex-end">
+        <Input.TextArea
+          value={reply}
+          onChange={(e) => setReply(e.target.value)}
+          autoSize={{ minRows: 1, maxRows: 5 }}
+          disabled={!windowOpen}
+          aria-label={t("chat.reply", "Reply")}
+          placeholder={t("chat.writeAReply", "Write a reply")}
+          style={{ flex: 1 }}
+        />
+        <Button
+          type="primary"
+          loading={sending}
+          disabled={!reply.trim() || !windowOpen}
+          onClick={() => void send()}
+          style={{ flexShrink: 0 }}
+        >
+          {t("chat.send", "Send")}
+        </Button>
+      </Flex>
+    </Flex>
+  ) : (
+    <Flex gap={8}>
+      <Input.TextArea
+        value={reply}
+        onChange={(e) => setReply(e.target.value)}
+        autoSize={{ minRows: 2, maxRows: 5 }}
+        disabled={!windowOpen}
+        aria-label={t("chat.reply", "Reply")}
+        placeholder={t(
+          "chat.typeYourReplyOrPress",
+          "Type your reply, or press Write it for me and edit what comes back.",
+        )}
+      />
+      <Flex gap={6} vertical>
+        <Tooltip
+          title={
+            status?.enabled
+              ? t(
+                  "chat.draftHint",
+                  "The bot reads this chat and writes a reply for you. Nothing is sent until you press Send.",
+                )
+              : t("chat.draftNeedsLogin", "Needs a Claude login on the server")
+          }
+        >
+          <Button
+            icon={<ThunderboltOutlined />}
+            loading={drafting}
+            disabled={!status?.enabled || !windowOpen}
+            onClick={() => void draft()}
+          >
+            {t("chat.writeItForMe", "Write it for me")}
+          </Button>
+        </Tooltip>
+        <Flex gap={6}>
+          {/* One 📎, two sources: a unit's QC photos from the POS, or a
+                  picture from this computer or phone (2026-10-27). */}
+          <Dropdown
+            trigger={["click"]}
+            disabled={!windowOpen}
+            menu={{
+              items: [
+                {
+                  key: "unit",
+                  label: t("chat.attachMedia", "Attach a unit's photos"),
+                },
+                {
+                  key: "device",
+                  label: t(
+                    "chat.attachPicture",
+                    "Send a picture from this device",
+                  ),
+                },
+              ],
+              onClick: ({ key }) =>
+                key === "unit" ? onAttachUnit() : onAttachPicture(),
+            }}
+          >
+            <Button
+              icon={<PaperClipOutlined />}
+              aria-label={t("chat.attach", "Attach")}
+              disabled={!windowOpen}
+            />
+          </Dropdown>
+          <Button
+            type="primary"
+            icon={<SendOutlined />}
+            loading={sending}
+            disabled={!reply.trim() || !windowOpen}
+            onClick={() => void send()}
+            style={{ flex: 1 }}
+          >
+            {t("chat.send", "Send")}
+          </Button>
+        </Flex>
+      </Flex>
+    </Flex>
   );
 }
 
