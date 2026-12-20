@@ -55,7 +55,9 @@ beforeAll(async () => {
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   cookie = (res.headers["set-cookie"] as unknown as string[])[0]!;
 
-  const at = new Date("2026-11-18T02:00:00.000Z");
+  // Relative to today: /api/audit/replies reads the last 30 days, and a fixed
+  // date fell out of that window on 2026-12-18.
+  const at = new Date(Date.now() - 2 * 86_400_000);
   const m = await db.waMessage.create({
     data: {
       waMessageId: "audit-api-1",
@@ -196,7 +198,7 @@ describe("/api/audit", () => {
 
     // Owner, 2026-12-02: one table of every reply with its verdict.
     it("lists every bot reply with what it answered and its verdict", async () => {
-      const later = new Date("2026-11-18T03:00:00.000Z");
+      const later = new Date(Date.now() - 2 * 86_400_000 + 3_600_000);
       await db.waMessage.createMany({
         data: [
           {
