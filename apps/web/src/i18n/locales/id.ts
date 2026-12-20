@@ -208,6 +208,7 @@ export const id: Record<string, string> = {
   "chat.search.placeholderIg": "Cari nama atau @username",
   "chat.search.label": "Cari chat",
   "chat.wait.botFailed": "Bot gagal membalas — diteruskan ke Anda",
+  "chat.wait.botLimit": "Bot sudah membalas 3 kali — giliran Anda",
   "chat.wait.botOff": "Perlu dibalas · AI dimatikan untuk chat ini",
   "chat.wait.staffActive":
     "Bot berhenti sejenak — {{name}} membalas {{minutes}} menit lalu",
@@ -4229,6 +4230,7 @@ export const id: Record<string, string> = {
   "task.reason.windowClosed": "jendela 24 jam sudah tutup",
   "task.reason.noText": "pesan tanpa teks",
   "task.reason.botFailed": "bot gagal membalas, cek log worker",
+  "task.reason.limit": "bot sudah membalas 3 kali, lanjut staf",
   "task.reason.noPhotos": "belum ada fotonya",
   "task.reason.noPrice": "harga belum diisi di POS",
   "task.reason.confirmFailed": "konfirmasi gagal",

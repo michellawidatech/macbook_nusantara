@@ -33,6 +33,7 @@ import {
   loadInstagramBot,
 } from "@nusantara/agent";
 import {
+  alertOnlyNumbers,
   failuresSoFar,
   holdTheLine,
   processFailureLedger,
@@ -115,7 +116,7 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
   if (threads.length === 0) return { rescued: 0, withStaff: 0 };
 
   const froms = threads.map((t) => t.from);
-  const [memories, staff, instagramOn] = await Promise.all([
+  const [memories, staff, instagramOn, staffNumbers] = await Promise.all([
     db.waThreadMemory.findMany({
       where: { from: { in: froms } },
       select: { from: true, autoReply: true, leaseUntil: true },
@@ -126,6 +127,9 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
       froms,
     ),
     loadInstagramBot(db),
+    // Staff and owner alert numbers (2026-12-20): a colleague answering an
+    // alert is not a customer, and gets no holding line.
+    alertOnlyNumbers(db),
   ]);
   const memoryOf = new Map(memories.map((m) => [m.from, m]));
   const failures = deps.failures ?? processFailureLedger();
@@ -140,7 +144,9 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
     const reason: StaleReason =
       // The bot switched off for this customer, or for all of Instagram
       // (owner, 2026-12-01): a person's, so no holding line in the bot's name.
-      memory?.autoReply === false || (!instagramOn && isInstagramThread(t.from))
+      memory?.autoReply === false ||
+      (!instagramOn && isInstagramThread(t.from)) ||
+      staffNumbers.includes(t.from)
         ? "auto_reply_off"
         : staff.has(t.from)
           ? "staff_active"
