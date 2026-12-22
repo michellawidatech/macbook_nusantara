@@ -5190,6 +5190,16 @@ Decisions that outlived those documents:
     that wrote to the shop in the last 24 h — Ko Ersen's alerts, like every
     staff alert, are delivered only while he has. A Meta-approved template
     would lift that; none exists yet.
+- **"M1 2020" is in stock, and a question naming no line gets both —
+  2026-12-22** (owner). An Apple-silicon product is named by its chip and its
+  year is `CatalogModel.year`, so `search_stock` required "2020" in a name and
+  told customers the M1 2020 was not in stock with 80 on the shelf. A year word
+  now also matches `model.year` (`skuTermOr`). A query with a chip or year and
+  no line word (`namesNoLine`) returns `otherModels` — the lead of up to two
+  other products — and the reply names them only: "Ada kak, Air 13" M1 sama
+  Pro 13" M1. Kakak tertarik yg mana?" (`reply.whichOne`; the AI is told the
+  same in `OTHER_MODELS_NOTE`). "M1 2020" without "macbook" also matches the
+  Mac mini M1.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

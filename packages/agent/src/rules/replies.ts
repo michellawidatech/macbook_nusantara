@@ -858,6 +858,22 @@ export const reply = {
       .join("\n");
   },
 
+  /**
+   * A question that named no line (owner, 2026-12-22): the products by name
+   * only — no price, no spec — and which one they want.
+   */
+  whichOne(units: readonly ShownUnit[], lang: Lang): string {
+    const names = [...new Set(units.map((u) => shortName(u.model) || u.model))];
+    const and = lang === "en" ? " and " : " sama ";
+    const list =
+      names.length > 1
+        ? `${names.slice(0, -1).join(", ")}${and}${names[names.length - 1]}`
+        : (names[0] ?? "");
+    return lang === "en"
+      ? `We have the ${list}. Which one are you interested in?`
+      : `Ada kak, ${list}. Kakak tertarik yg mana?`;
+  },
+
   /** The unit a keep named sold before the request was filed (2026-11-06). */
   justSold(lang: Lang): string {
     return lang === "en"

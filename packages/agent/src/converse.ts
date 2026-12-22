@@ -462,6 +462,8 @@ export function stockFactsOf(tool: string, output: unknown): StockFact[] {
       return [
         ...list(o["units"]),
         ...list(o["otherGrades"]),
+        ...list(o["otherModels"]),
+        ...list(o["otherModels"]),
         ...list(o["alternatives"]),
         ...(o["stepUp"] ? [o["stepUp"]] : []),
         ...(o["accessory"] ? [o["accessory"]] : []),
@@ -646,6 +648,7 @@ function unitsSeen(tool: string, output: unknown): SeenUnit[] {
     return [
       ...list(o["units"]),
       ...list(o["otherGrades"]),
+      ...list(o["otherModels"]),
       ...list(o["alternatives"]),
       ...(o["stepUp"] ? [o["stepUp"]] : []),
     ].flatMap(one);

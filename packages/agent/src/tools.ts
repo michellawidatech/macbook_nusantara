@@ -1318,6 +1318,40 @@ export function appleSiliconWords(q: string): string {
  * never leads the label with it. So "intel" (and "core", a stopword) reads
  * the processor; every other word is matched as text, as before.
  */
+const YEAR_WORD = /^(19|20)\d\d$/;
+const CHIP_WORD = /^m[1-5]$/;
+/**
+ * Words that name a product line. A question with none of them ("M1 2020",
+ * "macbook m2") is answered with one pick per product (`otherModels`).
+ */
+const LINE_WORDS = new Set([
+  "air",
+  "pro",
+  "max",
+  "mini",
+  "imac",
+  "studio",
+  "ipad",
+  "iphone",
+  "watch",
+  "airpods",
+]);
+/** How many other products a lineless question is offered besides the first. */
+export const MAX_OTHER_MODELS = 2;
+
+/**
+ * Whether a search names a chip or a year but no line (owner, 2026-12-22:
+ * "it is just not specific enough, the chatbot should just offer 2, Air and
+ * Pro"). A bare "macbook" is not: that is the per-model list's job.
+ */
+export function namesNoLine(query: string): boolean {
+  const words = tokens(query);
+  return (
+    words.some((w) => CHIP_WORD.test(w) || YEAR_WORD.test(w)) &&
+    !words.some((w) => LINE_WORDS.has(w))
+  );
+}
+
 const INTEL_LABEL_PREFIXES = ["i3", "i5", "i7", "i9", "m3 ", "m5 ", "m7 "];
 export function skuTermOr(t: string) {
   if (t === "@apple") {
@@ -1331,6 +1365,11 @@ export function skuTermOr(t: string) {
     }));
   }
   return [
+    // A year (owner, 2026-12-22: "M1 2020" came back empty with eighty on the
+    // shelf): an Apple-silicon product is named by its chip and its year is
+    // `CatalogModel.year`, so a year must match that as well as the name an
+    // Intel product carries it in.
+    ...(YEAR_WORD.test(t) ? [{ model: { year: t } }] : []),
     { name: { contains: t, mode: "insensitive" as const } },
     { variantLabel: { contains: t, mode: "insensitive" as const } },
     { model: { name: { contains: t, mode: "insensitive" as const } } },
@@ -1860,6 +1899,30 @@ async function searchStock(
   }
   const gradeRows = ladder?.grades.map((g) => g.unit.row) ?? [];
 
+  /*
+   * One pick per other product when the question named no line (owner,
+   * 2026-12-22): "M1 2020" is an Air AND a Pro, and the cheapest-first slice
+   * is all Air. Each is that product's cheapest variant's lead, as units[0]
+   * is for the first.
+   */
+  const otherModelRows: typeof units = [];
+  if (shown.length > 0 && !overBudget && namesNoLine(query)) {
+    const seen = new Set([shown[0]!.sku.model.name]);
+    const ladderUnits = units.map((row) => ({
+      serial: row.serial,
+      grade: row.grade,
+      price: askingPrice(row),
+      skuId: row.skuId,
+      row,
+    }));
+    for (const u of units) {
+      if (otherModelRows.length >= MAX_OTHER_MODELS) break;
+      if (seen.has(u.sku.model.name)) continue;
+      seen.add(u.sku.model.name);
+      otherModelRows.push(offerLadder(ladderUnits, u.skuId).lead?.row ?? u);
+    }
+  }
+
   // Out of stock is not the end of the conversation (owner, 2026-10-27: "if
   // the stock is 0, the system should upsell / cross sell items"): the
   // closest units that ARE on the shelf, and one gentle step up from the
@@ -1882,6 +1945,7 @@ async function searchStock(
         main,
         new Set([
           ...shown.map((u) => u.serial),
+          ...otherModelRows.map((u) => u.serial),
           ...(alternatives?.units.map((u) => u.serial) ?? []),
         ]),
         budget,
@@ -1892,6 +1956,7 @@ async function searchStock(
   const left = await leftOf(db, [
     ...shown.map((u) => u.skuId),
     ...gradeRows.map((u) => u.skuId),
+    ...otherModelRows.map((u) => u.skuId),
     ...(alternatives?.units.map((u) => u.skuId) ?? []),
     ...(stepUp ? [stepUp.skuId] : []),
   ]);
@@ -1900,6 +1965,7 @@ async function searchStock(
   const photos = await photoCountsOf(db, [
     ...shown.map((u) => u.serial),
     ...gradeRows.map((u) => u.serial),
+    ...otherModelRows.map((u) => u.serial),
     ...(alternatives?.units.map((u) => u.serial) ?? []),
     ...(stepUp ? [stepUp.serial] : []),
   ]);
@@ -1999,6 +2065,14 @@ async function searchStock(
           otherGradesNote: OTHER_GRADES_NOTE,
         }
       : {}),
+    ...(otherModelRows.length > 0
+      ? {
+          otherModels: otherModelRows.map((u) =>
+            shelfUnit(u, ctx, left, photos),
+          ),
+          otherModelsNote: OTHER_MODELS_NOTE,
+        }
+      : {}),
     unitNote: UNIT_FACTS_NOTE,
     leftNote: LEFT_NOTE,
     ...(photosOn(ctx) ? { photosNote: PHOTOS_NOTE } : {}),
@@ -2049,6 +2123,13 @@ export const OTHER_GRADES_NOTE =
   "otherGrades lists the other grades of the SAME variant on the shelf, each with its cheapest " +
   "unit and how many there are. After the first pick, offer them. " +
   conductFor("tool:grades");
+
+export const OTHER_MODELS_NOTE =
+  "The customer did not say which line (Air or Pro) they want, and what they asked for is on " +
+  "the shelf as more than one product. units[0] is the first; otherModels is the first pick of " +
+  "each other product. Name units[0] and each of these by their short name only, in one line, " +
+  'with no price and no spec ("Ada kak, Air M1 sama Pro M1"), then ask only "Kakak tertarik yg ' +
+  'mana?". Never say what they asked for is not in stock.';
 
 /**
  * How to speak about a unit's facts (owner, 2026-10-28). The words are the

@@ -1273,6 +1273,16 @@ async function runOne(input: RulesInput): Promise<RulesResult> {
     // units[0] is the cheapest unit of the lowest grade of the variant that
     // fits, and otherGrades the rest of that variant (owner, 2026-10-28).
     const best = units[0]!;
+    // "M1 2020" is an Air and a Pro (owner, 2026-12-22): a question naming
+    // no line is answered with the first pick of each product.
+    const otherModels = unitsIn(out, "otherModels");
+    if (otherModels.length > 0) {
+      shown.push(best.serial, ...otherModels.map((x) => x.serial));
+      return done(reply.whichOne([best, ...otherModels], lang), {
+        sources: ["stock"],
+        ask: false,
+      });
+    }
     const otherGrades = unitsIn(out, "otherGrades");
     shown.push(best.serial);
     shown.push(...otherGrades.map((x) => x.serial));

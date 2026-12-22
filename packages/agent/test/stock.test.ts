@@ -93,12 +93,14 @@ async function unit(opts: {
   serial: string;
   status: "QC" | "TERSEDIA" | "DIRESERVASI" | "TERJUAL";
   archivedAt?: Date | null;
+  skuId?: string;
+  price?: bigint;
 }) {
   return db.unit.create({
     data: {
       id: opts.id,
       serial: opts.serial,
-      skuId: "sku_s",
+      skuId: opts.skuId ?? "sku_s",
       status: opts.status,
       locationId: "loc_s",
       buy: 12_000_000n,
@@ -106,7 +108,7 @@ async function unit(opts: {
       grade: "A",
       // Its own sell price, as QC gives it (owner, 2026-11-05: the bot reads
       // this and never the variant's).
-      price: 15_500_000n,
+      price: opts.price ?? 15_500_000n,
       intakeAt: NOW,
       version: 1,
       archivedAt: opts.archivedAt ?? null,
@@ -270,6 +272,112 @@ describe("matching what a customer typed", () => {
     const before = await read();
     await search({ query: `'; UPDATE "Sku" SET price=1; --` });
     expect(await read()).toEqual(before);
+  });
+});
+
+/**
+ * "M1 2020" (owner, 2026-12-22): an Apple-silicon product is NAMED by its chip
+ * (`MacBook Air 13" M1`) and its year lives in `CatalogModel.year`, so the
+ * year matched nothing and the bot told customers the M1 2020 was not in
+ * stock with eighty on the shelf. And a question naming no line gets one
+ * pick per product, so the Air and the Pro are both offered.
+ */
+describe("a year, and a question naming no line (2026-12-22)", () => {
+  beforeEach(async () => {
+    for (const [id, name, year] of [
+      ["mdl_air_m1", 'MacBook Air 13" M1', "2020"],
+      ["mdl_pro_m1", 'MacBook Pro 13" M1', "2020"],
+      ["mdl_pro_m1p", 'MacBook Pro 14" M1 Pro', "2021"],
+    ] as const) {
+      await db.catalogModel.create({
+        data: {
+          id,
+          categoryId: "cat_s",
+          name,
+          year,
+          archived: false,
+          createdAt: NOW,
+        },
+      });
+      await db.sku.create({
+        data: {
+          id: `sku_${id}`,
+          modelId: id,
+          code: `SKU-${id}`,
+          name,
+          variantLabel: "8GB · 256GB",
+          grade: "A",
+          price: 0n,
+          landed: 0n,
+          archived: false,
+          createdAt: NOW,
+        },
+      });
+    }
+    await unit({
+      id: "a1",
+      serial: "AIRM1A",
+      status: "TERSEDIA",
+      skuId: "sku_mdl_air_m1",
+      price: 7_500_000n,
+    });
+    await unit({
+      id: "a2",
+      serial: "AIRM1B",
+      status: "TERSEDIA",
+      skuId: "sku_mdl_air_m1",
+      price: 7_900_000n,
+    });
+    await unit({
+      id: "p1",
+      serial: "PROM1A",
+      status: "TERSEDIA",
+      skuId: "sku_mdl_pro_m1",
+      price: 9_500_000n,
+    });
+    await unit({
+      id: "q1",
+      serial: "PROM1PRO",
+      status: "TERSEDIA",
+      skuId: "sku_mdl_pro_m1p",
+      price: 18_000_000n,
+    });
+  });
+
+  const serials = (v: unknown) =>
+    (Array.isArray(v) ? v : []).map((u) => (u as { serial: string }).serial);
+
+  it("matches a year against the product's year, not only its name", async () => {
+    for (const q of [
+      "m1 2020",
+      "macbook m1 2020",
+      "air m1 2020",
+      "MacBook Air 13 2020 M1",
+    ]) {
+      const out = await search({ query: q });
+      expect(serials(out["units"]), q).toContain("AIRM1A");
+      expect(serials(out["units"]), q).not.toContain("PROM1PRO");
+    }
+    expect(serials((await search({ query: "m1 2021" }))["units"])).toEqual([
+      "PROM1PRO",
+    ]);
+  });
+
+  it("offers the first pick of each other product when the question names no line", async () => {
+    const out = await search({ query: "macbook m1 2020" });
+    expect(serials(out["units"])[0]).toBe("AIRM1A");
+    expect(serials(out["otherModels"])).toEqual(["PROM1A"]);
+    expect(out["otherModelsNote"]).toEqual(expect.any(String));
+  });
+
+  it("offers no other product when the question names the line", async () => {
+    for (const q of ["air m1 2020", "macbook pro m1 2020", "macbook m1 pro"]) {
+      expect((await search({ query: q }))["otherModels"], q).toBeUndefined();
+    }
+  });
+
+  it("offers no other product for a bare 'macbook', which the per-model list covers", async () => {
+    expect((await search({ query: "macbook" }))["otherModels"]).toBeUndefined();
   });
 });
 

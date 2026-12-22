@@ -1308,3 +1308,33 @@ describe("a booking draft is not filled by an unrelated message (final review, 2
     expect(out.state?.booking ?? null).toBeNull();
   });
 });
+
+describe("a question naming no line (owner, 2026-12-22)", () => {
+  it("offers the first pick of each product the search found, the Air and the Pro", async () => {
+    const AIR_M1 = {
+      serial: "C02AIRM1AA",
+      model: 'MacBook Air 13" M1',
+      variant: "8GB · 256GB",
+      grade: "A",
+      price: "Rp 7.500.000",
+    };
+    const PRO_M1 = {
+      serial: "C02PROM1AA",
+      model: 'MacBook Pro 13" M1',
+      variant: "8GB · 256GB",
+      grade: "A",
+      price: "Rp 9.500.000",
+    };
+    const p = pos({
+      search_stock: { matched: 2, units: [AIR_M1], otherModels: [PRO_M1] },
+    });
+    const out = await run("halo mbak, ada laptop macbook m1 2020 ga?", p);
+    expect(p.asked.find((a) => a.name === "search_stock")?.args).toMatchObject({
+      query: "macbook m1 2020",
+    });
+    expect(out.reply).toBe(
+      'Ada kak, Air 13" M1 sama Pro 13" M1. Kakak tertarik yg mana?',
+    );
+    expect(out.shown).toEqual([AIR_M1.serial, PRO_M1.serial]);
+  });
+});
