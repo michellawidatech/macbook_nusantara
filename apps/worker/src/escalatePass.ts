@@ -20,8 +20,8 @@
 import {
   ESCALATE_AFTER_MS,
   ESCALATE_LOOKBACK_MS,
-  ESCALATION_NUMBER,
   POS_PUBLIC_URL,
+  escalationNumber,
   escalationText,
 } from "@nusantara/agent";
 import { enqueueOutbox, Prisma, type PrismaClient } from "@nusantara/db";
@@ -35,12 +35,6 @@ export interface EscalateDeps {
   readonly to?: string;
   readonly afterMs?: number;
   readonly maxPerTick?: number;
-}
-
-/** The number escalations go to. */
-export function escalationNumber(): string {
-  const env = process.env["CHATBOT_ESCALATION_NUMBER"]?.replace(/\D/g, "");
-  return env && env.length >= 6 ? env : ESCALATION_NUMBER;
 }
 
 export async function escalatePass(

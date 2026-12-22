@@ -477,6 +477,7 @@ export {
   ESCALATION_NUMBER,
   LIMIT_LINE,
   botTurnsSince,
+  escalationNumber,
   escalationText,
   limitWindowStart,
 } from "./replyLimit.js";

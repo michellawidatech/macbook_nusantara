@@ -26,6 +26,7 @@ import {
   loadInstagramBot,
   loadNotifyNumbers,
   loadTesters,
+  escalationNumber,
 } from "@nusantara/agent";
 import { callGateway, type GatewayTarget } from "./gatewayClient.js";
 
@@ -63,7 +64,11 @@ export async function checkChatHealth(
     loadTesters(db),
     loadInstagramBot(db),
   ]);
-  const ignored = alerts.filter((n) => !testers.includes(n));
+  // Staff alert numbers and the owner's escalation number (2026-12-20): their
+  // own messages to the shop are never the bot's to answer.
+  const ignored = [...alerts, escalationNumber()].filter(
+    (n) => !testers.includes(n),
+  );
 
   const [stale] = await db.$queryRaw<Array<{ oldest: Date | null }>>(
     Prisma.sql`
