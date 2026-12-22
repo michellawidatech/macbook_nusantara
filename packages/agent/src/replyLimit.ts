@@ -35,6 +35,14 @@ export const ESCALATE_LOOKBACK_MS = 2 * 60 * 60_000;
 /** Ko Ersen's WhatsApp (owner, 2026-12-20). `CHATBOT_ESCALATION_NUMBER` overrides. */
 export const ESCALATION_NUMBER = "6281399996795";
 
+/** The number escalations go to: `CHATBOT_ESCALATION_NUMBER`, else Ko Ersen. */
+export function escalationNumber(
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const set = env["CHATBOT_ESCALATION_NUMBER"]?.replace(/\D/g, "");
+  return set && set.length >= 6 ? set : ESCALATION_NUMBER;
+}
+
 /** Where the limit counts from: the later of 24 h ago and the reset point. */
 export function limitWindowStart(now: Date, resetAt: Date | null): Date {
   const dayAgo = new Date(now.getTime() - BOT_LIMIT_WINDOW_MS);

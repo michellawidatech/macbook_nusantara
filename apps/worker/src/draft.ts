@@ -173,6 +173,7 @@ import {
   type CallGuard,
   BOT_REPLY_LIMIT,
   LIMIT_LINE,
+  escalationNumber,
   botTurnsSince,
   limitWindowStart,
 } from "@nusantara/agent";
@@ -210,7 +211,6 @@ import {
   upsertChatAction,
 } from "./actions.js";
 import { resetPass } from "./reset.js";
-import { escalationNumber } from "./escalatePass.js";
 import { claimThread, inPool, leaseHolder, releaseThread } from "./lease.js";
 
 /** The visits the chatbot reads are Gading Serpong's (2026-12-04). */

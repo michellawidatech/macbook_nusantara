@@ -125,6 +125,15 @@ describe("the chatbot health check", () => {
     expect(h.problems).toEqual([{ code: "WA_DISCONNECTED" }]);
   });
 
+  it("ignores the owner's escalation number too (2026-12-20)", async () => {
+    await waiting("6281399996795", 30 * 60_000);
+    const g = fakeGateway();
+    expect(
+      (await checkChatHealth(db, { gateway, logger, fetchImpl: g.fetchImpl }))
+        .ok,
+    ).toBe(true);
+  });
+
   it("alerts staff once when it breaks and once when it recovers — and says nothing on the first check", async () => {
     const g = fakeGateway();
     await healthTick(db, { gateway, logger, fetchImpl: g.fetchImpl });
