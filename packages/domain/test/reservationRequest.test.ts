@@ -117,7 +117,7 @@ describe("what the customer is told", () => {
       },
     });
     expect(text).toBe(
-      "Okeyy kak noted, nanti akan kita siapkan MacBook Air M2 nya yaa untuk 28 Oktober 2026 jam 14.00\nToko kita ada di Jl. Mangga Dua 12, buka setiap hari 10.00–20.00 WIB",
+      "Okeyy kak noted, nanti akan kita siapkan MacBook Air M2 nya yaa untuk 28 Oktober 2026 jam 14.00\nToko kita ada di Jl. Mangga Dua 12, buka setiap hari 10.00–20.00 WIB\nGoogle Maps: https://share.google/yOT50VB76MVqPLBMB",
     );
     expect(text).not.toMatch(/ {2}/);
     expect(
@@ -127,7 +127,9 @@ describe("what the customer is told", () => {
         held: false,
         place: { address: "Jl. Mangga Dua 12", hours: null },
       }),
-    ).toMatch(/\nToko kita ada di Jl\. Mangga Dua 12$/);
+    ).toMatch(
+      /\nToko kita ada di Jl\. Mangga Dua 12\nGoogle Maps: https:\/\/share\.google\/yOT50VB76MVqPLBMB$/,
+    );
   });
   it("never says a unit is being prepared when no DP holds it (2026-11-06, F8)", () => {
     const text = approvalMessage({

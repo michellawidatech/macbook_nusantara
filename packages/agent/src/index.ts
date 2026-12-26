@@ -8,6 +8,7 @@
 // This package may touch Prisma and the Anthropic SDK. It is packages/domain
 // that must stay free of them (CLAUDE.md).
 
+export { asksShopLocation, withMapsLink } from "./shopLocation.js";
 export {
   anthropicClient,
   hasCredential,

@@ -14,6 +14,7 @@
  */
 
 import { casualPunctuation } from "./casualText.js";
+import { SHOP_MAPS_URL } from "./shop.js";
 
 /** How long a request waits for a person before it lapses. */
 export const REQUEST_TTL_DAYS = 3;
@@ -169,9 +170,9 @@ export function approvalMessage(input: {
   const hours = input.place.hours ? `, buka ${input.place.hours}` : "";
   // No full stop at a line's end (owner, 2026-11-16): each sentence its own
   // line, none ending in a stop.
-  return casualPunctuation(
+  return `${casualPunctuation(
     `${head} Toko kita ada di ${input.place.address}${hours}.`,
-  );
+  )}\nGoogle Maps: ${SHOP_MAPS_URL}`;
 }
 
 /** The line a rejection sends, with the reason staff gave. */

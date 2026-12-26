@@ -6,8 +6,14 @@
  * Indonesian unless the customer wrote in English.
  */
 
-import { SHOP_ADDRESS, jakartaClock, jakartaDay } from "@nusantara/domain";
+import {
+  SHOP_ADDRESS,
+  SHOP_MAPS_URL,
+  jakartaClock,
+  jakartaDay,
+} from "@nusantara/domain";
 import { plainText } from "../sanitise.js";
+import { STORE_HOURS } from "../hours.js";
 
 export type Lang = "id" | "en";
 
@@ -279,6 +285,16 @@ export type NextStep = "photos" | "visit" | "process";
  * a lookup returned.
  */
 export const reply = {
+  /**
+   * Where the shop is (owner, 2026-12-27): the address, the Google Maps link
+   * and the hours — answered, never handed over.
+   */
+  shopLocation(lang: Lang): string {
+    const open = String(STORE_HOURS.openHour).padStart(2, "0");
+    return lang === "en"
+      ? `Our shop is at ${SHOP_ADDRESS}\nGoogle Maps: ${SHOP_MAPS_URL}\nOpen every day ${open}.00–${STORE_HOURS.closeHour}.00 WIB`
+      : `Toko kami di ${SHOP_ADDRESS} ya kak\nGoogle Maps: ${SHOP_MAPS_URL}\nBuka setiap hari ${open}.00–${STORE_HOURS.closeHour}.00 WIB`;
+  },
   greeting(lang: Lang): string {
     return lang === "en"
       ? "Hi 😊 Welcome to Macbook Nusantara"
@@ -1041,7 +1057,7 @@ export const followUps = {
   },
   /** An hour before a visit (owner, 2026-11-23): the time and where. */
   visitReminderHour(unit: string | null, time: string): string {
-    return `Halo kak 😊 sejam lagi ya, jam ${time} kami tunggu di toko untuk lihat ${unit?.trim() || "unitnya"}\nAlamatnya: ${SHOP_ADDRESS} 🙏`;
+    return `Halo kak 😊 sejam lagi ya, jam ${time} kami tunggu di toko untuk lihat ${unit?.trim() || "unitnya"}\nAlamatnya: ${SHOP_ADDRESS} 🙏\nGoogle Maps: ${SHOP_MAPS_URL}`;
   },
   leadNudge(unit: string): string {
     return `Halo kak 😊 ${unit} yang kemarin kakak tanyakan masih ready ya\nKalau mau lihat langsung atau ada yang mau ditanyakan, kabari kami aja kak 🙏`;

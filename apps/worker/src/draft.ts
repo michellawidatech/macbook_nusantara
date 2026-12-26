@@ -140,6 +140,7 @@ import {
   chatbotSettings,
   leadScoreOf,
   understand,
+  withMapsLink,
   answersOwnQuestion,
   openProposalLine,
   personaFor,
@@ -1674,6 +1675,15 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
         );
         outgoing = finishReply(safetyLine(earlier), finishOpts);
       }
+      // Where the shop is always goes with its Google Maps link (owner,
+      // 2026-12-27), whichever path wrote the reply — after finishReply,
+      // which would drop an address the chat was already given.
+      outgoing = withMapsLink(
+        outgoing,
+        current,
+        understand(current, at, { proposalOpen: false, lastShown: [] })
+          .language,
+      );
       let arrivedMeanwhile = 0;
       // Past the deadline the holding line has gone out instead; the claim
       // below would fail anyway, this saves the transaction.

@@ -5200,6 +5200,18 @@ Decisions that outlived those documents:
   Pro 13" M1. Kakak tertarik yg mana?" (`reply.whichOne`; the AI is told the
   same in `OTHER_MODELS_NOTE`). "M1 2020" without "macbook" also matches the
   Mac mini M1.
+- **The address always goes with its Google Maps link — 2026-12-27.**
+  *"Whenever someone asks for address, please always send the google map
+  link."* `SHOP_MAPS_URL` (packages/domain shop.ts) is the owner's link from
+  the approved location answer. The prompt's shop facts carry it (and fall
+  back to `SHOP_ADDRESS` when no TOKO location has an address, instead of
+  handing over); the template bot answers a location question itself
+  (`reply.shopLocation`); and the worker's last step, after `finishReply`,
+  is `withMapsLink` (packages/agent shopLocation.ts): a reply to a customer
+  who asked where the shop is (`asksShopLocation` — not their own address,
+  not a link they sent), or any reply naming the address, gets the link, and
+  the address too if it lacked it. The approval line and the 1-hour visit
+  reminder carry it as well.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

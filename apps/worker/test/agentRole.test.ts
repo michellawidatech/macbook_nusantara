@@ -1093,6 +1093,7 @@ describe("selling, as nusantara_agent (2026-10-27)", () => {
       "sejam lagi ya, jam 15.00 kami tunggu di toko untuk lihat MacBook Air M2 256GB 8/256",
     );
     expect(body).toContain("Alamatnya: Ruko Sorrento Place");
+    expect(body).toContain("Google Maps: https://share.google/");
     expect(body).not.toMatch(/\p{Extended_Pictographic}/u);
   });
 

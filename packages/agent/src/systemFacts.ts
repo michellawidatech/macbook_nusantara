@@ -20,7 +20,12 @@
  */
 
 import { CHATBOT_STORE, type PrismaClient } from "@nusantara/db";
-import { DP_SETTING_KEYS, dpRuleOf } from "@nusantara/domain";
+import {
+  DP_SETTING_KEYS,
+  SHOP_ADDRESS,
+  SHOP_MAPS_URL,
+  dpRuleOf,
+} from "@nusantara/domain";
 import { STORE_HOURS } from "./hours.js";
 import type { DpTerms } from "./policy.js";
 
@@ -171,10 +176,12 @@ export function renderStoreFacts(facts: StoreFacts): string {
     for (const s of withAddress)
       lines.push(`The shop at ${s.name} is at ${s.address}.`);
   } else {
-    lines.push(
-      "The shop's street address is not recorded in the system. Use the approved answer about the location if there is one; otherwise hand over.",
-    );
+    // The owner's address, as the faktur and the approval line fall back to.
+    lines.push(`The shop is at ${SHOP_ADDRESS}.`);
   }
+  lines.push(
+    `The shop on Google Maps: ${SHOP_MAPS_URL} — whenever a customer asks where the shop is (the address, the location, a map), send this link with the address.`,
+  );
   lines.push(
     `It is open every day from ${String(STORE_HOURS.openHour).padStart(2, "0")}.00 to ${STORE_HOURS.closeHour}.00 WIB (Jakarta time).`,
   );

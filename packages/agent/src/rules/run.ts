@@ -65,6 +65,7 @@ import {
 } from "../policy.js";
 import type { AgentStep, PipelineResult } from "../pipeline.js";
 import { isStrongMatch, sameQuestion } from "../retrieval.js";
+import { asksShopLocation } from "../shopLocation.js";
 import {
   combineResults,
   itemFocusNote,
@@ -1070,6 +1071,19 @@ async function runOne(input: RulesInput): Promise<RulesResult> {
       reply.dpYes(lang),
       serial,
     );
+  }
+
+  // --- 1b. Where the shop is: answered with the Maps link (2026-12-27) -----
+  // A stock, price, photo or booking question that also asks where gets its
+  // own answer, and the worker adds the address and link under it.
+  if (
+    asksShopLocation(input.text) &&
+    u.query === null &&
+    !["reserve", "ask_photo", "ask_price", "ask_stock", "browse"].includes(
+      u.intent,
+    )
+  ) {
+    return done(reply.shopLocation(lang), { ask: false, sources: ["store"] });
   }
 
   // --- 2. Remember what they said about themselves -------------------------

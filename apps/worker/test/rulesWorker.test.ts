@@ -199,6 +199,21 @@ describe("a keep given one detail per message, across worker turns (2026-11-09, 
   });
 });
 
+describe("the address always goes with its Google Maps link (owner, 2026-12-27)", () => {
+  it("sends the link when asked where the shop is, and again when asked again", async () => {
+    const first = await turn("a1", "lokasi tokonya dimana kak?", 0);
+    expect(first).toContain("Ruko Sorrento Place");
+    expect(first).not.toMatch(/tim kami/);
+    expect(first).toContain(
+      "Google Maps: https://share.google/yOT50VB76MVqPLBMB",
+    );
+    const again = await turn("a2", "alamatnya di mana ya kak?", 1);
+    expect(again).toContain(
+      "Google Maps: https://share.google/yOT50VB76MVqPLBMB",
+    );
+  });
+});
+
 describe("emoji only at the beginning of the chat (owner, 2026-11-09)", () => {
   it("the first reply may carry one, every later reply carries none", async () => {
     const first = await turn("e1", "halo kak", 0);
