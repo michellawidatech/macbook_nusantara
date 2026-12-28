@@ -168,6 +168,7 @@ export function ChatbotPage() {
             children: (
               <Scrolling>
                 <EvaluationPanel
+                  isOwner={isOwner}
                   onOpenChat={(phone) => {
                     setPicked(phone);
                     setTab("chat");

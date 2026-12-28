@@ -6319,4 +6319,40 @@ export const id: Record<string, string> = {
   "invoicePnl.description": "Keterangan",
   "invoicePnl.codeShareNote":
     "Diskon tiap barang sudah termasuk bagiannya dari kode diskon faktur, dibagi menurut harga.",
+  "abTest.title": "Tes A/B: bot vs staf",
+  "abTest.arm.bot": "Grup bot",
+  "abTest.arm.staff": "Grup staf",
+  "abTest.arm.overflow": "Staf (batas harian bot tercapai)",
+  "abTest.seconds": "{{n}} dtk",
+  "abTest.minutes": "{{n}} mnt",
+  "abTest.hours": "{{n}} jam",
+  "abTest.failed": "Tes A/B tidak bisa diubah.",
+  "abTest.loadFailed": "Tes A/B tidak bisa dimuat.",
+  "abTest.row.chats": "Chat baru",
+  "abTest.row.answered": "Dapat balasan",
+  "abTest.row.first": "Balasan pertama (median)",
+  "abTest.row.fast": "Dibalas dalam 5 menit",
+  "abTest.row.again": "Menulis lagi setelah balasan pertama",
+  "abTest.row.one": "Kirim satu pesan lalu pergi",
+  "abTest.row.bot": "Balasan bot per chat",
+  "abTest.row.staff": "Balasan staf per chat",
+  "abTest.row.buyers": "Beli di POS dalam 14 hari",
+  "abTest.row.revenue": "Penjualan mereka",
+  "abTest.row.switched": "Bot dinyalakan oleh staf",
+  "abTest.runningSince":
+    "Berjalan sejak {{start}}: {{pct}}% chat baru dijawab bot, paling banyak {{cap}} per hari; sisanya dijawab staf saja.",
+  "abTest.stopped":
+    "Dihentikan pada {{end}}. Angka di bawah adalah hasil tes itu.",
+  "abTest.none": "Belum ada tes A/B. Setiap chat dijawab bot lebih dulu.",
+  "abTest.share": "Bagian untuk bot",
+  "abTest.cap": "Paling banyak per hari",
+  "abTest.startConfirm":
+    "Mulai sekarang, chat baru di luar bagian bot tidak dibalas bot sama sekali. Mulai?",
+  "abTest.start": "Mulai tes A/B",
+  "abTest.stopConfirm": "Hentikan tes? Semua chat kembali dijawab bot.",
+  "abTest.stop": "Hentikan tes A/B",
+  "abTest.diffConclusive":
+    "Tingkat pembelian, bot dikurangi staf: {{d}} poin (rentang 95% {{lo}} sampai {{hi}}). Selisih ini nyata.",
+  "abTest.diffOpen":
+    "Tingkat pembelian, bot dikurangi staf: {{d}} poin (rentang 95% {{lo}} sampai {{hi}}). Chat belum cukup untuk membedakan keduanya.",
 };

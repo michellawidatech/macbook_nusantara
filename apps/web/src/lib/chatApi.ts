@@ -519,3 +519,49 @@ export const getHandovers = () =>
   api<{ days: number; total: number; reasons: HandoverReason[] }>(
     "/api/chat/handovers",
   );
+
+/** The chatbot A/B test (2026-12-28) — settings and the per-group report. */
+export type AbArm = "BOT" | "STAFF" | "OVERFLOW";
+export interface AbArmSummary {
+  arm: AbArm;
+  chats: number;
+  answeredPct: number | null;
+  firstReplyMedianS: number | null;
+  within5MinPct: number | null;
+  wroteAgainPct: number | null;
+  oneMessagePct: number | null;
+  botRepliesPerChat: number | null;
+  staffRepliesPerChat: number | null;
+  handedOverPct: number | null;
+  switchedOn: number;
+  buyers: number;
+  buyerPct: number | null;
+  /** Rupiah, as a string. */
+  revenue: string;
+}
+export interface AbReport {
+  config: {
+    start: string;
+    end: string | null;
+    pct: number;
+    cap: number;
+  } | null;
+  running: boolean;
+  asOf: string;
+  saleWindowDays: number;
+  arms: AbArmSummary[];
+  difference: {
+    diffPct: number;
+    lowPct: number;
+    highPct: number;
+    conclusive: boolean;
+  } | null;
+}
+export const getAbReport = () => api<AbReport>("/api/chat/ab");
+export const startAbTest = (pct: number, cap: number) =>
+  api<AbReport>("/api/chat/ab", {
+    method: "PUT",
+    body: { action: "start", pct, cap },
+  });
+export const stopAbTest = () =>
+  api<AbReport>("/api/chat/ab", { method: "PUT", body: { action: "stop" } });

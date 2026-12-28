@@ -39,6 +39,7 @@ import {
   type Evaluation,
 } from "../../lib/chatApi.js";
 import { FunnelCard } from "./FunnelCard.js";
+import { AbTestCard } from "./AbTestCard.js";
 import {
   EVAL_STATUS_COLOR,
   agentLabel,
@@ -50,9 +51,14 @@ import {
 export interface EvaluationPanelProps {
   /** Switch to the Chat tab with this thread open. */
   onOpenChat: (phone: string) => void;
+  /** The owner may start and stop the A/B test. */
+  isOwner?: boolean;
 }
 
-export function EvaluationPanel({ onOpenChat }: EvaluationPanelProps) {
+export function EvaluationPanel({
+  onOpenChat,
+  isOwner = false,
+}: EvaluationPanelProps) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [rows, setRows] = useState<Evaluation[]>([]);
@@ -308,6 +314,8 @@ export function EvaluationPanel({ onOpenChat }: EvaluationPanelProps) {
   return (
     <Flex vertical gap={16}>
       {/* Where the chats go, before what the bot said in them (2026-10-27). */}
+      {/* The bot-vs-staff comparison (2026-12-28), before the funnel. */}
+      <AbTestCard isOwner={isOwner} />
       <FunnelCard onOpenChat={onOpenChat} />
       <Card>
         <ProTable<Evaluation>

@@ -5212,6 +5212,30 @@ Decisions that outlived those documents:
   not a link they sent), or any reply naming the address, gets the link, and
   the address too if it lacked it. The approval line and the 1-hour visit
   reminder carry it as well.
+- **The bot is A/B tested against staff — 2026-12-28** (owner: 25% of new
+  chats, at most 10 a day). No schema change and nothing stored per chat: the
+  group is DERIVED (`packages/domain/chatExperiment.ts` `assignArms`) — a
+  number's FNV hash salted with the test's start puts it in the bot's share,
+  then the day's cap (Jakarta day, in order of first message) turns the rest of
+  that share into OVERFLOW. Only numbers whose FIRST message ever falls inside
+  the test are in it; Instagram, testers, alert numbers and the escalation
+  number never are. Settings are `AppSetting` `chatbot.ab.start|end|pct|cap`,
+  written by `PUT /api/chat/ab` (owner only; start/stop, one at a time).
+  - **A STAFF/OVERFLOW chat gets no bot reply at all** — `abStaffThreads`
+    (packages/agent abTest.ts) joins the draft pass's `paused` list, the
+    watchdog treats it as bot-off (no "Bentar ya kak"), /chat shows it as
+    waiting on a person and its AI switch as off, and chat health ignores it.
+    Staff switching the bot ON for one (`autoReply` true with `autoReplyById`)
+    hands it back to the bot; the report counts it as *switched on*.
+  - ⚠️ The escalation to Ersen reads `autoReply = false`, which a staff-group
+    chat does not have, so control chats do NOT page him — deliberately.
+  - Chatbot → Evaluation's **A/B test** card (`AbTestCard`, `GET
+    /api/chat/ab`, `apps/api/src/abReport.ts`): per group, answered, first
+    reply, wrote again, left after one message, bot/staff replies per chat,
+    and who bought at the POS within 14 days of their first message (matched
+    by normalised phone), with a 95% interval on the buying-rate difference.
+    At ~10 bot chats a day it will read "not enough chats" for weeks.
+
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

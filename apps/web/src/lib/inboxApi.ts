@@ -73,6 +73,8 @@ export interface InboxThread {
    * mark it. True for a thread nobody has ruled on, which is most of them.
    */
   autoReply: boolean;
+  /** The A/B test group this chat is in (2026-12-28), or null. */
+  abArm?: "BOT" | "STAFF" | "OVERFLOW" | null;
   /** Set while the bot has handed this thread to a person and nobody answered. */
   handoff: Handoff | null;
   /** The kinds of this thread's open action items. */
@@ -221,6 +223,8 @@ export interface InboxConversation {
   handoff: Handoff | null;
   /** Whether the bot answers this customer unattended. */
   autoReply: AutoReplyState;
+  /** The A/B test group this chat is in (2026-12-28), or null. */
+  abArm?: "BOT" | "STAFF" | "OVERFLOW" | null;
   /**
    * Who the shop knows this number to be, matched on the phone. Null for a
    * number that has never bought anything, and the page must say so rather

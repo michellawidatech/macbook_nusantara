@@ -71,6 +71,8 @@ import {
   BOT_STALE_MS,
   STAFF_ACTIVE_MS,
   staffTypedReply,
+  abStaffThreads,
+  loadAbState,
 } from "@nusantara/agent";
 import { realName } from "@nusantara/domain";
 import type { Logger } from "@nusantara/logging";
@@ -473,6 +475,9 @@ export function inboxRouter(
 
   router.get("/waiting", async (req, res, next) => {
     try {
+      // A/B test (2026-12-28): a STAFF-group chat is waiting on a person
+      // exactly as a muted one is.
+      const abStaff = await abStaffThreads(db);
       const flagged = await db.$queryRaw<
         Array<{ from: string; lastWait: Date }>
       >(Prisma.sql`
@@ -481,7 +486,9 @@ export function inboxRouter(
           LEFT JOIN "WaThreadMemory" t ON t."from" = m."from"
          WHERE m."direction" = 'IN'
            AND (m."status" = 'PERLU_STAF'
-                OR (m."status" = 'BARU' AND t."autoReply" = false))
+                OR (m."status" = 'BARU'
+                    AND (t."autoReply" = false
+                         OR m."from" = ANY(${abStaff}::text[]))))
            AND (t."clearedAt" IS NULL OR m."ts" > t."clearedAt")
          GROUP BY m."from"
          ORDER BY MIN(m."ts") ASC
@@ -579,6 +586,9 @@ export function inboxRouter(
       `);
 
       const now = new Date();
+      // The A/B test's groups (2026-12-28): a STAFF-group chat lists with the
+      // bot off, and every chat in the test says which group it is in.
+      const ab = await loadAbState(db, now);
       // Open action items per thread, so the list can say what is waiting.
       const open = await db.chatAction.groupBy({
         by: ["from", "kind", "topic"],
@@ -640,7 +650,15 @@ export function inboxRouter(
           needsReply: r.pending > 0,
           pending: r.pending,
           /** False means a person is handling this one, not the bot. */
-          autoReply: r.autoReply,
+          autoReply:
+            r.autoReply &&
+            !(
+              ab.running &&
+              (ab.arms.get(r.phone) ?? "BOT") !== "BOT" &&
+              !ab.switchedOn.has(r.phone)
+            ),
+          /** The A/B group this chat was put in, or null when not in a test. */
+          abArm: ab.arms.get(r.phone) ?? null,
           /** The kinds of the thread's open action items (NEGOTIATION, PRICE…). */
           openActions: kindsOf.get(r.phone) ?? [],
           /** The topics of those action items ("video_call", "warranty_claim"…). */
@@ -895,8 +913,11 @@ export function inboxRouter(
           })
         : null;
 
+      const ab = await loadAbState(db);
       res.json({
         phone: phone.data,
+        /** The A/B test group (2026-12-28), or null when not in a test. */
+        abArm: ab.arms.get(phone.data) ?? null,
         // The most recent profile name Meta sent, since a customer can
         // rename themselves mid-thread and the newest is the right one.
         // Never a placeholder ("unknown"): the page falls back to the number.
@@ -941,7 +962,13 @@ export function inboxRouter(
          * touched it.
          */
         autoReply: {
-          enabled: memory?.autoReply ?? true,
+          enabled:
+            (memory?.autoReply ?? true) &&
+            !(
+              ab.running &&
+              (ab.arms.get(phone.data) ?? "BOT") !== "BOT" &&
+              !ab.switchedOn.has(phone.data)
+            ),
           by: memory?.autoReplyBy?.name ?? null,
           at: memory?.autoReplyAt?.toISOString() ?? null,
         },

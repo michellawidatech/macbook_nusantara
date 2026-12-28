@@ -32,6 +32,9 @@ import type { PrismaClient } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
 import { ApiError } from "../errors.js";
 import { registerChatV2 } from "./chatV2.js";
+import { AB_KEYS, abRunning } from "@nusantara/domain";
+import { loadAbConfig } from "@nusantara/agent";
+import { loadAbReport } from "../abReport.js";
 import {
   CAPABILITY_SETTING_KEYS,
   MAX_TESTERS,
@@ -267,6 +270,71 @@ export function chatRouter({
     NOTIFY_SETTING_KEY,
     "chat.notify_numbers.changed",
   );
+
+  /**
+   * GET / PUT /api/chat/ab — the chatbot A/B test (owner, 2026-12-28: 25% of
+   * new chats to the bot, at most 10 a day). Any staff may read it; only the
+   * owner starts or stops it. The share and cap are fixed while it runs:
+   * changing them mid-test would move chats between groups and spoil the
+   * comparison, so a new share is a new test.
+   */
+  router.get("/ab", async (_req, res, next) => {
+    try {
+      res.json(await loadAbReport(db));
+    } catch (err) {
+      next(err);
+    }
+  });
+  router.put("/ab", ownerOnly, async (req, res, next) => {
+    try {
+      const body = z
+        .discriminatedUnion("action", [
+          z
+            .object({
+              action: z.literal("start"),
+              pct: z.number().int().min(1).max(99),
+              cap: z.number().int().min(0).max(1000),
+            })
+            .strict(),
+          z.object({ action: z.literal("stop") }).strict(),
+        ])
+        .safeParse(req.body);
+      if (!body.success)
+        throw new ApiError(400, "VALIDASI", "Pengaturan A/B tidak valid.");
+      const now = new Date();
+      const cfg = await loadAbConfig(db);
+      const running = abRunning(cfg, now);
+      const put = (key: string, value: string) =>
+        db.appSetting.upsert({
+          where: { key },
+          update: { value, updatedAt: now },
+          create: { key, value, updatedAt: now },
+        });
+      if (body.data.action === "start") {
+        if (running)
+          throw new ApiError(409, "KONFLIK", "Tes A/B sedang berjalan.");
+        await db.$transaction([
+          put(AB_KEYS.start, now.toISOString()),
+          put(AB_KEYS.end, ""),
+          put(AB_KEYS.pct, String(body.data.pct)),
+          put(AB_KEYS.cap, String(body.data.cap)),
+        ]);
+      } else {
+        if (!running) throw new ApiError(409, "KONFLIK", "Tidak ada tes A/B.");
+        await put(AB_KEYS.end, now.toISOString());
+      }
+      logger.info(
+        {
+          evt: "chat.ab.changed",
+          ctx: { staffId: req.staff?.id, ...body.data },
+        },
+        "the chatbot A/B test changed",
+      );
+      res.json(await loadAbReport(db, now));
+    } catch (err) {
+      next(err);
+    }
+  });
 
   /**
    * GET / PUT /api/chat/model — which model the bot runs on (owner,

@@ -190,6 +190,7 @@ import { isWithinWindow } from "@nusantara/whatsapp";
 import { IMAGE_KINDS, REPLY_KINDS } from "@nusantara/domain";
 import {
   DEFAULT_PERSONA,
+  abStaffThreads,
   loadChatbotModel,
   loadNotifyNumbers,
   loadTesters,
@@ -536,9 +537,15 @@ async function quietCandidates(
   limit: number,
   /** The Instagram switch is off: no `ig:` thread is a candidate. */
   skipInstagram = false,
+  /** When the pass is running, for the A/B test's groups. */
+  now: Date = new Date(),
 ): Promise<Candidate[]> {
   const paused = [
     ...(await staffActiveThreads(db, staffActiveSince)).keys(),
+    // The A/B test (owner, 2026-12-28): a new chat in the STAFF group is
+    // never answered by the bot. Its rows stay BARU, which the inbox shows
+    // as waiting for a person — exactly what a muted thread does.
+    ...(await abStaffThreads(db, now)),
     // Staff alert numbers (2026-10-28): a colleague answering an alert with
     // "ok" is not a customer, and the bot never answers them — unless the
     // number is a tester too, whose chats ARE the bot's to answer.
@@ -793,6 +800,7 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
     // Chatbot → Settings → Instagram (owner, 2026-12-01). Left at BARU like a
     // muted thread, so switching it back on answers what is waiting.
     !(await loadInstagramBot(db)),
+    at,
   );
 
   const due: Candidate[] = [];

@@ -27,6 +27,7 @@ import {
   loadNotifyNumbers,
   loadTesters,
   escalationNumber,
+  abStaffThreads,
 } from "@nusantara/agent";
 import { callGateway, type GatewayTarget } from "./gatewayClient.js";
 
@@ -66,9 +67,11 @@ export async function checkChatHealth(
   ]);
   // Staff alert numbers and the owner's escalation number (2026-12-20): their
   // own messages to the shop are never the bot's to answer.
-  const ignored = [...alerts, escalationNumber()].filter(
-    (n) => !testers.includes(n),
-  );
+  const ignored = [
+    ...[...alerts, escalationNumber()].filter((n) => !testers.includes(n)),
+    // The A/B test's STAFF group (2026-12-28): waiting on a person by design.
+    ...(await abStaffThreads(db, now)),
+  ];
 
   const [stale] = await db.$queryRaw<Array<{ oldest: Date | null }>>(
     Prisma.sql`

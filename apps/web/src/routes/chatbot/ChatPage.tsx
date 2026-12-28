@@ -59,6 +59,7 @@
  * refetch on. Nothing here is composed in the browser: a summary the worker
  * has not written yet says None rather than being invented.
  */
+import { AbArmTag } from "./AbTestCard.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
@@ -989,6 +990,7 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
         }
         extra={
           <Flex align="center" gap={8}>
+            <AbArmTag arm={conversation.abArm} />
             {!compact && (
               <>
                 <Tooltip

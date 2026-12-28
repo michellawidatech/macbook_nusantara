@@ -482,3 +482,11 @@ export {
   escalationText,
   limitWindowStart,
 } from "./replyLimit.js";
+export {
+  abExcluded,
+  abNewThreads,
+  abStaffThreads,
+  loadAbConfig,
+  loadAbState,
+  type AbState,
+} from "./abTest.js";
