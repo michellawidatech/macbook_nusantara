@@ -172,6 +172,9 @@ describe("detectLanguage", () => {
   it("reads casual Indonesian as Indonesian", () => {
     expect(detectLanguage("ada macbook air m2 ga kak?")).toBe("id");
     expect(detectLanguage("saya mau yang warna silver aja")).toBe("id");
+    // "-an" is Indonesian for "around" (account check 2026-12-28, #19).
+    expect(detectLanguage("1jt an")).toBe("id");
+    expect(detectLanguage("1jt an\nOoh, okok 👍🙏")).toBe("id");
   });
 
   it("reads plain English as English", () => {

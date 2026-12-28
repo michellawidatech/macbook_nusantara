@@ -27,6 +27,9 @@ describe("asksPriceList", () => {
     "harga air m2 berapa?",
     "ada macbook pro m1?",
     "listrik di toko aman?",
+    // 2026-12-28 account check: instalments are the approved answer's job.
+    "permisi, kaka mau liat pricelist cicilan nya bolee?",
+    "price list kredit ada?",
   ])("leaves %s alone", (t) => expect(asksPriceList(t)).toBe(false));
 });
 

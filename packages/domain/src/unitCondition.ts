@@ -9,8 +9,11 @@
  *    functional fault or a missing item is said UPFRONT, because a customer
  *    who finds a lined screen at the counter has been misled; a cosmetic mark
  *    is said only when asked, because volunteering every hairline scratch
- *    talks a customer out of a good unit. A phrase nobody listed — a
- *    free-typed one included — is a mark.
+ *    talks a customer out of a good unit. A phrase nobody listed is a mark
+ *    — unless it names a broken or missing PART ("LCD kemasukan air", "wifi
+ *    bermasalah", "Frame pecah", "Port bawah tidak bisa", "Camera off"):
+ *    QC types those by hand, and the 2026-12-28 account check found the bot
+ *    calling such units "mulus" (`BROKEN_PART`).
  *  - `servicedState` — "belum pernah servis" is a promise, so it is made only
  *    when QC said so AND no service visit since contradicts it. Blank at QC is
  *    unknown, and unknown says nothing.
@@ -33,6 +36,25 @@ export const UNIT_FAULT_PHRASES: readonly string[] = [
 
 const FAULT_KEYS = new Set(UNIT_FAULT_PHRASES.map((p) => p.toLowerCase()));
 
+/**
+ * A free-typed phrase that names a part that does not work, is broken or is
+ * missing (2026-12-28). Screen SPOTS (pinkspot, bluespot, white spot, WS,
+ * staingate) are left as marks: QC's own vocabulary files "Pinkspot" as one,
+ * and that was the owner's call.
+ */
+const BROKEN_PART = new RegExp(
+  [
+    String.raw`\b(lcd|layar)\b.*\b(garis|kemasukan|dusgate|boncel|luka|mati|retak|pecah|rusak|bergaris|blue\s*pink|blink|kedip)`,
+    String.raw`\b(garis|kemasukan\s+air|dusgate|boncel)\b`,
+    String.raw`\b(retak|pecah|patah)\b`,
+    String.raw`\b(rusak|mati|error|bermasalah|tidak\s+(bisa|berfungsi|nyala|terbaca)|ga(k)?\s+(bisa|masuk|nyala|fungsi)|no\s+respon|off)\b`,
+    String.raw`\b(engsel|keyboard|trackpad|speaker|mic|kamera|camera|port|wifi|bluetooth|touch\s*id)\b.*\b(keras|kendor|longgar|aus|macet|seret)\b`,
+    String.raw`\b(batre|baterai|battery|batt)\s*(servis|service|drop|lemah|bocor|kembung)`,
+    String.raw`\bbatreservis\b`,
+  ].join("|"),
+  "i",
+);
+
 /** The description's phrases, split by code into faults and marks, in order. */
 export function splitCondition(description: string | null | undefined): {
   faults: string[];
@@ -43,7 +65,10 @@ export function splitCondition(description: string | null | undefined): {
   for (const raw of (description ?? "").split(",")) {
     const phrase = raw.trim();
     if (!phrase) continue;
-    (FAULT_KEYS.has(phrase.toLowerCase()) ? faults : marks).push(phrase);
+    const key = phrase.toLowerCase();
+    (FAULT_KEYS.has(key) || BROKEN_PART.test(key) ? faults : marks).push(
+      phrase,
+    );
   }
   return { faults, marks };
 }

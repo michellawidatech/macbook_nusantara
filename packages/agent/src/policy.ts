@@ -428,9 +428,17 @@ const PRICE_LIST = new RegExp(
   "i",
 );
 
+/**
+ * Instalments (2026-12-28 account check: "mau liat pricelist cicilan nya"
+ * got the whole cash list and not a word on cicilan). The shelf has no
+ * instalment prices, so this is the approved answer's job, not the list's.
+ */
+const INSTALMENT =
+  /\b(cicil|cicilan|nyicil|kredit|angsur(an)?|tenor|paylater|pay\s*later)\b/i;
+
 /** Does this message ask for the price list? */
 export function asksPriceList(text: string): boolean {
-  return PRICE_LIST.test(text);
+  return PRICE_LIST.test(text) && !INSTALMENT.test(text);
 }
 
 /** What a price list ask narrows to: the stock search words, and a label. */
@@ -1343,7 +1351,8 @@ export type ReplyProblem =
   | "STAFF_NOTE"
   | "STOCK_DENIED"
   | "PROMISE_UNFILED"
-  | "TOO_LONG";
+  | "TOO_LONG"
+  | "WRONG_LANGUAGE";
 
 /**
  * A reply that offers to bargain (owner, 2026-10-27: *"for negotiating it
@@ -1411,6 +1420,10 @@ const UNVOUCHED_FACTS: readonly RegExp[] = [
   // An Apple / "resmi" warranty on a unit (MR01 re-test round 4: "garansi
   // Apple sampai Desember", "garansi resmi Apple International").
   /\bwhite\s*spot\b|\bdead\s*pixel\b/gi,
+  // An instalment scheme nobody approved (account check 2026-12-28, #58:
+  // "bisa pakai kartu kredit, Spaylater atau Kredivo via Shopee"). The
+  // approved answer is "bring your KTP to the shop and we check the options".
+  /\b(?:s\s*pay\s*later|shopee\s*pay\s*later|kredivo|akulaku|home\s*credit|indodana|atome|gopay\s*later|kartu\s+kredit|tenor\s+\d+\s*(?:bulan|bln|x))\b|\bcicilan\s+0\s*%/gi,
 ];
 
 const squash = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
@@ -1467,6 +1480,34 @@ export function claimPhrase(
     }
   }
   return null;
+}
+
+const ENGLISH_WORDS = new Set(
+  "the we have is are what what's for you your can find that this with our maybe would like which how there it's it of to starting from at help looking cheapest i get more on please hello hi".split(
+    " ",
+  ),
+);
+const INDONESIAN_WORDS = new Set(
+  "kak kakak ada yang mau buat untuk aku kita ya sih dan atau mulai dari bisa lagi apa berapa harga sama juga nggak gak ga ini itu di ke tapi kalau sudah belum boleh dong".split(
+    " ",
+  ),
+);
+
+/**
+ * Whether a text reads as English rather than Indonesian (account check
+ * 2026-12-28, #19: "1jt an" / "Ooh, okok 👍🙏" got "The cheapest MacBook we
+ * have is…"). Counts function words, so a model name or "battery health" in
+ * an Indonesian line does not tip it.
+ */
+export function looksEnglish(text: string): boolean {
+  const words = text.toLowerCase().match(/[a-z']+/g) ?? [];
+  let en = 0;
+  let id = 0;
+  for (const w of words) {
+    if (ENGLISH_WORDS.has(w)) en += 1;
+    else if (INDONESIAN_WORDS.has(w)) id += 1;
+  }
+  return en >= 3 && en > 2 * id;
 }
 
 /** Softer ways of inviting a bargain (audit A5, 2026-11-09). */
@@ -1842,6 +1883,12 @@ export function checkReply(input: {
   if (raw.length > MAX_REPLY_CHARS) return "TOO_LONG";
   if (input.unknownSources > 0) return "UNKNOWN_SOURCE";
   if (input.sourceCount === 0) return "NO_SOURCE";
+  if (
+    input.customerTexts !== undefined &&
+    looksEnglish(raw) &&
+    !input.customerTexts.some(looksEnglish)
+  )
+    return "WRONG_LANGUAGE";
   if (STAFF_NOTE.test(raw)) return "STAFF_NOTE";
   if (offersDiscount(raw)) return "DISCOUNT_OFFERED";
   if (inventsLink(raw, input)) return "LINK_INVENTED";

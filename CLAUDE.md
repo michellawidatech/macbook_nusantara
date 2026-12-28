@@ -5274,6 +5274,25 @@ Decisions that outlived those documents:
   the conversation header carry a `HandlerTag` (gold Staff / green Bot, the
   reason in its tooltip). A thread the server did not classify counts as
   staff's — the safe side. No schema change.
+- **The 100-account check, 2026-12-28.** 100 random WhatsApp accounts from
+  20–27 Dec, each judged on its whole conversation against the shelf AT THE
+  TIME (prices reconstructed from the unit ledger — today's would invent
+  wrong prices), then replayed twice against the fixed bot.
+  - **A typed QC phrase can be a fault** (`BROKEN_PART` in
+    `unitCondition.ts`): a broken or failing part (lcd/layar + garis, retak,
+    mati, rusak, "tidak bisa", engsel keras, batre servis…) is said upfront
+    like `UNIT_FAULT_PHRASES`, because QC types its own words and the bot was
+    calling "Camera off" units mulus. Screen spots (Pinkspot, WS, Standgate)
+    stay marks — the owner's classification.
+  - "pricelist cicilan" is an instalment question, not a price list
+    (`INSTALMENT` in `asksPriceList`); a reply naming a provider, card or
+    tenor no source gives is refused (`UNVOUCHED_FACTS`), and the `cicilan`
+    rule points at the approved KTP answer.
+  - **An English reply to a customer writing Indonesian is refused**
+    (`WRONG_LANGUAGE`, `looksEnglish` in policy.ts), and "an" left
+    `EN_WORDS`: "1jt an" had turned a whole chat English.
+  - Conduct rules `noLeak` (never "Meta pre-filled message"),
+    `conditionPerUnit`, `cheapestNamed`, `salam`.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

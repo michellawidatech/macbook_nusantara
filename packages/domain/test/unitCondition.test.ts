@@ -149,3 +149,52 @@ describe("offerLadder — cheapest grade first", () => {
     expect(offerLadder([rich], "s").lead?.photos).toBe(2);
   });
 });
+
+describe("splitCondition — a free-typed broken part is a fault (2026-12-28)", () => {
+  it("says a broken or missing part upfront, whatever QC typed", () => {
+    const typed = [
+      "LCD kemasukan air",
+      "LCD LAMPU DUSGATE",
+      "LCD BLUEPINKYELLOW",
+      "LCD luka dikit",
+      "lcd garis tipis",
+      "wifi bermasalah",
+      "Frame pecah",
+      "frame retak tipis",
+      "Port Bawah tidak bisa",
+      "Port atas ga masuk",
+      "Camera off",
+      "Touch ID off",
+      "Trackpad no respon",
+      "Trackpad keras",
+      "keyboard w keras",
+      "Engsel kendor",
+      "Batreservis",
+      "BATTERY SERVICE",
+    ];
+    expect(splitCondition(typed.join(", "))).toEqual({
+      faults: typed,
+      marks: [],
+    });
+  });
+
+  it("leaves cosmetic marks, screen spots, colours and extras as marks", () => {
+    const marks = [
+      "Normal",
+      "Mulus",
+      "Lecet halus",
+      "Dent di sudut",
+      "Dent penyok cover",
+      "Bekas stiker",
+      "Pinkspot",
+      "Bluespot",
+      "WS",
+      "White spot",
+      "Standgate",
+      "FULLSET",
+      "SPACE GRAY",
+      "GARANSI APPLE 22/12/2026",
+    ];
+    expect(splitCondition(marks.join(", "))).toEqual({ faults: [], marks });
+  });
+});

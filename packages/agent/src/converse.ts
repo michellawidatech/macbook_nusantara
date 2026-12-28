@@ -1302,6 +1302,8 @@ export async function converse(
         return `${head} It reads like a note to a colleague about the customer ("pelanggan tanya…", "dia tanya…"). Write TO the customer, as "kakak": answer what you can, and if a person must answer, hand over with handoff_to_staff and put the note in its summary. Send the corrected reply.`;
       case "LINK_INVENTED":
         return `${head} It sends a link no lookup returned. Send only a link from a unit's links in this turn's stock results; when the unit has none, say they can order straight through this WhatsApp chat. Send the corrected reply.`;
+      case "WRONG_LANGUAGE":
+        return `${head} It is in English, but the customer writes Indonesian. Send the same reply in Indonesian, as "kak".`;
       case "TOO_LONG":
         return `${head} It is too long (${message.length} characters). Short WhatsApp lines: say what must be said, once. Send the shorter reply.`;
       case "EMPTY":

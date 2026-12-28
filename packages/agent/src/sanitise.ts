@@ -254,7 +254,8 @@ const EN_WORDS = new Set([
   "of",
   "to",
   "a",
-  "an",
+  // Not "an": "1jt an" is Indonesian for "around a million" (account check
+  // 2026-12-28, #19), and it turned a Jakarta customer's chat English.
   "if",
   "not",
   "yes",

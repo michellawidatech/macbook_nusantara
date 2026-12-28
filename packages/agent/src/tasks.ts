@@ -75,6 +75,7 @@ export type TaskNeed = keyof typeof TASK_NEED;
 /** Why, when there is no unit to name. Also a vocabulary the web knows. */
 export const TASK_REASON = {
   noSource: "tidak ada sumber untuk jawabannya",
+  language: "balasan bot dalam bahasa Inggris",
   unknownSource: "sumber jawabannya tidak dikenal",
   tooLong: "draf terlalu panjang",
   empty: "draf kosong",
@@ -282,6 +283,11 @@ export function heldReplyTask(
       return {
         topic: "other",
         summary: taskNote("reply", TASK_REASON.tooLong, draft),
+      };
+    case "WRONG_LANGUAGE":
+      return {
+        topic: "other",
+        summary: taskNote("reply", TASK_REASON.language, draft),
       };
     case "EMPTY":
       return {
