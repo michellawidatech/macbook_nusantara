@@ -13,6 +13,7 @@
  * received — sitting in Postgres, written by the webhook — never appeared on
  * screen for anybody.
  */
+import type { ChatHandler, StaffReason } from "@nusantara/domain";
 import { api } from "./api.js";
 import type { BotWait } from "./botWait.js";
 
@@ -75,6 +76,10 @@ export interface InboxThread {
   autoReply: boolean;
   /** The A/B test group this chat is in (2026-12-28), or null. */
   abArm?: "BOT" | "STAFF" | "OVERFLOW" | null;
+  /** Who answers this chat now (2026-12-28) — `chatHandler` in packages/domain. */
+  handler?: ChatHandler;
+  /** Why a person answers it; null while the bot does. */
+  handlerReason?: StaffReason | null;
   /** Set while the bot has handed this thread to a person and nobody answered. */
   handoff: Handoff | null;
   /** The kinds of this thread's open action items. */
@@ -225,6 +230,10 @@ export interface InboxConversation {
   autoReply: AutoReplyState;
   /** The A/B test group this chat is in (2026-12-28), or null. */
   abArm?: "BOT" | "STAFF" | "OVERFLOW" | null;
+  /** Who answers this chat now (2026-12-28) — `chatHandler` in packages/domain. */
+  handler?: ChatHandler;
+  /** Why a person answers it; null while the bot does. */
+  handlerReason?: StaffReason | null;
   /**
    * Who the shop knows this number to be, matched on the phone. Null for a
    * number that has never bought anything, and the page must say so rather

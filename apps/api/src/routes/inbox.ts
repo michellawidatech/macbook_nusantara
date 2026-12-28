@@ -51,7 +51,12 @@ import {
   threadWindow,
   windowClosedMessage,
 } from "./threadWindow.js";
-import { channelOf, igsidOf } from "@nusantara/domain";
+import {
+  channelOf,
+  chatHandler,
+  igsidOf,
+  type ChatHandlerReading,
+} from "@nusantara/domain";
 import {
   CHATBOT_STORE,
   Prisma,
@@ -73,6 +78,9 @@ import {
   staffTypedReply,
   abStaffThreads,
   loadAbState,
+  loadInstagramBot,
+  BOT_LIMIT_WINDOW_MS,
+  BOT_REPLY_LIMIT,
 } from "@nusantara/agent";
 import { realName } from "@nusantara/domain";
 import type { Logger } from "@nusantara/logging";
@@ -415,6 +423,81 @@ async function humanRepliedAt(
   return out;
 }
 
+/**
+ * The bot's replies per thread inside the reply limit's window (the last 24
+ * hours, and nothing before a Clear chat) — what `chatHandler` reads as
+ * LIMIT. A `/new` (testers only) is not looked at here.
+ */
+async function botTurnsByThread(
+  db: PrismaClient,
+  froms: readonly string[],
+  now: Date,
+): Promise<Map<string, number>> {
+  if (froms.length === 0) return new Map();
+  const since = new Date(now.getTime() - BOT_LIMIT_WINDOW_MS);
+  const rows = await db.$queryRaw<Array<{ from: string; n: number }>>(
+    Prisma.sql`
+      SELECT m."from", COUNT(DISTINCT m."answeredAt")::int AS "n"
+        FROM "WaMessage" m
+        LEFT JOIN "WaThreadMemory" t ON t."from" = m."from"
+       WHERE m."from" = ANY(${[...froms]}::text[])
+         AND m."direction" = 'IN'
+         AND m."answeredByAgent" = true
+         AND m."answeredAt" > (${since}::timestamptz AT TIME ZONE 'UTC')
+         AND (t."clearedAt" IS NULL OR m."answeredAt" > t."clearedAt")
+       GROUP BY 1
+    `,
+  );
+  return new Map(rows.map((r) => [r.from, r.n]));
+}
+
+/**
+ * Who answers each listed chat now — the bot or a person (2026-12-28) — so
+ * staff can see which chats are theirs. `chatHandler` is the rule.
+ */
+async function handlersFor(
+  db: PrismaClient,
+  threads: ReadonlyArray<{
+    phone: string;
+    autoReply: boolean;
+    abStaff: boolean;
+    humanAgentOnly: boolean;
+    handedOver: boolean;
+    openTasks: number;
+  }>,
+  now: Date,
+): Promise<Map<string, ChatHandlerReading>> {
+  const froms = threads.map((t) => t.phone);
+  const [turns, human, instagramBotOn] = await Promise.all([
+    botTurnsByThread(db, froms, now),
+    humanRepliedAt(db, froms),
+    threads.some((t) => t.phone.startsWith("ig:"))
+      ? loadInstagramBot(db)
+      : Promise.resolve(true),
+  ]);
+  return new Map(
+    threads.map((t) => {
+      const at = human.get(t.phone);
+      return [
+        t.phone,
+        chatHandler({
+          abStaff: t.abStaff,
+          autoReply: t.autoReply,
+          instagram: t.phone.startsWith("ig:"),
+          instagramBotOn,
+          humanAgentOnly: t.humanAgentOnly,
+          handedOver: t.handedOver,
+          botTurns: turns.get(t.phone) ?? 0,
+          replyLimit: BOT_REPLY_LIMIT,
+          openTasks: t.openTasks,
+          staffActive:
+            at !== undefined && now.getTime() - at.getTime() < STAFF_ACTIVE_MS,
+        }),
+      ];
+    }),
+  );
+}
+
 export function inboxRouter(
   db: PrismaClient,
   sent: InboxSentDeps | null = null,
@@ -622,6 +705,8 @@ export function inboxRouter(
             ).map((c): [string, string | null] => [`ig:${c.igsid}`, c.username])
           : [],
       );
+      const rowOf = new Map(rows.map((r) => [r.phone, r]));
+      const r0 = (phone: string) => rowOf.get(phone);
       const threads = rows
         .map((r) => ({
           ...(() => {
@@ -694,7 +779,32 @@ export function inboxRouter(
             b.lastAt.localeCompare(a.lastAt) || a.phone.localeCompare(b.phone),
         );
 
-      res.json({ threads });
+      // Who answers each chat now: the bot or a person (2026-12-28).
+      const handlers = await handlersFor(
+        db,
+        threads.map((t) => ({
+          phone: t.phone,
+          autoReply: r0(t.phone)?.autoReply ?? true,
+          abStaff:
+            ab.running &&
+            (ab.arms.get(t.phone) ?? "BOT") !== "BOT" &&
+            !ab.switchedOn.has(t.phone),
+          humanAgentOnly: t.humanAgentOnly,
+          handedOver: t.handoff !== null,
+          openTasks: t.openActions.length,
+        })),
+        now,
+      );
+      res.json({
+        threads: threads.map((t) => {
+          const h = handlers.get(t.phone);
+          return {
+            ...t,
+            handler: h?.handler ?? "BOT",
+            handlerReason: h?.reason ?? null,
+          };
+        }),
+      });
     } catch (err) {
       next(err);
     }
@@ -914,8 +1024,34 @@ export function inboxRouter(
         : null;
 
       const ab = await loadAbState(db);
+      const handler = (
+        await handlersFor(
+          db,
+          [
+            {
+              phone: phone.data,
+              autoReply: memory?.autoReply ?? true,
+              abStaff:
+                ab.running &&
+                (ab.arms.get(phone.data) ?? "BOT") !== "BOT" &&
+                !ab.switchedOn.has(phone.data),
+              humanAgentOnly: window.tag === "HUMAN_AGENT",
+              handedOver: messages.some(
+                (m) => m.direction === "IN" && m.status === "PERLU_STAF",
+              ),
+              openTasks: await db.chatAction.count({
+                where: { from: phone.data, status: "OPEN" },
+              }),
+            },
+          ],
+          new Date(),
+        )
+      ).get(phone.data);
       res.json({
         phone: phone.data,
+        /** Who answers this chat now (2026-12-28). */
+        handler: handler?.handler ?? "BOT",
+        handlerReason: handler?.reason ?? null,
         /** The A/B test group (2026-12-28), or null when not in a test. */
         abArm: ab.arms.get(phone.data) ?? null,
         // The most recent profile name Meta sent, since a customer can

@@ -60,6 +60,7 @@
  * has not written yet says None rather than being invented.
  */
 import { AbArmTag } from "./AbTestCard.js";
+import { HandlerTag } from "./HandlerTag.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
@@ -990,6 +991,10 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
         }
         extra={
           <Flex align="center" gap={8}>
+            <HandlerTag
+              handler={conversation.handler}
+              reason={conversation.handlerReason}
+            />
             <AbArmTag arm={conversation.abArm} />
             {!compact && (
               <>

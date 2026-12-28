@@ -25,6 +25,7 @@ import {
   Badge,
   Empty,
   Flex,
+  Segmented,
   Skeleton,
   Tag,
   Tooltip,
@@ -54,6 +55,19 @@ import {
   type ChatCategory,
 } from "../../lib/chatCategory.js";
 import { CategoryTag } from "./CategoryTag.js";
+import { HandlerTag } from "./HandlerTag.js";
+import {
+  draftKey,
+  usePersistentState,
+} from "../../hooks/usePersistentState.js";
+
+/**
+ * Which chats the list shows (2026-12-28): the ones a person answers, the ones
+ * the bot answers, or all. Kept on this device; staff open on their own.
+ */
+export type HandlerView = "STAFF" | "BOT" | "ALL";
+const parseView = (v: unknown): HandlerView | undefined =>
+  v === "STAFF" || v === "BOT" || v === "ALL" ? v : undefined;
 
 /**
  * What the list calls a thread: the best name the server has, else the number.
@@ -143,6 +157,11 @@ export function ThreadList({
 }: ThreadListProps) {
   const { t } = useTranslation();
   const [filter, setFilter] = useState<ChatCategory | null>(null);
+  const [view, setView] = usePersistentState<HandlerView>(
+    draftKey("chat.handlerView"),
+    "STAFF",
+    parseView,
+  );
   const {
     token: {
       colorPrimaryBg,
@@ -178,9 +197,17 @@ export function ThreadList({
     );
 
   const searching = query.trim() !== "";
-  const found = searching
+  const matched = searching
     ? threads.filter((c) => threadMatches(c, query))
     : threads;
+  // A chat the server did not classify is a person's to look at.
+  const staffOf = (c: InboxThread) => c.handler !== "BOT";
+  const staffCount = matched.filter(staffOf).length;
+  const staffWaiting = matched.filter((c) => staffOf(c) && c.needsReply).length;
+  const found =
+    view === "ALL"
+      ? matched
+      : matched.filter((c) => staffOf(c) === (view === "STAFF"));
   const counts = categoryCounts(found);
   // A chosen category stays offered while it is chosen, even emptied by a
   // refresh, or there would be no chip to press to undo it.
@@ -193,6 +220,54 @@ export function ThreadList({
 
   return (
     <nav aria-label={t("chat.recentChats", "Recent chats")}>
+      <div
+        style={{
+          padding: "8px 14px",
+          borderBottom: `1px solid ${colorBorderSecondary}`,
+        }}
+      >
+        <Segmented<HandlerView>
+          block
+          size="small"
+          value={view}
+          onChange={setView}
+          aria-label={t("chat.handler.view", "Who answers")}
+          options={[
+            {
+              value: "STAFF",
+              label: (
+                <span data-view="STAFF">
+                  {t("chat.handler.viewStaff", "Staff answers")} ({staffCount})
+                  {staffWaiting > 0 && (
+                    <Badge
+                      count={staffWaiting}
+                      size="small"
+                      style={{ marginInlineStart: 4 }}
+                    />
+                  )}
+                </span>
+              ),
+            },
+            {
+              value: "BOT",
+              label: (
+                <span data-view="BOT">
+                  {t("chat.handler.viewBot", "Bot answers")} (
+                  {matched.length - staffCount})
+                </span>
+              ),
+            },
+            {
+              value: "ALL",
+              label: (
+                <span data-view="ALL">
+                  {t("chat.category.all", "All")} ({matched.length})
+                </span>
+              ),
+            },
+          ]}
+        />
+      </div>
       {chips.length > 0 && (
         <Flex
           wrap
@@ -230,7 +305,20 @@ export function ThreadList({
           description={
             searching && found.length === 0
               ? t("chat.search.none", "No chat matches that name or number.")
-              : t("chat.category.noneInFilter", "No chats in this category.")
+              : view === "STAFF" && found.length === 0
+                ? t(
+                    "chat.handler.noneForStaff",
+                    "No chat needs a person right now — the bot has the rest.",
+                  )
+                : view === "BOT" && found.length === 0
+                  ? t(
+                      "chat.handler.noneForBot",
+                      "The bot is answering no chat right now.",
+                    )
+                  : t(
+                      "chat.category.noneInFilter",
+                      "No chats in this category.",
+                    )
           }
         />
       )}
@@ -333,13 +421,12 @@ export function ThreadList({
                 </span>
               )}
             </Flex>
-            {categories.length > 0 && (
-              <Flex wrap gap={4} style={{ marginTop: 4 }}>
-                {categories.map((cat) => (
-                  <CategoryTag key={cat} category={cat} />
-                ))}
-              </Flex>
-            )}
+            <Flex wrap gap={4} style={{ marginTop: 4 }}>
+              <HandlerTag handler={c.handler} reason={c.handlerReason} />
+              {categories.map((cat) => (
+                <CategoryTag key={cat} category={cat} />
+              ))}
+            </Flex>
           </button>
         );
       })}

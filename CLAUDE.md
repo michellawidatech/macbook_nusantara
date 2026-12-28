@@ -5260,6 +5260,20 @@ Decisions that outlived those documents:
     not sold to (⚠️ #57 still is — AI variance).
   - The sheet is `.context/Chatbot test cases 2026-12-28 (before and
     after).xlsx`; the replay script is in `.context/sample100-2026-12-28/`.
+- **Who answers each chat is on the screen — 2026-12-28.** *"Make sure we
+  separate handled by human and the chatbot so human knows which one they
+  should answer."* `chatHandler` (packages/domain chatHandler.ts) is the one
+  reading: STAFF when the chat is in the A/B staff group (`AB_STAFF`), the
+  bot is off for it (`BOT_OFF`), it is Instagram with the IG bot off, it is
+  past the 24 h window, it was handed over, the bot has used its
+  `BOT_REPLY_LIMIT` replies (`LIMIT`), a task is open, or a colleague typed
+  in the last 15 min; else BOT. `GET /api/inbox` and `/:phone` carry
+  `handler`/`handlerReason` (bot turns counted in SQL since the clear).
+  /chat's thread list opens on **Staff answers (n)** with *Bot answers* and
+  *All* beside it (kept per device, `chat.handlerView`), and every row and
+  the conversation header carry a `HandlerTag` (gold Staff / green Bot, the
+  reason in its tooltip). A thread the server did not classify counts as
+  staff's — the safe side. No schema change.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

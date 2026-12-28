@@ -6319,6 +6319,25 @@ export const id: Record<string, string> = {
   "invoicePnl.description": "Keterangan",
   "invoicePnl.codeShareNote":
     "Diskon tiap barang sudah termasuk bagiannya dari kode diskon faktur, dibagi menurut harga.",
+  "chat.handler.abStaff": "Tes A/B: chat ini dijawab staf",
+  "chat.handler.botOff": "Bot dimatikan untuk chat ini",
+  "chat.handler.instagramOff": "Bot Instagram sedang mati",
+  "chat.handler.humanWindow":
+    "Instagram lewat 24 jam: hanya staf yang boleh membalas",
+  "chat.handler.handedOver": "Bot menyerahkan chat ini ke staf",
+  "chat.handler.limit":
+    "Bot sudah mengirim jatah balasannya untuk percakapan ini",
+  "chat.handler.task": "Ada tugas terbuka yang perlu staf",
+  "chat.handler.staffActive": "Rekan staf sedang membalas",
+  "chat.handler.bot": "Bot yang menjawab chat ini",
+  "chat.handler.staffTag": "Staf",
+  "chat.handler.botTag": "Bot",
+  "chat.handler.view": "Siapa yang menjawab",
+  "chat.handler.viewStaff": "Dijawab staf",
+  "chat.handler.viewBot": "Dijawab bot",
+  "chat.handler.noneForStaff":
+    "Tidak ada chat yang perlu staf saat ini — sisanya dijawab bot.",
+  "chat.handler.noneForBot": "Bot sedang tidak menjawab chat apa pun.",
   "abTest.title": "Tes A/B: bot vs staf",
   "abTest.arm.bot": "Grup bot",
   "abTest.arm.staff": "Grup staf",

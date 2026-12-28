@@ -162,10 +162,56 @@ describe("a STAFF-group chat in the inbox", () => {
     const row = list.body.threads.find((t: { phone: string }) => t.phone === n);
     expect(row.autoReply).toBe(false);
     expect(row.abArm).toBe("STAFF");
+    expect(row.handler).toBe("STAFF");
+    expect(row.handlerReason).toBe("AB_STAFF");
 
     const one = await request(app).get(`/api/inbox/${n}`).set("Cookie", staff);
     expect(one.body.abArm).toBe("STAFF");
     expect(one.body.autoReply.enabled).toBe(false);
+    expect(one.body.handler).toBe("STAFF");
+  });
+});
+
+describe("who answers each chat (2026-12-28)", () => {
+  it("is the bot until it has sent its replies, then staff", async () => {
+    const n = "628123450001";
+    const base = Date.now() - 30 * 60_000;
+    for (let i = 0; i < 3; i++) {
+      const m = await say(n, new Date(base + i * 60_000));
+      const list = await request(app).get("/api/inbox").set("Cookie", staff);
+      const row = list.body.threads.find(
+        (t: { phone: string }) => t.phone === n,
+      );
+      expect(row.handler, `after ${i} bot replies`).toBe("BOT");
+      await db.waMessage.update({
+        where: { id: m.id },
+        data: {
+          status: "DIJAWAB_AGEN",
+          replyText: "Halo kak",
+          answeredByAgent: true,
+          answeredAt: new Date(base + i * 60_000 + 5_000),
+        },
+      });
+    }
+    const list = await request(app).get("/api/inbox").set("Cookie", staff);
+    const row = list.body.threads.find((t: { phone: string }) => t.phone === n);
+    expect(row.handler).toBe("STAFF");
+    expect(row.handlerReason).toBe("LIMIT");
+    const one = await request(app).get(`/api/inbox/${n}`).set("Cookie", staff);
+    expect(one.body.handlerReason).toBe("LIMIT");
+  });
+
+  it("is staff while a message waits on a person", async () => {
+    const n = "628123450002";
+    const m = await say(n, new Date(Date.now() - 5 * 60_000));
+    await db.waMessage.update({
+      where: { id: m.id },
+      data: { status: "PERLU_STAF", intent: "staf:negotiation" },
+    });
+    const list = await request(app).get("/api/inbox").set("Cookie", staff);
+    const row = list.body.threads.find((t: { phone: string }) => t.phone === n);
+    expect(row.handler).toBe("STAFF");
+    expect(row.handlerReason).toBe("HANDED_OVER");
   });
 });
 

@@ -21,3 +21,4 @@ export * from "./chatChannel.js";
 export * from "./casualText.js";
 export * from "./reconFreeze.js";
 export * from "./chatExperiment.js";
+export * from "./chatHandler.js";
