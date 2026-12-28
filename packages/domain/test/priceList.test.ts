@@ -124,3 +124,28 @@ describe("the chatbot's list: grades and few left (2026-11-18)", () => {
     );
   });
 });
+
+describe("a unit's faults on the list (2026-12-28)", () => {
+  const units = [
+    {
+      product: 'iMac 21" 2019',
+      variant: "i5",
+      price: 8_500_000,
+      grade: "B",
+      faults: ["Layar ada garis"],
+    },
+    { product: 'iMac 21" 2019', variant: "i5", price: 8_900_000, grade: "B" },
+  ];
+  it("gives a faulty unit its own line, named by the fault, not the grade's words", () => {
+    const lines = priceListLines(units);
+    expect(lines).toHaveLength(2);
+    expect(lines.find((l) => l.faults)?.faults).toEqual(["Layar ada garis"]);
+    const text = priceListText(lines, { gradeWord: () => "ada lecet tipis" });
+    expect(text).toMatch(/• i5 layar ada garis: Rp\s8\.500\.000/);
+    expect(text).toMatch(/• i5 ada lecet tipis: Rp\s8\.900\.000/);
+  });
+  it("ignores blank fault phrases", () => {
+    const [l] = priceListLines([{ ...units[1]!, faults: [" ", ""] }]);
+    expect(l!.faults).toBeUndefined();
+  });
+});

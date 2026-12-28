@@ -132,6 +132,8 @@ import {
   runRules,
   visitReplyTurn,
   priceListTurn,
+  shelfOverviewTurn,
+  mediaOnlyGreetingTurn,
   type RemindedVisit,
   costMicros,
   dispatchTool,
@@ -1402,7 +1404,18 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
       // The customer's answer to a visit reminder is read by code first,
       // whichever bot answers (2026-10-27): yes keeps it, no closes it, a new
       // time moves it. Anything else falls through to the ordinary turn.
-      if (reminded && !route)
+      // A first message that is only a sticker or a picture (2026-12-28):
+      // a fixed Indonesian hello, not the AI's guess at a language.
+      if (
+        !route &&
+        history.length === 0 &&
+        batch.every(
+          (m) =>
+            !m.text?.trim() && m.msgType !== "text" && m.msgType !== "location",
+        )
+      )
+        result = mediaOnlyGreetingTurn({ ctx });
+      if (!result && reminded && !route)
         result = await visitReplyTurn({
           db,
           ctx,
@@ -1421,6 +1434,17 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
           ctx,
           text: current,
           capabilities,
+          ...(dispatch ? { dispatch } : {}),
+        });
+      // "MacBook Intel series yang ready apa aja ya?" and a bare "harga?"
+      // (2026-12-28): the shelf's lowest price per line, by code.
+      if (!result && !route && !list)
+        result = await shelfOverviewTurn({
+          db,
+          ctx,
+          text: current,
+          capabilities,
+          unitInFocus: lastShown.length > 0,
           ...(dispatch ? { dispatch } : {}),
         });
       if (result) {

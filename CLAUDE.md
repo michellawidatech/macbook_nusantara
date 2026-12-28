@@ -5236,6 +5236,30 @@ Decisions that outlived those documents:
     by normalised phone), with a 95% interval on the buying-rate difference.
     At ~10 bot chats a day it will read "not enough chats" for weeks.
 
+- **The 100-chat check, fixed — 2026-12-28.** A random 100 of the bot's
+  17–27 Dec replies were judged (67 Good / 23 Weak / 10 Wrong) and the themes
+  fixed; replayed on a prod copy they read 97 / 2 / 0 (one photo case not
+  judgeable without photos). By code, before the AI (apps/worker draft.ts):
+  - **`shelfOverviewTurn`** (packages/agent `shelfOverview.ts`): "Intel yang
+    ready apa aja?" — the Instagram ad's button — gets one line per family
+    with year range and floor, cheapest first (`asksIntelRange`); a bare
+    "harga?" with no model named gets Air/Pro × Intel/M1 floors and the top
+    price (`asksBarePrice`, not when a unit is in focus or another cost —
+    ongkir, DP, tukar tambah — is asked). Off with the price switch.
+  - **`mediaOnlyGreetingTurn`**: a chat that opens with only a sticker or a
+    picture gets the fixed Indonesian hello (the AI answered half in English).
+  - The price list prints a unit's FAULTS (`splitCondition`) instead of its
+    grade's words, and a faulty unit is its own line (`PriceListLine.faults`).
+  - `search_stock`: "touch bar" is one word matching `TOUCH_BAR_MODELS` ("tb"
+    is NOT an alias — it is storage), several YEARS are alternatives
+    (`wordClauses`: "2020 or 2021" found nothing), and an Apple-silicon pick
+    never gets an Intel step-up. `asksShopLocation` reads "dimn".
+  - Rulebook (conduct.ts): ad preset + a question answers the question only;
+    a sticker after a question answers the question; read garbled
+    voice-typing; "boleh lihat" is photos; a customer who bought elsewhere is
+    not sold to (⚠️ #57 still is — AI variance).
+  - The sheet is `.context/Chatbot test cases 2026-12-28 (before and
+    after).xlsx`; the replay script is in `.context/sample100-2026-12-28/`.
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look

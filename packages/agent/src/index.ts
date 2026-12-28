@@ -287,6 +287,8 @@ export {
   runRules,
   visitReplyTurn,
   priceListTurn,
+  shelfOverviewTurn,
+  mediaOnlyGreetingTurn,
   PRICE_LIST_MAX_LINES,
   type RemindedVisit,
   type AiFocus,
@@ -490,3 +492,12 @@ export {
   loadAbState,
   type AbState,
 } from "./abTest.js";
+export {
+  asksBarePrice,
+  asksIntelRange,
+  intelOverview,
+  priceOverview,
+  chatPrice,
+  isAppleSilicon,
+  type OverviewLine,
+} from "./shelfOverview.js";

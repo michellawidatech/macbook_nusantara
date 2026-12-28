@@ -67,6 +67,13 @@ import type { AgentStep, PipelineResult } from "../pipeline.js";
 import { isStrongMatch, sameQuestion } from "../retrieval.js";
 import { asksShopLocation } from "../shopLocation.js";
 import {
+  asksBarePrice,
+  asksIntelRange,
+  intelOverview,
+  priceOverview,
+  type OverviewLine,
+} from "../shelfOverview.js";
+import {
   combineResults,
   itemFocusNote,
   mergeItemResults,
@@ -544,6 +551,7 @@ export async function priceListTurn(input: {
         min: string;
         max: string;
         count?: number;
+        faults?: string[];
       }[])
     : [];
   const day = jakartaDay(input.ctx.now);
@@ -571,6 +579,7 @@ export async function priceListTurn(input: {
         product: r.product,
         variant: r.variant,
         ...(r.grade ? { grade: r.grade } : {}),
+        ...(r.faults?.length ? { faults: r.faults } : {}),
         min: BigInt(r.min),
         max: BigInt(r.max),
         count: r.count ?? PRICE_LIST_FEW_LEFT,
@@ -619,6 +628,139 @@ export async function priceListTurn(input: {
           ].join("\n\n");
   }
 
+  kit.trace.push({
+    agent: "ADVISOR",
+    model: "template",
+    tool: null,
+    ok: true,
+    ms: 0,
+    inputTokens: 0,
+    cachedTokens: 0,
+    outputTokens: 0,
+  });
+  return {
+    reply: sanitiseReply(text),
+    rawReply: text,
+    toolsUsed: kit.toolsUsed,
+    steps: 1,
+    sources: ["stock"],
+    verdict: {
+      language: lang,
+      tone: "casual",
+      intent: "ask_price",
+      leadScore: leadScoreOf(u),
+      needsOperations: true,
+      operationsBrief: "",
+      escalate: null,
+    },
+    trace: kit.trace,
+    costMicros: 0,
+    latencyMs: Date.now() - started,
+    shown: [],
+    usedAi: false,
+  };
+}
+
+/**
+ * "MacBook Intel series yang ready apa aja ya?" and a bare "harga?"
+ * (2026-12-28) — answered by code, whichever bot is on: the lowest sell price
+ * per line, from the shelf (`shelfOverview.ts`). The 100-chat check found the
+ * AI listing up to sixteen prices for the first, some wrong, and quoting a
+ * floor the shelf did not have for the second. With the price switch off, or
+ * nothing on the shelf, this returns null and the ordinary turn answers.
+ */
+/**
+ * A conversation that opens with only a sticker or an image (2026-12-28 check,
+ * #21 #47 #49 #70 #74): the AI greeted half of them in English. A sticker says
+ * nothing, so the hello is fixed, in Indonesian, by code.
+ */
+export function mediaOnlyGreetingTurn(input: {
+  readonly ctx: ToolContext;
+}): RulesResult {
+  const u = understand("halo", input.ctx.now, {
+    proposalOpen: false,
+    lastShown: [],
+  });
+  const text = `${reply.greeting("id")}\n${reply.offerHelp("id")}`;
+  return {
+    reply: sanitiseReply(text),
+    rawReply: text,
+    toolsUsed: [],
+    steps: 1,
+    sources: ["greeting"],
+    verdict: {
+      language: "id",
+      tone: "casual",
+      intent: "greeting",
+      leadScore: leadScoreOf(u),
+      needsOperations: false,
+      operationsBrief: "",
+      escalate: null,
+    },
+    trace: [
+      {
+        agent: "ADVISOR",
+        model: "template",
+        tool: null,
+        ok: true,
+        ms: 0,
+        inputTokens: 0,
+        cachedTokens: 0,
+        outputTokens: 0,
+      },
+    ],
+    costMicros: 0,
+    latencyMs: 0,
+    shown: [],
+    usedAi: false,
+  };
+}
+
+export async function shelfOverviewTurn(input: {
+  readonly db: PrismaClient;
+  readonly ctx: ToolContext;
+  readonly text: string;
+  readonly capabilities: AgentCapabilities;
+  readonly unitInFocus: boolean;
+  readonly dispatch?: ToolDispatch;
+}): Promise<RulesResult | null> {
+  const intel = asksIntelRange(input.text);
+  if (!intel && !asksBarePrice(input.text, { unitInFocus: input.unitInFocus }))
+    return null;
+  if (!effectiveCapabilities(input.capabilities).price) return null;
+  const started = Date.now();
+  const u = understand(input.text, input.ctx.now, {
+    proposalOpen: false,
+    lastShown: [],
+  });
+  const lang: Lang = u.language;
+  const kit = turnKit({
+    db: input.db,
+    ctx: input.ctx,
+    capabilities: input.capabilities,
+    dispatch: input.dispatch,
+    u,
+    started,
+  });
+  const out = await kit.call(PRICE_LIST_TOOL, { query: "macbook" });
+  if (!out || "error" in out || out["priceOff"] === true) return null;
+  const lines: OverviewLine[] = (
+    Array.isArray(out["lines"])
+      ? (out["lines"] as {
+          product: string;
+          variant: string;
+          min: string;
+          max: string;
+        }[])
+      : []
+  ).map((r) => ({
+    product: r.product,
+    variant: r.variant,
+    min: BigInt(r.min),
+    max: BigInt(r.max),
+  }));
+  const text = intel ? intelOverview(lines, lang) : priceOverview(lines, lang);
+  if (!text) return null;
   kit.trace.push({
     agent: "ADVISOR",
     model: "template",

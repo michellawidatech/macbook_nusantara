@@ -147,7 +147,12 @@ beforeEach(async () => {
 });
 
 /** One customer message through the worker, no model anywhere. */
-async function turn(id: string, text: string, step: number): Promise<string> {
+async function turn(
+  id: string,
+  text: string | null,
+  step: number,
+  msgType = "text",
+): Promise<string> {
   // Each turn a minute after the last, every one past its quiet window.
   const at = new Date(NOW.getTime() + step * 60_000);
   await owner.waMessage.create({
@@ -156,7 +161,7 @@ async function turn(id: string, text: string, step: number): Promise<string> {
       from: FROM,
       name: "Budi",
       text,
-      msgType: "text",
+      msgType,
       ts: new Date(at.getTime() - 20_000),
       direction: "IN",
       status: "BARU",
@@ -211,6 +216,19 @@ describe("the address always goes with its Google Maps link (owner, 2026-12-27)"
     expect(again).toContain(
       "Google Maps: https://share.google/yOT50VB76MVqPLBMB",
     );
+  });
+});
+
+describe("a chat that opens with only a sticker (2026-12-28 check)", () => {
+  it("is greeted in Indonesian by code", async () => {
+    const hello = await turn("s1", null, 0, "sticker");
+    expect(hello).toContain("Selamat datang di Macbook Nusantara");
+    expect(hello).toContain("Ada yang bisa aku bantu");
+    const run = await owner.agentRun.findFirstOrThrow({
+      where: { from: FROM },
+      include: { steps: true },
+    });
+    expect(run.steps.map((st) => st.model)).toEqual(["template"]);
   });
 });
 

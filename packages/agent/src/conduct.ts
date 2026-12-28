@@ -172,7 +172,42 @@ export const CONDUCT: readonly ConductRule[] = [
     id: "ad",
     // Owner's chat, 2026-12-01: an ad's "Hello! Can I get more info on
     // this?" was answered in English with "the shop is closed".
-    text: "A conversation that started from one of the shop's ads (you are told when): \"Hello! Can I get more info on this?\" is Meta's pre-filled line, not the customer's words — answer in Indonesian, about what the ad shows, and ask what they are looking for. Never say the shop is closed.",
+    text: 'A conversation that started from one of the shop\'s ads (you are told when): "Hello! Can I get more info on this?" is Meta\'s pre-filled line, not the customer\'s words — answer in Indonesian, about what the ad shows, and ask what they are looking for. Never say the shop is closed. When they ALSO asked something ("harga?", "dimana tempatnya?"), answer that and leave the ad out: the Air-vs-Pro explanation is for when they ask what the ad is about, never in place of a price or the address.',
+    where: ["prompt"],
+  },
+  {
+    id: "noText",
+    // 2026-12-28 check, #22: a sticker after an unanswered question got
+    // "Hi kak, what can I help you with?" — in English, and the question lost.
+    text: 'A line like "(the customer sent a sticker)" or "(the customer sent a image)" is the system telling you what arrived, not the customer\'s words or language: reply in Indonesian unless the customer has written English themselves. If an earlier question of theirs in this conversation has no answer yet, answer that now.',
+    where: ["prompt"],
+  },
+  {
+    id: "wantsToSee",
+    // 2026-12-28 check, #45: "boleh lihat Macbook pro 13 M1 16/512" was
+    // answered in words, with no photo.
+    text: '"Boleh lihat …", "mau lihat …", "liat dong" about a model asks to SEE it: find its unit, then call find_unit_photos and send the photos with the one-line answer — never a description in place of a photo the shelf has.',
+    where: ["prompt"],
+  },
+  {
+    id: "garbled",
+    // 2026-12-28 check, #42: "Ka visa Tyler tam bah gg" (voice typing for
+    // "kak bisa tukar tambah gak") got only a greeting.
+    text: 'A message that reads as nonsense is usually voice typing or a slip: read it for the Indonesian it SOUNDS like ("visa tyler tam bah gg" = "bisa tukar tambah gak") and answer that. If you still cannot tell, ask what they meant in one short line — never reply with only a greeting.',
+    where: ["prompt"],
+  },
+  {
+    id: "boughtElsewhere",
+    // 2026-12-28 check, #57: "saya sudah co karena ada promo" got "Yah seru
+    // kak" and a push to buy again.
+    text: 'When they say they already bought elsewhere or chose another shop, say it kindly ("Oh gitu kak, semoga cocok ya"), answer whatever they still asked, and stop selling: no closing question, no payment options. Say you are here if they need anything later.',
+    where: ["prompt"],
+  },
+  {
+    id: "touchBar",
+    // 2026-12-28 check, #96: "touchbar 2020 or 2021?" was told none were
+    // ready while Pro 13\" 2020 i5 and Pro 13\" M1 units were on the shelf.
+    text: 'Touch Bar: every MacBook Pro 13" 2020 (Intel), Pro 13" M1 and Pro 13" M2 has one, and so does every Pro 15" 2016–2019 and Pro 16" 2019. Pro 13" 2016–2019 mostly have one, but the two-port 2016/2017 do not. No Air has one, nor any Pro 14"/16" from 2021 on. Asked for a Touch Bar, call search_stock with the word "touchbar" (plus any year they gave) and offer what it returns.',
     where: ["prompt"],
   },
   {

@@ -1218,6 +1218,8 @@ const STOPWORDS = new Set([
   "unit",
   "dan",
   "atau",
+  "or",
+  "ato",
   "yang",
   "yg",
   "gb",
@@ -1266,6 +1268,8 @@ function gradeIn(query: string | undefined): "A" | "B" | "C" | undefined {
 function tokens(query: string): string[] {
   return (
     appleSiliconWords(query.toLowerCase())
+      // "touch bar", "touch-bar" → one word the search understands.
+      .replace(/\btouch[\s-]*bar\b/g, "touchbar")
       .split(/[\s,/|·]+/)
       // `%` and `_` are LIKE wildcards, and Prisma's `contains` does not escape
       // them. Without this a customer typing "%" matches every row in the table.
@@ -1353,7 +1357,33 @@ export function namesNoLine(query: string): boolean {
 }
 
 const INTEL_LABEL_PREFIXES = ["i3", "i5", "i7", "i9", "m3 ", "m5 ", "m7 "];
+/**
+ * The models with a Touch Bar (2026-12-28 check, #96: "ada yang touchbar 2020
+ * or 2021?" was told none while Pro 13" 2020 and Pro 13" M1 were on the
+ * shelf). Pro 13" 2016/2017 two-port models have none, but the catalogue does
+ * not tell them apart, so they are offered and the unit says which.
+ */
+export const TOUCH_BAR_MODELS: readonly string[] = [
+  'Pro 13" 2016',
+  'Pro 13" 2017',
+  'Pro 13" 2018',
+  'Pro 13" 2019',
+  'Pro 13" 2020',
+  'Pro 13" M1',
+  'Pro 13" M2',
+  'Pro 15" 2016',
+  'Pro 15" 2017',
+  'Pro 15" 2018',
+  'Pro 15" 2019',
+  'Pro 16" 2019',
+];
+
 export function skuTermOr(t: string) {
+  if (t === "touchbar") {
+    return TOUCH_BAR_MODELS.map((m) => ({
+      model: { name: { contains: m, mode: "insensitive" as const } },
+    }));
+  }
   if (t === "@apple") {
     return ["m1", "m2", "m3", "m4", "m5"].map((c) => ({
       model: { name: { contains: ` ${c}`, mode: "insensitive" as const } },
@@ -1411,14 +1441,27 @@ function stockWhere(args: { query?: string }) {
     // An empty serial is valid text and can never be a real one. A NUL byte
     // would be the obvious sentinel and Postgres rejects it outright.
     ...(unusable ? { serial: "" } : {}),
-    ...(words.length
-      ? {
-          AND: words.map((t) => ({
-            OR: skuTermOr(t).map((c) => ({ sku: c })),
-          })),
-        }
-      : {}),
+    ...(words.length ? { AND: wordClauses(words) } : {}),
   };
+}
+
+/**
+ * Every word must match, except that several YEARS are alternatives (2026-12-28
+ * check, #96: "touchbar 2020 or 2021?" asked for either, and requiring both
+ * found nothing).
+ */
+function wordClauses(words: string[]): Prisma.UnitWhereInput[] {
+  const years = words.filter((w) => YEAR_WORD.test(w));
+  const rest = words.filter((w) => !YEAR_WORD.test(w));
+  const clause = (ts: string[]) => ({
+    OR: ts
+      .flatMap((t): Prisma.SkuWhereInput[] => [...skuTermOr(t)])
+      .map((c) => ({ sku: c })),
+  });
+  return [
+    ...rest.map((t) => clause([t])),
+    ...(years.length ? [clause(years)] : []),
+  ];
 }
 
 /** How the shop says a unit out loud. `Sku.name` alone reads "Air M2 256GB". */
@@ -1611,6 +1654,7 @@ async function priceList(
     select: {
       price: true,
       grade: true,
+      description: true,
       sku: {
         select: {
           name: true,
@@ -1644,12 +1688,14 @@ async function priceList(
         variant: u.sku.variantLabel ?? "",
         price: u.price,
         grade: u.grade,
+        faults: splitCondition(u.description).faults,
       })),
     ).map((l) => ({
       category: categoryOf.get(l.product) ?? "",
       product: l.product,
       variant: l.variant,
       ...(l.grade ? { grade: l.grade } : {}),
+      ...(l.faults?.length ? { faults: [...l.faults] } : {}),
       min: l.min.toString(),
       max: l.max.toString(),
       count: l.count,
@@ -2569,10 +2615,17 @@ async function stepUpFrom(
     orderBy: { intakeAt: "desc" },
     take: PRICE_SCAN_LIMIT,
   });
+  // Never from Apple silicon down to Intel (2026-12-28 check, #50/#88: an
+  // Air 2020 i7 was offered as the step up from an Air M1): an older chip
+  // at a higher price is not a step up.
+  const silicon = (name: string) => /\bM\d+\b/.test(name);
+  const mainSilicon = silicon(main.sku.model.name);
   let best: ShelfRow | null = null;
   for (const r of rows) {
     const p = askingPrice(r);
     if (p === null || p <= base || p > ceiling) continue;
+    if (mainSilicon && !silicon(r.sku.model.name) && !silicon(r.sku.name))
+      continue;
     if (best === null || p < askingPrice(best)!) best = r;
   }
   return best;

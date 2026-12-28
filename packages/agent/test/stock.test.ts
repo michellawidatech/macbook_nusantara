@@ -347,6 +347,18 @@ describe("a year, and a question naming no line (2026-12-22)", () => {
   const serials = (v: unknown) =>
     (Array.isArray(v) ? v : []).map((u) => (u as { serial: string }).serial);
 
+  it("reads several years as either, and 'touch bar' as the Touch Bar models (2026-12-28)", async () => {
+    // #96: "ada yang touchbar 2020 or 2021?" was told none.
+    for (const q of ["touchbar 2020 or 2021", "touch bar 2020 2021"]) {
+      const got = serials((await search({ query: q }))["units"]);
+      expect(got, q).toContain("PROM1A");
+      expect(got, q).not.toContain("AIRM1A");
+      expect(got, q).not.toContain("PROM1PRO");
+    }
+    const both = serials((await search({ query: "pro 2020 2021" }))["units"]);
+    expect(both).toEqual(expect.arrayContaining(["PROM1A", "PROM1PRO"]));
+  });
+
   it("matches a year against the product's year, not only its name", async () => {
     for (const q of [
       "m1 2020",

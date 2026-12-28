@@ -19,8 +19,8 @@ const ASKS = new RegExp(
     String.raw`\b(lokasi|alamat|almt|address|location)(nya)?\b(\s+(toko|tokonya|store|offline|showroom|kalian|kakak))?[^.!\n]{0,24}(\?|\b(di\s*mana|dimana|dmn|mana|ya|kak|ka|min|gan|sis|where)\b|$)`,
     String.raw`\b(minta|boleh|bisa|info(in)?|share|kirim(in)?|kasih|tau|tahu|cek)\b[^.!\n]{0,20}\b(lokasi|alamat|almt|address|location)(nya)?\b`,
     // "Tokonya di mana?", "di mana tokonya?"
-    String.raw`\b(toko(nya)?|store(nya)?|offline\s*store(nya)?|showroom(nya)?|tempat(nya)?|kalian|counter(nya)?)\s+(ada\s+)?(di\s*mana|dimana|dmn)\b`,
-    String.raw`\b(di\s*mana|dimana|dmn)\b\s*(ya\s+|sih\s+)?(toko(nya)?|lokasi(nya)?|alamat(nya)?|tempat(nya)?|offline\s*store(nya)?|showroom(nya)?)\b`,
+    String.raw`\b(toko(nya)?|store(nya)?|offline\s*store(nya)?|showroom(nya)?|tempat(nya)?|kalian|counter(nya)?)\s+(ada\s+)?(di\s*mana|dimana|dmn|dimn)\b`,
+    String.raw`\b(di\s*mana|dimana|dmn|dimn)\b\s*(ya\s+|sih\s+)?(toko(nya)?|lokasi(nya)?|alamat(nya)?|tempat(nya)?|offline\s*store(nya)?|showroom(nya)?)\b`,
     // A map, asked for rather than sent.
     String.raw`\b(maps?|gmaps?|g\s*maps|google\s*maps?|share\s*lo[ck]|sharelo[ck]|pin\s*point|titik\s*lokasi)(nya)?\b`,
     // English.

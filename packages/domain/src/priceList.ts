@@ -28,6 +28,13 @@ export interface PriceListUnit {
    * and keeps one line per variant.
    */
   readonly grade?: string | null;
+  /**
+   * The unit's functional faults and missing items (`splitCondition`), said
+   * on the list instead of the grade's words (2026-12-28: a "Layar ada garis"
+   * iMac went out as "ada lecet tipis"). Units with different faults are
+   * lines of their own, so a sound unit is never described by its neighbour.
+   */
+  readonly faults?: readonly string[];
 }
 
 /** One printed line: a variant and the spread of its prices. */
@@ -40,6 +47,8 @@ export interface PriceListLine {
   readonly grade?: string;
   /** How many units the line holds. */
   readonly count: number;
+  /** The faults every unit of the line has, when any. */
+  readonly faults?: readonly string[];
 }
 
 const toBig = (p: bigint | number | null): bigint | null => {
@@ -57,7 +66,13 @@ export function priceListLines(
 ): PriceListLine[] {
   const byKey = new Map<
     string,
-    { product: string; variant: string; grade?: string; prices: bigint[] }
+    {
+      product: string;
+      variant: string;
+      grade?: string;
+      faults: readonly string[];
+      prices: bigint[];
+    }
   >();
   for (const u of units) {
     const price = toBig(u.price);
@@ -65,7 +80,8 @@ export function priceListLines(
     const product = u.product.trim();
     const variant = u.variant.trim();
     const grade = u.grade ?? undefined;
-    const key = `${product}\u0000${variant}\u0000${grade ?? ""}`;
+    const faults = (u.faults ?? []).map((f) => f.trim()).filter(Boolean);
+    const key = `${product}\u0000${variant}\u0000${grade ?? ""}\u0000${faults.join(",").toLowerCase()}`;
     const row = byKey.get(key);
     if (row) row.prices.push(price);
     else
@@ -73,6 +89,7 @@ export function priceListLines(
         product,
         variant,
         ...(grade ? { grade } : {}),
+        faults,
         prices: [price],
       });
   }
@@ -81,10 +98,11 @@ export function priceListLines(
     sensitivity: "base",
   });
   return [...byKey.values()]
-    .map(({ product, variant, grade, prices }) => ({
+    .map(({ product, variant, grade, faults, prices }) => ({
       product,
       variant,
       ...(grade ? { grade } : {}),
+      ...(faults.length ? { faults } : {}),
       min: prices.reduce((a, b) => (b < a ? b : a)),
       max: prices.reduce((a, b) => (b > a ? b : a)),
       count: prices.length,
@@ -142,7 +160,11 @@ export function priceListText(
       groups.push([opts.bold ? `*${l.product}*` : l.product]);
     }
     const price = priceRangeText(l.min, l.max);
-    const words = l.grade && opts.gradeWord ? opts.gradeWord(l.grade) : "";
+    const words = l.faults?.length
+      ? l.faults.map((f) => f.toLowerCase()).join(", ")
+      : l.grade && opts.gradeWord
+        ? opts.gradeWord(l.grade)
+        : "";
     const label = [l.variant, words].filter(Boolean).join(" ");
     const few =
       opts.fewLeft && l.count < opts.fewLeft.below
