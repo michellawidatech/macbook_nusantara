@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkReply, looksEnglish } from "../src/policy";
+import { checkReply, looksEnglish } from "../src/policy.js";
 
 // The 100-account check of 2026-12-28, round 2: what the second fix round
 // still let through.
