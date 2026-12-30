@@ -1420,10 +1420,12 @@ const UNVOUCHED_FACTS: readonly RegExp[] = [
   // An Apple / "resmi" warranty on a unit (MR01 re-test round 4: "garansi
   // Apple sampai Desember", "garansi resmi Apple International").
   /\bwhite\s*spot\b|\bdead\s*pixel\b/gi,
-  // An instalment scheme nobody approved (account check 2026-12-28, #58:
-  // "bisa pakai kartu kredit, Spaylater atau Kredivo via Shopee"). The
-  // approved answer is "bring your KTP to the shop and we check the options".
-  /\b(?:s\s*pay\s*later|shopee\s*pay\s*later|kredivo|akulaku|home\s*credit|indodana|atome|gopay\s*later|kartu\s+kredit|tenor\s+\d+\s*(?:bulan|bln|x))\b|\bcicilan\s+0\s*%/gi,
+  // An instalment scheme staff do not offer. What staff tell customers
+  // (account check 2026-12-28, #2 #47 #58): a credit card, Kredivo or
+  // Spaylater, checked out on Shopee, where the tenor is chosen. Anything
+  // else — another provider, a tenor or a rate — is refused unless a source
+  // says it.
+  /\b(?:akulaku|home\s*credit|indodana|atome|gopay\s*later|tenor\s+\d+\s*(?:bulan|bln|x))\b|\bcicilan\s+0\s*%/gi,
 ];
 
 const squash = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();

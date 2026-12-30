@@ -234,9 +234,9 @@ export const CONDUCT: readonly ConductRule[] = [
   },
   {
     id: "cicilan",
-    // 2026-12-28 account replay, #58: "bisa pakai kartu kredit, Spaylater atau
-    // Kredivo via Shopee" — an instalment scheme nobody approved.
-    text: "An instalment (cicilan, kredit) question gets the approved answer: bring a KTP to the shop and the team checks the options for the unit they pick. Never name a provider, a card, a tenor or an interest rate.",
+    // Staff's own answer (account check 2026-12-28, #2 #47 #58), which
+    // replaced the KTP-at-the-shop answer in the knowledge base.
+    text: 'An instalment (cicilan, kredit) question is answered as staff answer it: "Untuk cicilan bisa pakai kartu kredit, Kredivo atau Spaylater kak, checkout-nya lewat Shopee jadi tenornya bisa langsung dicek di Shopee". Then ask whether they already have a limit, and which unit they want. Never name another provider, a tenor or an interest rate.',
     where: ["prompt"],
   },
   {

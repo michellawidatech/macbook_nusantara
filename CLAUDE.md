@@ -5285,9 +5285,13 @@ Decisions that outlived those documents:
     calling "Camera off" units mulus. Screen spots (Pinkspot, WS, Standgate)
     stay marks — the owner's classification.
   - "pricelist cicilan" is an instalment question, not a price list
-    (`INSTALMENT` in `asksPriceList`); a reply naming a provider, card or
-    tenor no source gives is refused (`UNVOUCHED_FACTS`), and the `cicilan`
-    rule points at the approved KTP answer.
+    (`INSTALMENT` in `asksPriceList`). **Instalments are answered as staff
+    answer them** (2026-12-30, owner: *"follow the staff answers"*): credit
+    card, Kredivo or Spaylater, checked out on Shopee where the tenor is
+    chosen, then "already have a limit?" — the `cicilan` conduct rule. A
+    provider staff do not offer (Akulaku, Home Credit, Atome…), a tenor or a
+    0% rate is still refused (`UNVOUCHED_FACTS`). The KB's K4/K29 said "bring
+    a KTP to the shop" and are corrected by import, not in code.
   - **An English reply to a customer writing Indonesian is refused**
     (`WRONG_LANGUAGE`, `looksEnglish` in policy.ts), and "an" left
     `EN_WORDS`: "1jt an" had turned a whole chat English.

@@ -47,10 +47,22 @@ describe("checkReply — account check round 2 (2026-12-28)", () => {
     ).toBeNull();
   });
 
-  it("refuses an instalment scheme no approved answer names (#58)", () => {
+  it("passes staff's instalment answer (#2, #47, #58)", () => {
     expect(
       check(
         "Bisa kak, pakai kartu kredit, Spaylater atau Kredivo via Shopee ya 😊",
+        ["permisi, kaka mau liat pricelist cicilan nya bolee?"],
+        [
+          "Cukup bawa KTP dan datang langsung ke toko ya kak 😊 Nanti tim kami bantu cekkan opsi dan estimasi cicilan",
+        ],
+      ),
+    ).toBeNull();
+  });
+
+  it("refuses an instalment provider or tenor staff do not offer", () => {
+    expect(
+      check(
+        "Bisa kak, pakai Akulaku tenor 12 bulan ya 😊",
         ["permisi, kaka mau liat pricelist cicilan nya bolee?"],
         [
           "Cukup bawa KTP dan datang langsung ke toko ya kak 😊 Nanti tim kami bantu cekkan opsi dan estimasi cicilan",
