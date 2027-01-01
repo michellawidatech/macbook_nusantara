@@ -235,6 +235,21 @@ export interface ReviewFlagDraft {
 export const clip = (s: unknown, n: number) =>
   typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, n) : "";
 
+/*
+ * A phone number, as people type one: 0…/62… then 8, with any run of spaces,
+ * dots, dashes, slashes or brackets between the digits — or a bare 8… run of
+ * 9–12 digits. A price ("8.300.000") is neither.
+ */
+const SEP = String.raw`[\s.()/\-\u2013]*`;
+const PHONE = new RegExp(
+  String.raw`(?<!\d)(?<!\d[.,])(?:\(\s*)?(?:\+?62(?:${SEP}0)?|0)${SEP}8(?:${SEP}\d){7,11}` +
+    String.raw`|(?<![A-Za-z0-9])(?<!\d[.,])8\d{8,11}(?![.,]?\d)`,
+  "g",
+);
+
+/** For the checker's and the reporter's prompts: no phone number goes in. */
+export const maskPhones = (s: string) => s.replace(PHONE, "[number]");
+
 /**
  * The JSON in an answer. Sonnet 5.5 honours `output_config.format` and
  * answers bare JSON; Haiku 4.5 on the shop's setup token (2026-11-20) wrote

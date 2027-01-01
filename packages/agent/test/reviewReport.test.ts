@@ -1,6 +1,11 @@
 /** The nightly report's prompt and the reading of its answer (2027-01-01). */
 import { describe, expect, it } from "vitest";
-import { REPORT_SCHEMA, buildReportPrompt, readReport } from "../src/index.js";
+import {
+  REPORT_SCHEMA,
+  buildReportPrompt,
+  maskPhones,
+  readReport,
+} from "../src/index.js";
 
 const prompt = buildReportPrompt({
   flags: [
@@ -71,6 +76,45 @@ describe("the reporter's prompt", () => {
       "items",
       "recurred",
     ]);
+  });
+});
+
+describe("masking phone numbers", () => {
+  it.each([
+    "0812-3456-7890",
+    "0812 - 3456 - 7890",
+    "+62 (812) 3456-7890",
+    "(+62) 812 3456 7890",
+    "(0812) 3456 7890",
+    "0812/3456/7890",
+    "+6281234567890",
+    "wa0812 3456 7890",
+    "8123456789",
+  ])("%s", (number) => {
+    const out = maskPhones(`hubungi ${number} ya`);
+    expect(out).toContain("[number]");
+    expect(out).not.toMatch(/\d{3}/);
+  });
+
+  it("leaves prices, specs and short numbers", () => {
+    const text =
+      "Rp 8.300.000 - 8.500.000, 8300000, 850.000, 8/256, 2020, Rp 10.800.000.000";
+    expect(maskPhones(text)).toBe(text);
+  });
+
+  it("covers the knowledge base in the report prompt", () => {
+    const { user } = buildReportPrompt({
+      flags: [],
+      knowledge: [
+        {
+          handle: "K1",
+          question: "Bisa WA 0812 3456 7890?",
+          answer: "Ke 8123456789 kak.",
+        },
+      ],
+      earlierItems: [],
+    });
+    expect(user).toContain("K1: Q: Bisa WA [number]? A: Ke [number] kak.");
   });
 });
 

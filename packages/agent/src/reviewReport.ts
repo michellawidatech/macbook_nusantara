@@ -4,7 +4,7 @@
  * c1…cn and never as phone numbers.
  */
 
-import { clip, codeOf, oneLine, parseAnswer } from "./review.js";
+import { clip, codeOf, maskPhones, oneLine, parseAnswer } from "./review.js";
 
 export const REVIEW_ITEM_KINDS = [
   "INSIGHT",
@@ -55,9 +55,7 @@ export interface ReportPrompt {
   readonly chats: ReadonlyMap<string, ReportChat>;
 }
 
-/** A number a customer typed into a line the reviewer quoted. */
-const PHONE = /(?:\+?62|\b0)[\s.-]?8(?:[\s.-]?\d){7,11}/g;
-const noPhone = (s: string) => oneLine(s).replace(PHONE, "[number]");
+const noPhone = (s: string) => maskPhones(oneLine(s));
 
 const REPORT_SYSTEM = [
   "You write the nightly report on the WhatsApp chatbot of Macbook Nusantara, a shop in Indonesia selling second-hand and new Apple laptops (MacBook) and iPads. You are given what a review of the day's chats found: faults (BAD, IMPROVE) and good replies (GOOD). The shop's owner reads the report and decides what changes tomorrow. Write in plain English, short and concrete, and only what the findings support.",
@@ -87,7 +85,7 @@ export function buildReportPrompt(input: ReportInput): ReportPrompt {
     return `${h} [${f.category}, ${f.severity}] "${noPhone(f.quote)}" — ${noPhone(f.suggestion)}`;
   });
   const knowledge = input.knowledge.map(
-    (k) => `${k.handle}: Q: ${oneLine(k.question)} A: ${oneLine(k.answer)}`,
+    (k) => `${k.handle}: Q: ${noPhone(k.question)} A: ${noPhone(k.answer)}`,
   );
   const earlier = input.earlierItems.map(
     (i) => `${i.id} [${i.kind}] ${noPhone(i.text)}`,

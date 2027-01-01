@@ -1797,14 +1797,41 @@ function isBatteryFigure(text: string, start: number, end: number): boolean {
   );
 }
 
+/** Numbers in a reply that are plainly not a price. */
+const NOT_A_PRICE: readonly RegExp[] = [
+  // M1, i5, A2337.
+  /\b[a-z]{1,2}\d{1,4}\b(?![.,]\d)/gi,
+  // RAM/SSD: 8/256, 16/1TB.
+  /\b(?:4|8|16|18|24|32|36|48|64)\s*\/\s*(?:64|128|256|512|1|2)(?:\s*[gt]b)?\b/gi,
+  // Screen size, and the number in a model's name.
+  /\b1[0-7](?:[.,]\d)?\s*(?:"|”|inch\b|inci\b)/gi,
+  /\b(?:macbook|air|pro|mini|imac|ipad|iphone|watch)\s+(?:1[0-7]|[1-9])\b(?![.,-]\d)/gi,
+  // A year.
+  /\b20[0-3]\d\b/g,
+  // Terms and counts, and a time of day.
+  /\b\d{1,2}\s*(?:bulan|bln|tahun|thn|hari|minggu|jam|menit|unit|core|pcs|x)\b/gi,
+  /\b(?:jam|pukul)\s*\d{1,2}(?:[.:]\d{2})?\b/gi,
+];
+
 /**
- * The prices a reply states, as whole rupiah, read as `checkReply` reads them:
- * a link's digits and a battery reading are not prices. For the nightly
- * review's code check (reviewCheck.ts).
+ * The prices a reply states, as whole rupiah, read as `checkReply` reads them
+ * (a link's digits and a battery reading are not prices) — or null when some
+ * other figure is left that may be a price this reader cannot read
+ * ("7,8-8,3jt", "satunya 7,8"). For the nightly review's code check
+ * (reviewCheck.ts), which may only speak when it has read everything.
  */
-export function priceFigures(reply: string): number[] {
+export function priceFigures(reply: string): number[] | null {
   const text = reply.replace(LINK_RE, " ");
-  return amountSpans(text)
+  const spans = amountSpans(text);
+  let rest = text;
+  for (const a of spans)
+    rest =
+      rest.slice(0, a.start) + " ".repeat(a.end - a.start) + rest.slice(a.end);
+  for (const p of NOT_A_PRICE)
+    rest = rest.replace(p, (m) => " ".repeat(m.length));
+  for (const m of rest.matchAll(/\d+/g))
+    if (!isBatteryFigure(text, m.index, m.index + m[0].length)) return null;
+  return spans
     .filter((a) => !isBatteryFigure(text, a.start, a.end))
     .map((a) => Number(a.value));
 }

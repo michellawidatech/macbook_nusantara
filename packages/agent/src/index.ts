@@ -445,6 +445,7 @@ export {
   REVIEW_SEVERITIES,
   SUGGESTION_MAX,
   buildReviewPrompt,
+  maskPhones,
   readReview,
   reviewScore,
   reviewSystem,

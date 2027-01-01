@@ -11,6 +11,8 @@ import {
   SUGGESTION_MAX,
   clip,
   codeOf,
+  maskPhones,
+  oneLine,
   parseAnswer,
   renderChat,
   shopContext,
@@ -23,6 +25,8 @@ export const CHECK_VERDICTS = ["CONFIRMED", "REJECTED"] as const;
 export type CheckVerdictCode = (typeof CHECK_VERDICTS)[number];
 
 export interface CheckInput {
+  /** The summary from before this window, as the reviewer saw it. */
+  readonly earlier?: string;
   readonly lines: readonly ReviewLine[];
   readonly units: readonly ReviewUnit[];
   readonly flags: readonly {
@@ -52,14 +56,24 @@ export function buildCheckPrompt(input: CheckInput): {
     "",
     "Give one verdict per flag (f1, f2, …) with one short reason in English. Answer in the JSON format given.",
   ].join("\n");
-  const { chat, units } = renderChat(input);
+  const { chat, units } = renderChat({
+    units: input.units,
+    lines: input.lines.map((l) => ({ ...l, text: maskPhones(l.text) })),
+  });
   const flags = input.flags.map(
     (f, i) =>
-      `f${i + 1} [${f.category}, ${f.severity}] quote: "${f.quote}" — suggestion: ${f.suggestion}`,
+      `f${i + 1} [${f.category}, ${f.severity}] quote: "${maskPhones(f.quote)}" — suggestion: ${maskPhones(f.suggestion)}`,
   );
-  const user = [units, chat, `The reviewer's flags:\n${flags.join("\n")}`].join(
-    "\n\n",
-  );
+  const user = [
+    input.earlier
+      ? `Earlier in this chat (summary): ${maskPhones(oneLine(input.earlier))}`
+      : null,
+    units,
+    chat,
+    `The reviewer's flags:\n${flags.join("\n")}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
   return { system, user };
 }
 
@@ -118,15 +132,16 @@ export function readCheck(
 }
 
 /**
- * True when the reply states at least one price and every one is a price the
- * bot's own lookup showed — a flag calling it wrong is then wrong.
+ * True when the reply states at least one price, every figure in it could be
+ * read, and every price is one the bot's own lookup showed — a flag calling it
+ * wrong is then wrong. Anything less is the checker's to judge.
  */
 export function figureBackedByLookup(
   reply: string,
   shown: readonly { readonly price?: string | null }[],
 ): boolean {
   const said = priceFigures(reply);
-  if (said.length === 0) return false;
+  if (!said?.length) return false;
   const known = new Set(
     shown.flatMap((u) => (u.price ? moneyAmounts(u.price) : [])),
   );

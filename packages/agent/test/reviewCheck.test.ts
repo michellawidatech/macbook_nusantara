@@ -62,6 +62,36 @@ describe("the checker's prompt", () => {
   });
 });
 
+describe("the checker's prompt and what it must not carry", () => {
+  const { user } = buildCheckPrompt({
+    earlier: "Mau: Air M1.\nWA 0812 - 3456 - 7890",
+    lines: [
+      {
+        messageId: "wm_a",
+        at,
+        who: "customer",
+        text: "wa +62 (812) 3456-7890",
+      },
+    ],
+    units: [],
+    flags: [
+      {
+        id: "x",
+        category: "OTHER",
+        severity: "BAD",
+        quote: "0812/3456/7890",
+        suggestion: "Call 8123456789.",
+      },
+    ],
+  });
+
+  it("carries the earlier summary, and no phone number of theirs", () => {
+    expect(user).toContain("Earlier in this chat (summary): Mau: Air M1.");
+    expect(user).toContain("[number]");
+    expect(user).not.toMatch(/3456/);
+  });
+});
+
 describe("reading the checker's answer", () => {
   const ids = ["a", "b", "c"];
 
@@ -107,6 +137,22 @@ describe("a flagged price the lookup showed", () => {
     expect(figureBackedByLookup("8,3jt, satunya 7,8jt", shown)).toBe(false);
     expect(figureBackedByLookup("Air M1 ready kak", shown)).toBe(false);
     expect(figureBackedByLookup("8,3jt", [])).toBe(false);
+  });
+
+  it("is not when a figure is there that cannot be read", () => {
+    expect(figureBackedByLookup("Air M1 7,8-8,3jt kak", shown)).toBe(false);
+    expect(figureBackedByLookup("8,3jt, satunya 7,8", shown)).toBe(false);
+    expect(figureBackedByLookup("8,3jt, satunya 7800 aja", shown)).toBe(false);
+    expect(figureBackedByLookup("Air 7,8 atau 8,3jt", shown)).toBe(false);
+  });
+
+  it("is not put off by specs, years, sizes and terms", () => {
+    expect(
+      figureBackedByLookup(
+        'MacBook Air 13" 2020 M1 i5 16GB 8/256, Pro 14 inch, BH 90%, CC 312, garansi 1 bulan, tinggal 1 unit, buka jam 10.00: 8,3jt',
+        shown,
+      ),
+    ).toBe(true);
   });
 
   it("ignores a link's digits and a battery reading", () => {
