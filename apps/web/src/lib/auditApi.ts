@@ -4,7 +4,12 @@
  * Server data in TanStack Query, like `activityApi`: the store carries none
  * of it.
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { api } from "./api.js";
 
 export type ReviewCategory =
@@ -15,7 +20,9 @@ export type ReviewCategory =
   | "TONE"
   | "MISSED_SALE"
   | "OTHER";
-export type ReviewSeverity = "BAD" | "IMPROVE";
+export type ReviewSeverity = "BAD" | "IMPROVE" | "GOOD";
+/** The second model's answer on a flag. Null (not checked) counts as yes. */
+export type CheckVerdict = "CONFIRMED" | "REJECTED";
 export type ReviewRunStatus = "RUNNING" | "DONE" | "STOPPED" | "FAILED";
 
 export const REVIEW_CATEGORIES: readonly ReviewCategory[] = [
@@ -56,6 +63,8 @@ export interface ReviewFlag {
   readonly severity: ReviewSeverity;
   readonly quote: string;
   readonly suggestion: string;
+  readonly checkVerdict: CheckVerdict | null;
+  readonly checkReason: string | null;
   readonly createdAt: string;
   readonly dismissedAt: string | null;
   readonly dismissedBy: string | null;
@@ -81,6 +90,8 @@ export interface ReviewThread {
     readonly severity: ReviewSeverity;
     readonly quote: string;
     readonly suggestion: string;
+    readonly checkVerdict: CheckVerdict | null;
+    readonly checkReason: string | null;
     readonly dismissedAt: string | null;
   }>;
 }
@@ -237,6 +248,73 @@ export function useRequestReviewRun() {
         body: { days },
       }),
     onSuccess: (data) => qc.setQueryData(["audit", "run"], data),
+  });
+}
+
+export type ReportItemKind = "INSIGHT" | "GOOD" | "WRONG" | "PROPOSAL";
+export type ProposalKind = "KB" | "RULE" | "POS";
+export type ProposalStatus = "OPEN" | "APPLIED" | "REJECTED" | "DONE";
+export type ProposalDecision = "apply" | "reject" | "done";
+
+/** One line of a night's report, and the chats it was read from. */
+export interface ReportItem {
+  readonly id: string;
+  readonly kind: ReportItemKind;
+  readonly proposalKind: ProposalKind | null;
+  readonly text: string;
+  readonly question: string | null;
+  readonly answer: string | null;
+  readonly knowledgeId: string | null;
+  readonly status: ProposalStatus;
+  readonly decidedAt: string | null;
+  readonly decidedBy: string | null;
+  /** Whether the next night saw it again; null until one has looked. */
+  readonly recurred: boolean | null;
+  readonly chats: readonly {
+    readonly phone: string;
+    readonly messageId: string | null;
+  }[];
+}
+
+/** `GET /api/audit/report`. `runId` is null when no report exists yet. */
+export interface NightReport {
+  readonly runId: string | null;
+  readonly startedAt: string | null;
+  readonly model: string | null;
+  readonly insights: string;
+  readonly wentWell: string;
+  readonly wentWrong: string;
+  readonly items: readonly ReportItem[];
+  readonly runs: readonly {
+    readonly runId: string;
+    readonly startedAt: string;
+  }[];
+}
+
+/** One night's report; the latest when `runId` is null. */
+export function useNightReport(runId: string | null) {
+  return useQuery({
+    queryKey: ["audit", "report", runId ?? "latest"],
+    queryFn: () =>
+      api<NightReport>(
+        runId
+          ? `/api/audit/report?runId=${encodeURIComponent(runId)}`
+          : "/api/audit/report",
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Apply, reject or mark done. A 409 means somebody got there first. */
+export function useDecideItem() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, what }: { id: string; what: ProposalDecision }) =>
+      api<{ item: ReportItem }>(`/api/audit/items/${id}/${what}`, {
+        method: "POST",
+      }),
+    // Either way the row may have moved: read it again.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["audit", "report"] }),
   });
 }
 

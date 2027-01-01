@@ -38,6 +38,8 @@ const RUN = {
 };
 const FLAG = {
   id: "f1",
+  checkVerdict: null,
+  checkReason: null,
   threadId: "t1",
   from: "628111000777",
   tester: true,
@@ -172,26 +174,28 @@ function serve(opts: { run?: object; flags?: object[]; score?: object } = {}) {
           at: "2026-11-20T07:00:00.000Z",
         };
       }
-      const body = url.startsWith("/api/audit/replies")
-        ? { replies: REPLIES }
-        : url.startsWith("/api/audit/score")
-          ? (opts.score ?? SCORE)
-          : url === "/api/audit/run"
-            ? { pending }
-            : url.startsWith("/api/audit/model")
-              ? { model, defaultModel: "claude-sonnet-5-5", models: MODELS }
-              : url.startsWith("/api/audit/runs")
-                ? { runs: [opts.run ?? RUN] }
-                : url.startsWith("/api/audit/flags?")
-                  ? { flags: opts.flags ?? [FLAG], nextCursor: null }
-                  : url.startsWith("/api/audit/threads/")
-                    ? THREAD
-                    : {
-                        flag: {
-                          id: "f1",
-                          dismissedAt: "2026-11-19T00:00:00.000Z",
-                        },
-                      };
+      const body = url.startsWith("/api/audit/report")
+        ? { runId: null, items: [], runs: [] }
+        : url.startsWith("/api/audit/replies")
+          ? { replies: REPLIES }
+          : url.startsWith("/api/audit/score")
+            ? (opts.score ?? SCORE)
+            : url === "/api/audit/run"
+              ? { pending }
+              : url.startsWith("/api/audit/model")
+                ? { model, defaultModel: "claude-sonnet-5-5", models: MODELS }
+                : url.startsWith("/api/audit/runs")
+                  ? { runs: [opts.run ?? RUN] }
+                  : url.startsWith("/api/audit/flags?")
+                    ? { flags: opts.flags ?? [FLAG], nextCursor: null }
+                    : url.startsWith("/api/audit/threads/")
+                      ? THREAD
+                      : {
+                          flag: {
+                            id: "f1",
+                            dismissedAt: "2026-11-19T00:00:00.000Z",
+                          },
+                        };
       return new Response(JSON.stringify(body), {
         status: 200,
         headers: { "content-type": "application/json" },

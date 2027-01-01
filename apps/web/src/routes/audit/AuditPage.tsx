@@ -28,6 +28,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "../../i18n/translate.js";
 import { ProTable, type ProColumn } from "../../components/ProTable.js";
 import { fmtDateTime } from "../../lib/format.js";
+import { NightReport } from "./NightReport.js";
 import {
   useDismissFlag,
   useReviewModel,
@@ -63,12 +64,22 @@ export function categoryLabel(c: ReviewCategory, t: TFunction): string {
   }
 }
 
-function severityTag(s: ReviewSeverity, t: TFunction) {
-  return s === "BAD" ? (
-    <Tag color="red">{t("audit.sev.bad", "Bad")}</Tag>
-  ) : (
-    <Tag color="gold">{t("audit.sev.improve", "Could be better")}</Tag>
-  );
+/** `muted`: the checker disagreed, so it is not coloured as a fault. */
+function severityTag(s: ReviewSeverity, t: TFunction, muted = false) {
+  switch (s) {
+    case "BAD":
+      return (
+        <Tag color={muted ? undefined : "red"}>{t("audit.sev.bad", "Bad")}</Tag>
+      );
+    case "IMPROVE":
+      return (
+        <Tag color={muted ? undefined : "gold"}>
+          {t("audit.sev.improve", "Could be better")}
+        </Tag>
+      );
+    case "GOOD":
+      return <Tag color="green">{t("audit.sev.good", "Good")}</Tag>;
+  }
 }
 
 /**
@@ -210,8 +221,12 @@ function ChatDrawer({
   const thread = useReviewThread(threadId);
   const dismiss = useDismissFlag();
   const data = thread.data;
+  // A flag the checker rejected is shown, but highlights nothing.
   const flagged = new Set(
-    (data?.flags ?? []).map((f) => f.messageId).filter(Boolean),
+    (data?.flags ?? [])
+      .filter((f) => f.checkVerdict !== "REJECTED")
+      .map((f) => f.messageId)
+      .filter(Boolean),
   );
   const who = (w: "customer" | "bot" | "staff") =>
     w === "customer"
@@ -236,13 +251,23 @@ function ChatDrawer({
         <Flex vertical gap={SPACE.md}>
           {data.flags.map((f) => (
             <Card
+              data-testid={`audit-flag-${f.id}`}
               key={f.id}
               size="small"
-              style={f.dismissedAt ? { opacity: 0.55 } : undefined}
+              style={
+                f.dismissedAt || f.checkVerdict === "REJECTED"
+                  ? { opacity: 0.55 }
+                  : undefined
+              }
               title={
                 <Flex gap={SPACE.xs} align="center">
-                  {severityTag(f.severity, t)}
+                  {severityTag(f.severity, t, f.checkVerdict === "REJECTED")}
                   {categoryLabel(f.category, t)}
+                  {f.checkVerdict === "REJECTED" ? (
+                    <Tag>
+                      {t("audit.checkerDisagreed", "Checker disagreed")}
+                    </Tag>
+                  ) : null}
                 </Flex>
               }
               extra={
@@ -263,6 +288,11 @@ function ChatDrawer({
                 “{f.quote}”
               </Typography.Paragraph>
               <Typography.Text type="secondary">{f.suggestion}</Typography.Text>
+              {f.checkVerdict === "REJECTED" && f.checkReason ? (
+                <Typography.Paragraph style={{ margin: 0 }}>
+                  {f.checkReason}
+                </Typography.Paragraph>
+              ) : null}
             </Card>
           ))}
           <Flex vertical gap={SPACE.xs} data-testid="audit-chat">
@@ -345,6 +375,7 @@ const VERDICT_ORDER: Record<ReplyVerdict, number> = {
  * verdict"*): every customer message the bot answered, the reply, the
  * reviewer's verdict and — for a reply that was not good — why, and what it
  * should have said. The scorecards, the trend and the flag lists are gone.
+ * Above it sits the night's report (2027-01-01, `NightReport`).
  */
 export function AuditPage() {
   const { t } = useTranslation();
@@ -477,6 +508,7 @@ export function AuditPage() {
               description={latest.reason}
             />
           ) : null}
+          <NightReport />
           <Card
             title={t("audit.replies", "Chats and the AI's replies")}
             extra={
