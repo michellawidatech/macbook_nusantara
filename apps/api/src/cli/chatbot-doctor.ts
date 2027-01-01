@@ -35,7 +35,8 @@ import {
   disconnect,
   type PrismaClient,
 } from "@nusantara/db";
-import { BOT_STALE_MS, agentCapabilities } from "@nusantara/agent";
+import { BOT_STALE_MS, abGroups, agentCapabilities } from "@nusantara/agent";
+import { botSwitchedOff } from "@nusantara/domain";
 
 type Level = "ok" | "warn" | "fail";
 
@@ -163,9 +164,12 @@ export async function runDoctor(
     const minutes = Math.floor(ageMs / 60_000);
     const memory = await prisma.waThreadMemory.findUnique({
       where: { from: oldest.from },
-      select: { autoReply: true },
+      select: { autoReply: true, autoReplyById: true },
     });
-    const botOff = memory?.autoReply === false;
+    // As the worker's passes read it: in the A/B BOT group only a person's
+    // switch-off counts, so the shop's default off is not "bot off" there.
+    const { botGroup } = await abGroups(prisma, now);
+    const botOff = botSwitchedOff(memory, botGroup.includes(oldest.from));
     out.push(
       ageMs < BOT_STALE_MS
         ? {

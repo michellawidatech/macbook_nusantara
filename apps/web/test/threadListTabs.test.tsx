@@ -38,13 +38,14 @@ const inTest = [
   thread("628333", { arm: "STAFF", handler: "STAFF", needsStaff: true }),
 ];
 
-const list = (threads: InboxThread[]) =>
+const list = (threads: InboxThread[], abRunning = false) =>
   render(
     <ThreadList
       threads={threads}
       active={null}
       loading={false}
       onPick={() => {}}
+      abRunning={abRunning}
     />,
   );
 
@@ -59,7 +60,7 @@ describe("the Staff and Bot tabs", () => {
   beforeEach(() => localStorage.clear());
 
   it("follows the A/B group while a test runs, and marks the bot chat that needs a person", async () => {
-    list(inTest);
+    list(inTest, true);
     expect(document.querySelector('[data-view="ALL"]')).toBeNull();
     expect(rows()).toEqual(["628333"]);
     expect(tab("STAFF").textContent).toContain("Staff (1)");
@@ -85,9 +86,22 @@ describe("the Staff and Bot tabs", () => {
     expect(rows()).toEqual(["628111"]);
   });
 
+  it("takes the server's word that a test runs, not the listed chats' arms", async () => {
+    // Running, but no listed chat is in the test yet: nothing is the bot's.
+    list(
+      [
+        thread("628111", { arm: null, handler: "BOT" }),
+        thread("628222", { arm: null, handler: "STAFF" }),
+      ],
+      true,
+    );
+    expect(rows()).toEqual(["628111", "628222"]);
+    expect(tab("BOT").textContent).toBe("Bot (0)");
+  });
+
   it("opens on Staff when an older build left All behind", () => {
     localStorage.setItem(draftKey("chat.handlerView"), JSON.stringify("ALL"));
-    list(inTest);
+    list(inTest, true);
     expect(rows()).toEqual(["628333"]);
   });
 

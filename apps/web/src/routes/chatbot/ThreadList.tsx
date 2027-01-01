@@ -157,6 +157,11 @@ export interface ThreadListProps {
   channel?: InboxChannel;
   /** The search box's text (2026-12-03); empty shows every chat. */
   query?: string;
+  /**
+   * The server says an A/B test is running: the tabs follow each chat's
+   * group. Told, not guessed from whether a listed chat has an arm.
+   */
+  abRunning?: boolean;
 }
 
 export function ThreadList({
@@ -166,6 +171,7 @@ export function ThreadList({
   onPick,
   channel = "whatsapp",
   query = "",
+  abRunning = false,
 }: ThreadListProps) {
   const { t } = useTranslation();
   const [filter, setFilter] = useState<ChatCategory | null>(null);
@@ -212,8 +218,7 @@ export function ThreadList({
   const matched = searching
     ? threads.filter((c) => threadMatches(c, query))
     : threads;
-  // Read off every chat, not the searched ones: a search must not move a tab.
-  const testOn = threads.some((c) => c.arm != null);
+  const testOn = abRunning;
   // A chat the server did not classify is a person's to look at.
   const tabOf = (c: InboxThread) =>
     threadTab(

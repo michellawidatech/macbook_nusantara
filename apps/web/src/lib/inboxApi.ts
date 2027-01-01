@@ -428,7 +428,11 @@ export const listThreads = (
   channel: InboxChannel = "whatsapp",
   signal?: AbortSignal,
 ) =>
-  api<{ threads: InboxThread[] }>(
+  api<{
+    threads: InboxThread[];
+    /** An A/B test is running (2027-01-02); absent from an older server. */
+    abRunning?: boolean;
+  }>(
     channel === "instagram" ? "/api/inbox?channel=instagram" : "/api/inbox",
     signal ? { signal } : {},
   );

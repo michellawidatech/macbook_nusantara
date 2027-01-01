@@ -847,6 +847,9 @@ export function inboxRouter(
             handlerReason: h?.reason ?? null,
           };
         }),
+        // Whether an A/B test is running — the list's Staff / Bot tabs follow
+        // the group while one is, whatever chats happen to be listed.
+        abRunning: ab.running,
       });
     } catch (err) {
       next(err);

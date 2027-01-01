@@ -51,6 +51,11 @@ const THREADS: InboxThread[] = [
   },
 ];
 
+/** What the list answers; a test may swap it (reset before each). */
+let listed: { threads: InboxThread[]; abRunning?: boolean } = {
+  threads: THREADS,
+};
+
 const BOT_TEXT = "Ada kak, Air M2 8/256 siap 😊";
 
 const CONVERSATION: InboxConversation = {
@@ -112,7 +117,7 @@ const createEvaluation = vi.fn(async (body: { rating: string }) => ({
 
 vi.mock("../src/lib/inboxApi.js", async (original) => ({
   ...(await original<typeof import("../src/lib/inboxApi.js")>()),
-  listThreads: async () => ({ threads: THREADS }),
+  listThreads: async () => listed,
   getConversation: async () => CONVERSATION,
   markRead: (phone: string) => markRead(phone),
 }));
@@ -161,6 +166,7 @@ function draw() {
 }
 
 beforeEach(() => {
+  listed = { threads: THREADS };
   markRead.mockClear();
   createEvaluation.mockClear();
 });
@@ -181,6 +187,19 @@ describe("recent chats", () => {
     const other = screen.getByRole("button", { name: "628111000888" });
     expect(within(other).getByLabelText("Needs a person")).toBeInTheDocument();
     expect(within(other).queryByLabelText(/unread/)).toBeNull();
+  });
+
+  it("files chats by the server's abRunning, not by whether one has an arm", async () => {
+    // A test is running and this chat is in none of its groups: Staff's,
+    // though the bot answers it. Guessed from the arms it would be Bot's.
+    listed = {
+      threads: [{ ...THREADS[1]!, handler: "BOT", arm: null }],
+      abRunning: true,
+    };
+    draw();
+    expect(
+      await screen.findByRole("button", { name: "628111000888" }),
+    ).toBeInTheDocument();
   });
 
   it("marks a thread read when it is opened", async () => {

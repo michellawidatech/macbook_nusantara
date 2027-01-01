@@ -316,6 +316,7 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
   const [autoPicked, setAutoPicked] = useState(false);
   const {
     threads: listed,
+    abRunning,
     conversation,
     loading,
     error,
@@ -918,6 +919,7 @@ export function ChatInbox({ picked, onPick, isOwner = false }: ChatInboxProps) {
           onPick={(phone) => onPick(phone)}
           channel={channel}
           query={threadQuery}
+          abRunning={abRunning}
         />
       </div>
     </Card>

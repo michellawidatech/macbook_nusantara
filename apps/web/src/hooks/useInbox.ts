@@ -38,6 +38,8 @@ export const POLL_MS = 5_000;
 
 export interface UseInboxResult {
   threads: InboxThread[];
+  /** The server says an A/B test is running (the list's tabs follow it). */
+  abRunning: boolean;
   conversation: InboxConversation | null;
   /** True only until the first response — a poll must not show a spinner. */
   loading: boolean;
@@ -60,6 +62,7 @@ export function useInbox(
   channel: InboxChannel = "whatsapp",
 ): UseInboxResult {
   const [threads, setThreads] = useState<InboxThread[]>([]);
+  const [abRunning, setAbRunning] = useState(false);
   const [conversation, setConversation] = useState<InboxConversation | null>(
     null,
   );
@@ -119,7 +122,10 @@ export function useInbox(
             : Promise.resolve(null),
         ]);
         if (cancelled || controller.signal.aborted) return;
-        if (list.status === "fulfilled") setThreads(list.value.threads);
+        if (list.status === "fulfilled") {
+          setThreads(list.value.threads);
+          setAbRunning(list.value.abRunning === true);
+        }
         // Only if the user has not switched threads while this was in flight.
         const gone =
           thread.status === "rejected" &&
@@ -182,6 +188,7 @@ export function useInbox(
 
   return {
     threads,
+    abRunning,
     conversation,
     loading,
     error,

@@ -5307,15 +5307,16 @@ Decisions that outlived those documents:
     (`autoReplyById` set) counts — `botSwitchedOff`, `botGroupActive`
     (packages/domain), `abGroups` (packages/agent) — and the reply limit does
     not apply. Every reader of `autoReply` goes through it: draft, watchdog,
-    Ko Ersen's escalation, follow-ups, health, inbox. It holds while the test
-    runs and, once stopped, until 14 days after the chat's first message
-    (`BOT_GROUP_GRACE_DAYS`). ⚠️ STAFF and OVERFLOW chats of a running test
-    now get no visit reminder, DP reminder or lead nudge either (*"Staff is
-    completely by human"*).
+    Ko Ersen's escalation, follow-ups, health, inbox, the doctor. It holds
+    while the test runs and, once stopped, until 14 days after the chat's first
+    message (`BOT_GROUP_GRACE_DAYS`). ⚠️ STAFF and OVERFLOW chats of a running
+    test now get no visit reminder, DP reminder or lead nudge either (*"Staff
+    is completely by human"*).
   - **/chat is two tabs, Staff and Bot** (*All* is gone): by A/B group while a
     test runs, else by `handler`. A bot chat needing a person stays under Bot,
     tagged *Needs staff* and counted in the tab (`threadTab`, `arm` and
-    `needsStaff` on `GET /api/inbox`).
+    `needsStaff` per thread and `abRunning` on `GET /api/inbox` — the server
+    says whether a test runs; the list no longer guesses from the arms).
   - **A phone on every sale outside the marketplaces** (*"All except
     marketplaces"*): Shopee, Tokopedia and TikTok are exempt; 9+ digits after
     `0…`→`62…` (`phoneOk`, `NO_PHONE`). The till's customer card takes a
@@ -5335,11 +5336,20 @@ Decisions that outlived those documents:
     code check rejects only a flagged quote that is a price and nothing else,
     matching what the bot's lookup showed (`figureBackedByLookup`); anything
     naming a unit or spec goes to the checker. Phone numbers are masked in the
-    checker's and reporter's prompts. The checker's model is `chatbot.checkModel`,
+    checker's and reporter's prompts — so a proposed answer may hold the
+    literal `[number]`: Apply refuses it (409, the item stays open, the button
+    is disabled with a note), because the template bot sends an approved
+    answer word for word. The checker's model is `chatbot.checkModel`,
     else `chatbot.reviewModel`. ⚠️ Only Haiku 4.5 answers on the shop's token,
     so the review model must be Haiku 4.5 — the code default (Sonnet 5.5)
     fails the run.
-  - **Live customers come first**: a chat with a waiting line or a lease is
+  - **Live customers come first**: ONE chat a tick (`REVIEW_PER_TICK`), and
+    the loop skips the review's tick altogether while a customer line the bot
+    would answer is waiting or an Outbox row is due (`customerWorkWaiting`,
+    loop.ts; the watchdog's reading, only what is under 15 minutes old so a
+    stuck row cannot hold it off all night) — the shop is open from 19:00 and
+    the review's calls run up to 2 min. The reporter has its own 5-minute
+    limit (`REPORT_CALL_TIMEOUT_MS`). A chat with a waiting line or a lease is
     read on a later tick; a 429 pauses 10 minutes. With only live chats left
     the report is written after 30 minutes (`REVIEW_LIVE_GRACE_MS`, at once on
     Run now) and they wait for the next night. A run the window closed on is
@@ -5349,7 +5359,9 @@ Decisions that outlived those documents:
     /api/audit/report`), every line linked to its chats. **Nothing changes by
     itself** (*"Proposed, you approve"*): Apply / Reject; a Knowledge Base
     proposal is written to `AgentKnowledge` (a switched-off answer is updated
-    and stays off); a Rule or POS note goes to *Mark done*.
+    and stays off; its audit line and store change are Gading Serpong's,
+    `CHATBOT_STORE`, whoever presses); a Rule or POS note goes to *Mark done*.
+    A refetch that fails keeps the last report and the picker under the error.
   - Tables `ChatReviewReport`, `ChatReviewItem`, `ChatReviewItemThread`, the
     checker's three columns on `ChatReviewFlag`, severity `GOOD`. The agent
     writes them; the app reads, and may UPDATE only `status`, `decidedAt`,

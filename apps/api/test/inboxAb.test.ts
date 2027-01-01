@@ -13,6 +13,7 @@ import { createLogger } from "@nusantara/logging";
 import { AB_KEYS, abBucket } from "@nusantara/domain";
 import { createApp } from "../src/app.js";
 import { checkChatHealth } from "../src/chatHealth.js";
+import { runDoctor } from "../src/cli/chatbot-doctor.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
 import { grantAccess } from "./access.js";
@@ -135,6 +136,7 @@ describe("an A/B BOT-group chat", () => {
       autoReply: true,
       needsStaff: false,
     });
+    expect((await get("")).body.abRunning).toBe(true);
     const one = await get(`/${bot}`);
     expect(one.body.autoReply.enabled).toBe(true);
     expect(one.body.handler).toBe("BOT");
@@ -231,7 +233,31 @@ describe("an A/B BOT-group chat", () => {
       handler: "BOT",
       autoReply: true,
     });
+    expect((await get("")).body.abRunning).toBe(false);
     expect((await get("/waiting")).body.count).toBe(0);
+  });
+});
+
+describe("the doctor", () => {
+  const oldestLine = async () =>
+    (await runDoctor(db, {}, new Date())).find((c) =>
+      /oldest unanswered/i.test(c.title),
+    )!;
+
+  it("does not call a BOT-group chat under the default switch-off 'bot off'", async () => {
+    await say(bot);
+    await switchOff(bot, null);
+    const line = await oldestLine();
+    expect(line.title).not.toMatch(/switched off/);
+    expect(line.level).toBe("fail");
+  });
+
+  it("does once a person switched it off", async () => {
+    await say(bot);
+    await switchOff(bot, staffId);
+    const line = await oldestLine();
+    expect(line.title).toMatch(/bot switched off for that chat/);
+    expect(line.level).toBe("warn");
   });
 });
 
