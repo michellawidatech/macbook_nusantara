@@ -6,9 +6,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient, truncateAll } from "@nusantara/db";
 import { createLogger } from "@nusantara/logging";
-import type { AgentClient } from "@nusantara/agent";
+import { ModelTimeoutError, type AgentClient } from "@nusantara/agent";
 import {
   REVIEW_LIVE_GRACE_MS,
+  namesUnitOrSpec,
   reviewPass,
   reviewTick,
 } from "../src/reviewPass.js";
@@ -433,6 +434,118 @@ describe("the chatbot audit's nightly pass", () => {
     expect((await run(fake.client, { now: () => morning })).status).toBe(
       "outside",
     );
+  });
+
+  it("gives up a stale run whose reporter keeps timing out, without holding up tonight's review", async () => {
+    await line(A, "halo", "Halo kak", 3);
+    // 18:00 WIB the next day, for tonight's run to read.
+    await line(B, "garansi?", "Garansi 1 bulan kak", -16);
+    const timeout: Script = () => {
+      throw new ModelTimeoutError(120_000);
+    };
+    const fake = byRole({
+      review: [answer([])],
+      report: [timeout, timeout, timeout, emptyReport],
+    });
+    // A "Run now" at 11:00 WIB that is still RUNNING when 19:00 comes.
+    expect(
+      (await run(fake.client, { ignoreWindow: true, now: () => DAY })).status,
+    ).toBe("working");
+    const last = await owner.chatReviewRun.findFirstOrThrow();
+
+    // 19:00 WIB: that run is past its deadline; its report times out.
+    const tonight = new Date("2026-11-18T12:00:00.000Z");
+    const at = (min: number) => () =>
+      new Date(tonight.getTime() + min * 60_000);
+    expect((await run(fake.client, { now: at(0) })).status).toBe("paused");
+
+    // While it is paused, tonight's run starts and reads B.
+    const during = await run(fake.client, { now: at(5) });
+    expect(during).toMatchObject({ status: "working", reviewed: 1 });
+    expect(await owner.chatReviewRun.count()).toBe(2);
+    expect(
+      (await owner.chatReviewRun.findUniqueOrThrow({ where: { id: last.id } }))
+        .status,
+    ).toBe("RUNNING");
+
+    expect((await run(fake.client, { now: at(10) })).status).toBe("paused");
+    // The third timeout gives it up, and the same tick carries on to
+    // tonight's run, which has nothing left and writes its own report.
+    const third = await run(fake.client, { now: at(20) });
+    expect(third.status).toBe("done");
+    expect(third.runId).not.toBe(last.id);
+    expect(fake.of("report")).toHaveLength(4);
+
+    const given = await owner.chatReviewRun.findUniqueOrThrow({
+      where: { id: last.id },
+    });
+    expect(given.status).toBe("DONE");
+    expect(given.reason).toMatch(
+      /No report was written after 3 attempts \(timeout\)/,
+    );
+    expect(
+      await owner.chatReviewReport.count({ where: { runId: last.id } }),
+    ).toBe(0);
+    expect(
+      await owner.chatReviewReport.count({ where: { runId: third.runId! } }),
+    ).toBe(1);
+  });
+
+  it("counts a report write that throws against the same attempts", async () => {
+    await line(A, "halo", "Halo kak", 3);
+    const fake = byRole({ review: [answer([])], report: [emptyReport] });
+    expect((await run(fake.client)).status).toBe("working");
+    const last = await owner.chatReviewRun.findFirstOrThrow();
+
+    // The report's transaction is refused every time.
+    const refusing = new Proxy(agent, {
+      get(target, key) {
+        if (key === "$transaction")
+          return () => Promise.reject(new Error("write refused"));
+        const v = Reflect.get(target, key) as unknown;
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    const morning = new Date("2026-11-18T02:00:00.000Z");
+    const tick = (min: number) =>
+      run(fake.client, {
+        db: refusing,
+        now: () => new Date(morning.getTime() + min * 60_000),
+      });
+    expect((await tick(0)).status).toBe("working");
+    expect((await tick(1)).status).toBe("working");
+    // Given up on the third; the tick carries on, and 09:00 is outside.
+    expect((await tick(2)).status).toBe("outside");
+    expect(fake.of("report")).toHaveLength(3);
+    const given = await owner.chatReviewRun.findUniqueOrThrow({
+      where: { id: last.id },
+    });
+    expect(given.status).toBe("DONE");
+    expect(given.reason).toMatch(/after 3 attempts \(the write failed\)/);
+    expect(await owner.chatReviewReport.count()).toBe(0);
+
+    // Tonight opens its own run.
+    await line(B, "garansi?", "Garansi 1 bulan kak", -16);
+    const tonight = await run(fake.client, {
+      now: () => new Date("2026-11-18T12:00:00.000Z"),
+    });
+    expect(tonight).toMatchObject({ status: "working", reviewed: 1 });
+    expect(await owner.chatReviewRun.count()).toBe(2);
+  });
+
+  it("gives up a stale run twelve hours past its deadline without another call", async () => {
+    await line(A, "halo", "Halo kak", 3);
+    const fake = byRole({ review: [answer([])], report: [emptyReport] });
+    expect((await run(fake.client)).status).toBe("working");
+    // Its deadline was 05:00 WIB (22:00 UTC); twelve hours on is 17:00 WIB.
+    const r = await run(fake.client, {
+      now: () => new Date("2026-11-18T10:00:00.000Z"),
+    });
+    expect(r.status).toBe("outside");
+    expect(fake.of("report")).toHaveLength(0);
+    const given = await owner.chatReviewRun.findFirstOrThrow();
+    expect(given.status).toBe("DONE");
+    expect(given.reason).toMatch(/12 hours after the window closed/);
   });
 
   it("asks for an unreadable report on the next two ticks, then finishes without one", async () => {
@@ -952,6 +1065,24 @@ describe("the chatbot audit's nightly pass", () => {
     ).toBe("done");
     expect(await owner.chatReviewReport.count()).toBe(1);
     expect((await owner.chatReviewRun.findFirstOrThrow()).status).toBe("DONE");
+  });
+
+  it("tells a quote that names a unit or a spec from a bare price", () => {
+    for (const q of [
+      "Ada kak Air M1 12,9jt",
+      "yang 13 inch 9jt",
+      "8/256 cuma 7,5jt",
+      "16GB 14jt",
+      "baterai 91%",
+      "batere masih bagus, 8jt",
+      "BH 91 kak, 8jt",
+      "SSD 256 kak 7jt",
+      "RAM 8 aja 6,5jt",
+      "i5 4,2jt",
+    ])
+      expect(namesUnitOrSpec(q), q).toBe(true);
+    for (const q of ["12,9jt kak", "Ada kak, 11,5jt", "Siap kak 😊"])
+      expect(namesUnitOrSpec(q), q).toBe(false);
   });
 
   it("records a failed night when there is no credential", async () => {

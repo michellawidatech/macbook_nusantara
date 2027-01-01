@@ -91,7 +91,9 @@ export const REVIEW_MAX_LINES = 200;
 export const REVIEW_CALL_TIMEOUT_MS = 120_000;
 /** Only live chats left this long after the run started: report without them. */
 export const REVIEW_LIVE_GRACE_MS = 30 * 60_000;
-/** An unreadable report is asked for this many times in all, a tick apart. */
+/** A run this long past its deadline is given up, report or no report. */
+export const STALE_GIVE_UP_MS = 12 * 3_600_000;
+/** A report is tried this many times in all, a tick (or a pause) apart. */
 export const REPORT_ATTEMPTS = 3;
 /** The report's room: thinking plus every item and proposal. */
 export const REPORT_MAX_TOKENS = 16_000;
@@ -426,8 +428,8 @@ const isFault = (f: ReviewFlagDraft) => f.severity !== "GOOD";
 
 /*
  * Words that name a unit or a spec: a line or model (Air, Pro, mini, iMac…),
- * a chip (M1–M4, i3–i9), a screen size, RAM/SSD (8/256, 16GB, 1TB), the
- * battery, or a percentage. A quote with any of them is about more than a
+ * a chip (M1–M4, i3–i9), a screen size, RAM/SSD (8/256, 16GB, 1TB, "SSD
+ * 256", "RAM 8"), the battery (baterai, batere, BH), or a percentage. A quote with any of them is about more than a
  * price, and the code check leaves it to the checker.
  */
 const UNIT_OR_SPEC = new RegExp(
@@ -438,7 +440,8 @@ const UNIT_OR_SPEC = new RegExp(
     String.raw`\b\d{2}(?:[.,]\d)?\s*(?:"|''|inch|inci)`,
     String.raw`\b\d{1,3}\s*\/\s*\d{3,4}\b`,
     String.raw`\b\d+\s*(?:gb|tb)\b`,
-    String.raw`\bbat(?:erai|rai|re|tery)\b`,
+    String.raw`\bbat(?:erai|rai|re|ere|tery)\b`,
+    String.raw`\b(?:bh|ssd|ram)\b`,
     String.raw`%`,
   ].join("|"),
   "i",
@@ -638,16 +641,50 @@ export function runDeadline(startedAt: Date): Date {
  * The end of a run: its report, when it read any chat and has none yet,
  * then DONE. A retryable reporter error pauses it; an unreadable answer is
  * asked again on the next ticks, `REPORT_ATTEMPTS` in all.
+ *
+ * A STALE run (its window closed) counts every failure — unreadable,
+ * retryable, timed out, or a write that threw — against the same
+ * `REPORT_ATTEMPTS`, and on the last one is finished DONE without a report;
+ * then `null` is returned, meaning "carry on with tonight's review".
  */
 async function closeRun(
   deps: ReviewDeps,
   client: AgentClient,
   run: { id: string; model: string; chats: number; flags: number },
   reasons: string[],
-): Promise<ReviewPassResult> {
+  opts: { stale?: boolean } = {},
+): Promise<ReviewPassResult | null> {
   const { db, logger } = deps;
   const now = deps.now ?? (() => new Date());
   const runId = run.id;
+  /** One more failed report; true when that was the last allowed. */
+  const missed = (why: string): boolean => {
+    const misses = (reportMisses.get(runId) ?? 0) + 1;
+    reportMisses.set(runId, misses);
+    logger.warn(
+      {
+        evt: "worker.review.report_failed",
+        ctx: { runId, attempt: misses, of: REPORT_ATTEMPTS, why },
+      },
+      misses < REPORT_ATTEMPTS
+        ? "the night's report could not be written — trying again on a later tick"
+        : "the night's report could not be written — the run ends without one",
+    );
+    return misses >= REPORT_ATTEMPTS;
+  };
+  const giveUp = async (why: string) => {
+    await finish(
+      db,
+      runId,
+      "DONE",
+      now(),
+      [
+        ...reasons,
+        `No report was written after ${REPORT_ATTEMPTS} attempts (${why}).`,
+      ].join(" "),
+    );
+    return null;
+  };
   if (
     run.chats > 0 &&
     !(await db.chatReviewReport.findUnique({
@@ -655,11 +692,22 @@ async function closeRun(
       select: { id: true },
     }))
   ) {
-    const outcome = await writeReport(db, client, runId, run.model, now);
+    let outcome: ReportOutcome;
+    try {
+      outcome = await writeReport(db, client, runId, run.model, now);
+    } catch (err) {
+      if (!opts.stale) throw err;
+      const why = err instanceof Error ? err.message : String(err);
+      return missed(`write: ${why}`)
+        ? giveUp("the write failed")
+        : idle("working", runId);
+    }
     if (outcome.kind === "error") {
       const v = verdictOf(outcome.err, false, run.model);
+      const why = modelErrorReason(outcome.err);
       if (v.kind === "pause") {
-        pauseRun(logger, runId, now(), modelErrorReason(outcome.err));
+        if (opts.stale && missed(why)) return giveUp(why);
+        pauseRun(logger, runId, now(), why);
         return idle("paused", runId);
       }
       const status = v.kind === "fail" ? "FAILED" : "STOPPED";
@@ -668,7 +716,9 @@ async function closeRun(
         runId,
         status,
         now(),
-        `${v.reason} The night's report was not written.`,
+        [...reasons, `${v.reason} The night's report was not written.`].join(
+          " ",
+        ),
       );
       logger.warn(
         {
@@ -676,27 +726,15 @@ async function closeRun(
             status === "FAILED"
               ? "worker.review.failed"
               : "worker.review.stopped",
-          ctx: { runId, reason: modelErrorReason(outcome.err), report: true },
+          ctx: { runId, reason: why, report: true },
         },
         v.reason,
       );
       return idle(status === "FAILED" ? "failed" : "stopped", runId);
     }
     if (outcome.kind === "unreadable") {
-      const misses = (reportMisses.get(runId) ?? 0) + 1;
-      logger.warn(
-        {
-          evt: "worker.review.report_unreadable",
-          ctx: { runId, attempt: misses, of: REPORT_ATTEMPTS },
-        },
-        misses < REPORT_ATTEMPTS
-          ? "the reporter's answer could not be read — asking again next tick"
-          : "the reporter's answer could not be read — the night ends without a report",
-      );
-      if (misses < REPORT_ATTEMPTS) {
-        reportMisses.set(runId, misses);
-        return idle("working", runId);
-      }
+      if (!missed("unreadable")) return idle("working", runId);
+      if (opts.stale) return giveUp("the answer could not be read");
       reasons.push(
         "The reporter's answer could not be read; no report was written.",
       );
@@ -717,6 +755,63 @@ async function closeRun(
     "the chatbot review finished",
   );
   return idle("done", runId);
+}
+
+/**
+ * A run the window closed on. Given up (DONE, no report) once it is
+ * `STALE_GIVE_UP_MS` past its deadline; skipped while paused; otherwise its
+ * report is tried. `null` means "carry on with tonight's review" — a stale
+ * run never holds up a night for longer than the one tick that tries it.
+ */
+async function handleStale(
+  deps: ReviewDeps,
+  client: AgentClient | null,
+  stale: {
+    id: string;
+    model: string;
+    chats: number;
+    flags: number;
+    startedAt: Date;
+  },
+  at: Date,
+): Promise<ReviewPassResult | null> {
+  const { db, logger } = deps;
+  const reason = "The review window closed before it finished.";
+  if (
+    at.getTime() >=
+    runDeadline(stale.startedAt).getTime() + STALE_GIVE_UP_MS
+  ) {
+    await finish(
+      db,
+      stale.id,
+      "DONE",
+      at,
+      `${reason} No report was written: it was given up 12 hours after the window closed.`,
+    );
+    logger.warn(
+      { evt: "worker.review.stale_given_up", ctx: { runId: stale.id } },
+      "a review the window closed on was given up",
+    );
+    return null;
+  }
+  const until = pausedUntil.get(stale.id);
+  if (until !== undefined && at.getTime() < until) return null;
+  pausedUntil.delete(stale.id);
+  if (!client) {
+    await finish(
+      db,
+      stale.id,
+      "FAILED",
+      at,
+      "The worker has no Anthropic credential.",
+    );
+    return null;
+  }
+  logger.info(
+    { evt: "worker.review.stale", ctx: { runId: stale.id } },
+    "a review the window closed on is being finished",
+  );
+  return closeRun(deps, client, stale, [reason], { stale: true });
 }
 
 export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
@@ -742,30 +837,12 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
         startedAt: true,
       },
     })
-  ).find((r) => at >= runDeadline(r.startedAt));
-  if (stale) {
-    const until = pausedUntil.get(stale.id);
-    if (until !== undefined && at.getTime() < until)
-      return idle("paused", stale.id);
-    pausedUntil.delete(stale.id);
-    if (!client) {
-      await finish(
-        db,
-        stale.id,
-        "FAILED",
-        at,
-        "The worker has no Anthropic credential.",
-      );
-      return idle("failed", stale.id);
-    }
-    logger.info(
-      { evt: "worker.review.stale", ctx: { runId: stale.id } },
-      "a review the window closed on is being finished",
-    );
-    return closeRun(deps, client, stale, [
-      "The review window closed before it finished.",
-    ]);
+  ).filter((r) => at >= runDeadline(r.startedAt));
+  for (const r of stale) {
+    const result = await handleStale(deps, client, r, at);
+    if (result) return result;
   }
+  const staleIds = new Set(stale.map((r) => r.id));
 
   if (!deps.ignoreWindow && !inReviewWindow(at)) return idle("outside");
 
@@ -782,6 +859,9 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
     if (!deps.ignoreWindow) return idle("ended", run.id);
     run = null;
   }
+  // A stale run found here ("Run now" reaches back twelve hours) is the
+  // stale branch's, never tonight's.
+  if (run && staleIds.has(run.id)) run = null;
   // A run keeps the model it started with; a new one takes the choice made
   // on /audit (reviewModel.ts), Sonnet 5.5 when nobody chose.
   const model = run ? run.model : await loadReviewModel(db);
@@ -848,7 +928,8 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
       reasons.push(
         `${live} chat(s) a customer was still in wait for the next review.`,
       );
-    return closeRun(deps, client, run, reasons);
+    // Only a stale close answers null; tonight's always has a status.
+    return (await closeRun(deps, client, run, reasons)) ?? idle("done", runId);
   }
 
   const testers = new Set(await loadTesters(db).catch(() => [] as string[]));
