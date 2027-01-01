@@ -103,7 +103,7 @@ function addSale(): Order {
     code: CODE,
     // The newest sale, so it is the first row of the list.
     ts: new Date(Date.now() + 60_000).toISOString(),
-    customerId: null,
+    customerId: "c-1",
     serials: [serial],
     prices: { [serial]: 2_000_000 },
     discount: 0,

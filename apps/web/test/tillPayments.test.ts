@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   needsPaymentRef,
   partsForChannel,
+  phoneOk,
   refMissing,
   saleRefNeeded,
   tillPayments,
@@ -13,6 +14,8 @@ import {
 import { isSettled, saleBalance } from "../src/lib/salePayments.js";
 
 const AT = "2026-09-19T03:00:00.000Z";
+/** A number that passes the phone rule, for cases about something else. */
+const PHONE = "+62811223344";
 
 function ids() {
   let n = 0;
@@ -87,6 +90,8 @@ describe("only cash and transfer have an actual paid (owner, 2026-09-21)", () =>
       tillProblems({
         total: 10_000_000,
         source: "SHOPEE",
+        channel: "SHOPEE",
+        phone: PHONE,
         parts: [{ method: "SHOPEE", paid: 99_000_000 }],
         ref: "241019ABCDEF",
       }),
@@ -234,10 +239,24 @@ describe("what the sale writes", () => {
 describe("what stops a sale being recorded", () => {
   it("wants a method whenever there is something to pay", () => {
     expect(
-      tillProblems({ total: 10, source: "OFFLINE", parts: [], ref: "" }),
+      tillProblems({
+        total: 10,
+        source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
+        parts: [],
+        ref: "",
+      }),
     ).toEqual(["NO_METHOD"]);
     expect(
-      tillProblems({ total: 0, source: "OFFLINE", parts: [], ref: "" }),
+      tillProblems({
+        total: 0,
+        source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
+        parts: [],
+        ref: "",
+      }),
     ).toEqual([]);
   });
 
@@ -246,6 +265,8 @@ describe("what stops a sale being recorded", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
         parts: [{ method: "TUNAI", split: 11_000_000 }, { method: "TRANSFER" }],
         ref: "",
       }),
@@ -254,6 +275,8 @@ describe("what stops a sale being recorded", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
         parts: [{ method: "TUNAI", paid: 11_000_000 }],
         ref: "",
       }),
@@ -270,6 +293,8 @@ describe("what stops a sale being recorded", () => {
       tillProblems({
         total: 1,
         source: "SHOPEE",
+        channel: "SHOPEE",
+        phone: PHONE,
         parts: [{ method: "SHOPEE" }],
         ref: "  ",
       }),
@@ -346,7 +371,14 @@ describe("one order number per marketplace part (owner revision 2026-09-21)", ()
     expect(parts.map(refMissing)).toEqual([false, true]);
     expect(refMissing({ method: "TUNAI" })).toBe(false);
     expect(
-      tillProblems({ total: 10_000_000, source: "OFFLINE", parts, ref: "" }),
+      tillProblems({
+        total: 10_000_000,
+        source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
+        parts,
+        ref: "",
+      }),
     ).toEqual(["NO_REF"]);
   });
 
@@ -360,6 +392,8 @@ describe("one order number per marketplace part (owner revision 2026-09-21)", ()
       tillProblems({
         total: 1,
         source: "TIKTOK",
+        channel: "TIKTOK",
+        phone: PHONE,
         parts: [{ method: "TRANSFER" }],
         ref: "",
       }),
@@ -392,6 +426,8 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
         parts: short,
         ref: "",
       }),
@@ -400,6 +436,8 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
         parts: short,
         ref: "",
         debtor: null,
@@ -410,6 +448,8 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
         parts: short,
         ref: "",
         debtor: { name: " ", phone: "" },
@@ -422,6 +462,8 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
         parts: short,
         ref: "",
         debtor: { name: "Budi", phone: "" },
@@ -431,6 +473,8 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
         parts: short,
         ref: "",
         debtor: { name: "", phone: "+62811223344" },
@@ -443,6 +487,8 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
         parts: [{ method: "TUNAI" }],
         ref: "",
       }),
@@ -452,6 +498,8 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "SHOPEE",
+        channel: "SHOPEE",
+        phone: PHONE,
         parts: [{ method: "SHOPEE", ref: "241019ABCDEF" }],
         ref: "",
       }),
@@ -465,6 +513,8 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
+        channel: "OFFLINE",
+        phone: PHONE,
         // Rp1jt paid on an Rp11jt split: the split overshoots the bill AND
         // Rp10jt is still owed, against nobody.
         parts: [
@@ -474,5 +524,55 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
         ref: "",
       }),
     ).toEqual(["SPLIT_OVER", "NO_DEBTOR"]);
+  });
+});
+
+describe("a phone on every sale outside the marketplaces", () => {
+  // The A/B report matches a purchase to a chat by phone number.
+  const paidCash = {
+    total: 10_000_000,
+    source: "OFFLINE",
+    parts: [{ method: "TUNAI" as const }],
+    ref: "",
+  };
+
+  it("asks for one on an ordinary channel, and not on a marketplace", () => {
+    expect(
+      tillProblems({ ...paidCash, channel: "OFFLINE", phone: null }),
+    ).toContain("NO_PHONE");
+    for (const channel of ["SHOPEE", "TOKOPEDIA", "TIKTOK"]) {
+      expect(tillProblems({ ...paidCash, channel, phone: null })).not.toContain(
+        "NO_PHONE",
+      );
+    }
+  });
+
+  it("wants at least nine digits once a leading 0 reads as 62", () => {
+    expect(
+      tillProblems({ ...paidCash, channel: "WHATSAPP", phone: "0812-34" }),
+    ).toContain("NO_PHONE");
+    expect(
+      tillProblems({
+        ...paidCash,
+        channel: "WHATSAPP",
+        phone: "0812 3456 789",
+      }),
+    ).not.toContain("NO_PHONE");
+    expect(phoneOk("0812345")).toBe(false); // 62812345: 8 digits
+    expect(phoneOk("0812-3456")).toBe(true); // 628123456: 9 digits
+    expect(phoneOk("+62 812 345")).toBe(false);
+    expect(phoneOk("")).toBe(false);
+    expect(phoneOk(undefined)).toBe(false);
+  });
+
+  it("comes before the debtor, the stricter of the two", () => {
+    expect(
+      tillProblems({
+        ...paidCash,
+        channel: "OFFLINE",
+        phone: null,
+        parts: [{ method: "TUNAI", paid: 1 }],
+      }),
+    ).toEqual(["NO_PHONE", "NO_DEBTOR"]);
   });
 });

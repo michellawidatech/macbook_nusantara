@@ -4116,6 +4116,9 @@ export const id: Record<string, string> = {
     "Konvensi toko: lini, ukuran, tahun atau chip, prosesor. Unit Apple silicon dinamai dengan chip-nya, bukan tahunnya.",
   "products.eGAir13": 'mis. AIR 13" 2020 I5, atau AIR 13" M2',
   // ── 2026-09-24: a debt names its debtor (see CLAUDE.md) ──────────────────
+  "till.noPhone":
+    "Tambahkan nomor HP customer — setiap penjualan selain Shopee, Tokopedia dan TikTok wajib ada nomornya.",
+  "pos.phoneNeeded": "Wajib diisi — nomor HP",
   "pos.payNeedsDebtor":
     "{{amount}} belum dibayar — isi nama atau nomor telepon pelanggan (salah satu cukup).",
   "pos.customerNeeded": "Wajib diisi — ada sisa yang belum dibayar",

@@ -95,6 +95,20 @@ async function chooseOption(control: HTMLElement, option: string) {
  */
 const TILL_PRODUCT = "TILL-1";
 
+/** A customer with a number, for sales that are about something else. */
+const BUYER = { id: "c-till-buyer", name: "Till Buyer", phone: "+62812000111" };
+
+/**
+ * Name the buyer, if the sale names nobody yet: every sale outside the
+ * marketplaces carries a phone number.
+ */
+async function pickBuyer() {
+  const card = document.getElementById("till-customer");
+  if (!card || !within(card).queryByText(/^(Not recorded|Needed — )/)) return;
+  const box = within(card).getByRole("combobox");
+  await chooseOption(box, `${BUYER.name} · ${BUYER.phone}`);
+}
+
 beforeEach(() => {
   /*
    * Every keystroke in this file is a HAND, and the clock says so.
@@ -157,6 +171,9 @@ beforeEach(() => {
       });
     }
     d.orders = [];
+    if (!d.customers.some((c) => c.id === BUYER.id)) {
+      d.customers.push({ ...BUYER, createdAt: new Date().toISOString() });
+    }
     // Counted products live on the stock ledger (2026-09-19); an empty one
     // keeps the catalogue to the one variant this file makes.
     d.stockMoves = [];
@@ -461,6 +478,7 @@ async function goToPayment() {
 async function payAndFinish() {
   const cont = screen.queryByRole("button", { name: /^Continue$/ });
   if (cont) await userEvent.click(cont);
+  await pickBuyer();
   await userEvent.click(screen.getByRole("button", { name: /^Pay & finish$/ }));
   // The dialog holding the confirmation, not merely the last one mounted: the
   // catalogue's chooser stays in the DOM behind it on the phone layout, which
@@ -475,19 +493,32 @@ async function payAndFinish() {
 }
 
 describe("a walk-in paying cash", () => {
-  it("is recorded without answering anything about the people", async () => {
+  it("is refused off the marketplaces until it names a phone number", async () => {
+    renderTill();
+    await pickFirstMachine();
+    await goToPayment();
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Pay & finish$/ }),
+    );
+    expect(
+      await screen.findAllByText(/Add the customer's phone number/),
+    ).not.toHaveLength(0);
+    expect(screen.getByText("Needed — phone number")).toBeInTheDocument();
+    expect(snapshot().orders).toHaveLength(0);
+  });
+
+  it("asks nothing more than who, by number", async () => {
     renderTill();
     await pickFirstMachine();
 
-    // Nothing about the people is answered, and nothing is going to be — but
-    // step two is now walked through rather than skipped, because that is
-    // where the channel and the payment method are.
+    // Only the buyer is named; step two is walked through rather than skipped,
+    // because that is where the channel and the payment method are.
     await payAndFinish();
 
     const db = snapshot();
     expect(db.orders).toHaveLength(1);
     expect(db.orders[0]!.serials).toEqual(["TILLAAA00001"]);
-    expect(db.orders[0]!.customerId).toBeNull();
+    expect(db.orders[0]!.customerId).toBe(BUYER.id);
     // The salesperson stopped being required on 2026-08-27. An empty one is an
     // honest record of a sale nobody claimed; a blocking dialog on a queue got
     // whichever name was first in the list, which is worse because it looks
@@ -625,7 +656,7 @@ describe("paying a bill in more than one way", () => {
       screen.getByRole("button", { name: /^Pay & finish$/ }),
     );
     expect(
-      await screen.findAllByText(/add the customer's name or phone number/),
+      await screen.findAllByText(/Add the customer's phone number/),
     ).not.toHaveLength(0);
     expect(snapshot().orders).toHaveLength(0);
 
@@ -702,7 +733,8 @@ describe("paying a bill in more than one way", () => {
     });
 
     await payAndFinish();
-    expect(snapshot().orders[0]!.customerId).toBeNull();
+    // Gone from the sale, so the till asked again and got the buyer.
+    expect(snapshot().orders[0]!.customerId).toBe(BUYER.id);
   });
 
   it("will not record a marketplace part without its own order number", async () => {
@@ -1398,6 +1430,7 @@ describe("a machine's share of its invoice's shipping and tax", () => {
     await userEvent.tripleClick(price);
     await userEvent.paste("8100000");
     await userEvent.click(screen.getByRole("button", { name: /^Continue$/ }));
+    await pickBuyer();
     await userEvent.click(
       screen.getByRole("button", { name: /^Pay & finish$/ }),
     );
@@ -1567,6 +1600,7 @@ describe("holds and DPs at the till (2026-10-27)", () => {
         screen.getAllByText(`Reserved for ${name}, not paid`).length,
       ).toBeGreaterThan(0);
       await userEvent.click(screen.getByRole("button", { name: /^Continue$/ }));
+      await pickBuyer();
       await userEvent.click(
         screen.getByRole("button", { name: /^Pay & finish$/ }),
       );

@@ -188,6 +188,7 @@ import {
   tillMethod,
   tillPayments,
   tillProblems,
+  phoneExempt,
   tillRows,
   toggleTillMethod,
   type TillMethod,
@@ -1242,9 +1243,18 @@ export function StockOutPage() {
     ref: saleRef,
     // A debt needs somebody to collect it from (owner ask 2026-09-24).
     debtor: customer ?? null,
+    channel: source,
+    phone: customer?.phone ?? null,
   });
-  /** Something is owed and nobody is named — the customer box goes red. */
-  const debtorMissing = payChecked && payProblems.includes("NO_DEBTOR");
+  /**
+   * What the customer card still owes an answer to: a phone number (every sale
+   * outside the marketplaces) or a debtor. One sentence, the stricter first.
+   */
+  const customerProblem = payProblems.find(
+    (p) => p === "NO_PHONE" || p === "NO_DEBTOR",
+  );
+  /** …and the customer box goes red once *Pay & finish* has asked. */
+  const customerMissing = payChecked && customerProblem !== undefined;
   /** A method, spelled for a person. Shopee and Tokopedia are names. */
   const methodLabel = (m: TillMethod): string =>
     m === "TRANSFER"
@@ -1274,6 +1284,11 @@ export function StockOutPage() {
         return t(
           "pos.payNeedsRefs",
           "Type the marketplace's order number for every Shopee or Tokopedia payment.",
+        );
+      case "NO_PHONE":
+        return t(
+          "till.noPhone",
+          "Add the customer's phone number — every sale outside Shopee, Tokopedia and TikTok needs one.",
         );
       case "NO_DEBTOR":
         return t(
@@ -2714,7 +2729,7 @@ export function StockOutPage() {
                     // The customer's box is on its own card, below the
                     // payment's; scroll to the one the first problem is on.
                     const card = document.getElementById(
-                      payProblems[0] === "NO_DEBTOR"
+                      payProblems[0] === customerProblem
                         ? "till-customer"
                         : "till-payment",
                     );
@@ -2923,9 +2938,8 @@ export function StockOutPage() {
    * than by which control it happens to use: what comes off the bill, what
    * goes on it, how it is being paid, who is buying, and who gets the credit.
    *
-   * Nothing here is required except the channel, which has a default. The
-   * commonest sale in the shop — one machine, cash, walk-in, no receipt — is
-   * finished from the basket without this ever opening.
+   * Required here: the channel (it has a default), and outside the
+   * marketplaces a customer with a phone number.
    */
   /**
    * Everything that is not the basket — step two, all of it on one screen
@@ -2942,9 +2956,8 @@ export function StockOutPage() {
    * form should have to make — and the sections are short enough that the
    * whole of step two fits a scroll.
    *
-   * Nothing here is required except the channel, which has a default. The
-   * commonest sale in the shop — one machine, cash, walk-in, no receipt — is
-   * finished from step one and never sees this.
+   * Required here: the channel (it has a default), and outside the
+   * marketplaces a customer with a phone number.
    */
   const paymentDetail = (
     <Flex
@@ -3572,32 +3585,37 @@ export function StockOutPage() {
         id="till-customer"
         title={t("pos.customerDetail", "Customer detail")}
         extra={
-          <Typography.Text type={debtorMissing ? "danger" : "secondary"}>
+          <Typography.Text type={customerMissing ? "danger" : "secondary"}>
             {customer
               ? customerLine(customer)
-              : debtorMissing
-                ? t("pos.customerNeeded", "Needed — something is owed")
-                : t("pos.noCustomer", "Not recorded")}
+              : !customerMissing
+                ? t("pos.noCustomer", "Not recorded")
+                : customerProblem === "NO_PHONE"
+                  ? t("pos.phoneNeeded", "Needed — phone number")
+                  : t("pos.customerNeeded", "Needed — something is owed")}
           </Typography.Text>
         }
       >
         <Form layout="vertical">
           <Flex gap={12} align="end" wrap>
-            {/* Required only while the sale leaves something owed (owner ask
-                2026-09-24): a debt needs somebody to collect it from, and a
-                sale paid in full still needs nobody. */}
+            {/* Required outside the marketplaces (the phone number), and on
+                any sale that leaves something owed (owner ask 2026-09-24). */}
             <Form.Item
               label={t("pos.customer", "Customer")}
-              required={payRows.owed > 0}
-              validateStatus={debtorMissing ? "error" : undefined}
-              help={debtorMissing ? payProblemText("NO_DEBTOR") : undefined}
+              required={payRows.owed > 0 || !phoneExempt(source)}
+              validateStatus={customerMissing ? "error" : undefined}
+              help={
+                customerMissing && customerProblem
+                  ? payProblemText(customerProblem)
+                  : undefined
+              }
               style={{ flex: "1 1 320px", marginBottom: 12 }}
             >
               <Select
                 showSearch
                 allowClear
                 value={customerId}
-                status={debtorMissing ? "error" : undefined}
+                status={customerMissing ? "error" : undefined}
                 optionFilterProp="label"
                 placeholder={t("pos.searchNameOrPhone", "Search name or phone")}
                 options={db.customers.map((c) => ({

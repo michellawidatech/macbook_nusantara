@@ -73,6 +73,7 @@ import { isRecordedPayout } from "../../lib/marketplacePot.js";
 import { upsertSettlement } from "../../lib/payouts.js";
 import type { SettlementFee } from "../../lib/marketplace.js";
 import { customerLine } from "../../lib/customers.js";
+import { phoneExempt, phoneOk } from "../../lib/tillPayments.js";
 import { isSaleLocked } from "../../lib/bookClose.js";
 import { resolveSerialQuery } from "../../lib/serialInput.js";
 import {
@@ -216,6 +217,8 @@ export function EditTransactionModal({
   const [at, setAt] = useState(() => dayjs());
   const [source, setSource] = useState<SaleSource>("OFFLINE");
   const [customerId, setCustomerId] = useState<string | null>(null);
+  /** Save has been pressed — the customer box may go red. */
+  const [phoneTried, setPhoneTried] = useState(false);
   const [lines, setLines] = useState<UnitLine[]>([]);
   const [counted, setCounted] = useState<CountLine[]>([]);
   /** Rows added and not given a product yet — they become one or the other. */
@@ -243,6 +246,7 @@ export function EditTransactionModal({
     setAt(dayjs(order.ts));
     setSource(order.source as SaleSource);
     setCustomerId(order.customerId);
+    setPhoneTried(false);
     setLines(
       order.serials.map((serial, i) => ({
         key: `l-${i}-${serial}`,
@@ -612,6 +616,18 @@ export function EditTransactionModal({
     );
   };
 
+  /**
+   * The till's rule, held on a correction too: a sale outside the marketplaces
+   * names a customer with a phone (`lib/tillPayments.ts`).
+   */
+  const phoneMissing =
+    !phoneExempt(source) &&
+    !phoneOk(db.customers.find((c) => c.id === customerId)?.phone);
+  const noPhoneText = t(
+    "till.noPhone",
+    "Add the customer's phone number — every sale outside Shopee, Tokopedia and TikTok needs one.",
+  );
+
   const save = () => {
     if (order === null) return;
     if (requestMode && requestNote.trim() === "") {
@@ -628,6 +644,10 @@ export function EditTransactionModal({
           "The book is closed over this date. Reopen it on Transaction History first.",
         ),
       );
+      return;
+    }
+    if (phoneMissing) {
+      setPhoneTried(true);
       return;
     }
     if (overpaid > 0) {
@@ -1167,6 +1187,9 @@ export function EditTransactionModal({
           </Form.Item>
           <Form.Item
             label={t("editSale.customer", "Customer")}
+            required={!phoneExempt(source)}
+            validateStatus={phoneTried && phoneMissing ? "error" : undefined}
+            help={phoneTried && phoneMissing ? noPhoneText : undefined}
             style={{ flex: "1 1 220px" }}
           >
             <Select<string | null>
