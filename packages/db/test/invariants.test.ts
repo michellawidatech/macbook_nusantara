@@ -1976,7 +1976,8 @@ describe("the nightly review report (2027-01-01)", () => {
       { status: "APPLIED", text: "Add an answer.", insights: "i", from: FROM },
     ]);
     await rejectsWith(
-      () => app.query(`UPDATE "ChatReviewItem" SET text = 'x' WHERE id = 'ri_1'`),
+      () =>
+        app.query(`UPDATE "ChatReviewItem" SET text = 'x' WHERE id = 'ri_1'`),
       INSUFFICIENT_PRIVILEGE,
     );
     await rejectsWith(

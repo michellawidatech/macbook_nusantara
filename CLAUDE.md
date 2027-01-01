@@ -5297,6 +5297,64 @@ Decisions that outlived those documents:
     `EN_WORDS`: "1jt an" had turned a whole chat English.
   - Conduct rules `noLeak` (never "Meta pre-filled message"),
     `conditionPerUnit`, `cheapestNamed`, `salam`.
+- **A/B ready and the 7 PM review — 2027-01-01** (spec
+  `docs/superpowers/specs/2027-01-01-ab-readiness-nightly-review-design.md`;
+  migration `20270101120000_nightly_review_report`, additive). ⚠️ The A/B test
+  is **deployed but NOT started**; starting it is the owner's call.
+  - **The BOT group is the bot's** (owner: *"No limit in bot group"*). On prod
+    every chat reads `autoReply = false` (set on 16 Dec, and the column DEFAULT
+    changed to false by hand), so in the BOT group only a PERSON's switch-off
+    (`autoReplyById` set) counts — `botSwitchedOff`, `botGroupActive`
+    (packages/domain), `abGroups` (packages/agent) — and the reply limit does
+    not apply. Every reader of `autoReply` goes through it: draft, watchdog,
+    Ko Ersen's escalation, follow-ups, health, inbox. It holds while the test
+    runs and, once stopped, until 14 days after the chat's first message
+    (`BOT_GROUP_GRACE_DAYS`). ⚠️ STAFF and OVERFLOW chats of a running test
+    now get no visit reminder, DP reminder or lead nudge either (*"Staff is
+    completely by human"*).
+  - **/chat is two tabs, Staff and Bot** (*All* is gone): by A/B group while a
+    test runs, else by `handler`. A bot chat needing a person stays under Bot,
+    tagged *Needs staff* and counted in the tab (`threadTab`, `arm` and
+    `needsStaff` on `GET /api/inbox`).
+  - **A phone on every sale outside the marketplaces** (*"All except
+    marketplaces"*): Shopee, Tokopedia and TikTok are exempt; 9+ digits after
+    `0…`→`62…` (`phoneOk`, `NO_PHONE`). The till's customer card takes a
+    number for a name-only customer and refuses one another customer holds.
+    Edit transaction refuses only when the channel or customer CHANGES into a
+    phone-less sale, so old sales still save. ⚠️ Browser-side only; the server
+    does not check it.
+  - **The purchase list** on the A/B card (`abReport.ts` `purchases`, .xlsx):
+    every Gading Serpong sale since the start (Pagedangan is not the bot's),
+    its chat's group, days from first message, bot replied, handed over, and
+    *converted by the bot* = BOT group, bought within 14 days.
+  - **The nightly review runs 19:00–05:00 WIB** (`reviewPass.ts`), three roles
+    each with a fresh context: Reviewer (also marks **GOOD** replies) →
+    **Checker** told to find where the reviewer is wrong → **Reporter**
+    (insights, went well, went wrong, proposals; whether applied ones
+    recurred). A GOOD flag and a checker-REJECTED one are never faults. The
+    code check rejects only a flagged quote that is a price and nothing else,
+    matching what the bot's lookup showed (`figureBackedByLookup`); anything
+    naming a unit or spec goes to the checker. Phone numbers are masked in the
+    checker's and reporter's prompts. The checker's model is `chatbot.checkModel`,
+    else `chatbot.reviewModel`. ⚠️ Only Haiku 4.5 answers on the shop's token,
+    so the review model must be Haiku 4.5 — the code default (Sonnet 5.5)
+    fails the run.
+  - **Live customers come first**: a chat with a waiting line or a lease is
+    read on a later tick; a 429 pauses 10 minutes. With only live chats left
+    the report is written after 30 minutes (`REVIEW_LIVE_GRACE_MS`, at once on
+    Run now) and they wait for the next night. A run the window closed on is
+    reported at the next tick, and given up after 3 tries or 12 h so it never
+    holds up tonight's.
+  - **/audit shows the night's report** (`NightReport.tsx`, `GET
+    /api/audit/report`), every line linked to its chats. **Nothing changes by
+    itself** (*"Proposed, you approve"*): Apply / Reject; a Knowledge Base
+    proposal is written to `AgentKnowledge` (a switched-off answer is updated
+    and stays off); a Rule or POS note goes to *Mark done*.
+  - Tables `ChatReviewReport`, `ChatReviewItem`, `ChatReviewItemThread`, the
+    checker's three columns on `ChatReviewFlag`, severity `GOOD`. The agent
+    writes them; the app reads, and may UPDATE only `status`, `decidedAt`,
+    `decidedById`, `knowledgeId`; DELETE for neither (`wa_thread_delete` takes
+    a deleted chat's links).
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look
