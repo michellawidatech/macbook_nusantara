@@ -34,28 +34,33 @@ datasource db {
 
 model Location {
   id        String       @id @default(cuid())
-  code      String       @unique
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String       @default("main")
+  code      String
   name      String
   kind      LocationKind
   address   String?
   active    Boolean
   sortOrder Int
 
-  purchaseOrders PurchaseOrder[]
-  units          Unit[]
-  unitEventsFrom UnitEvent[]           @relation("UnitEventFromLocation")
-  unitEventsTo   UnitEvent[]           @relation("UnitEventToLocation")
-  opnameSessions OpnameSession[]
-  orders         Order[]
-  shifts         Shift[]
-  racks          Rack[]
-  stockIns       StockIn[]
-  opnameScopes   OpnameScopeLocation[]
-  opnameSurplus  OpnameSurplus[]
-  serviceFrom    ServiceVisit[]        @relation("ServiceVisitFrom")
-  serviceTo      ServiceVisit[]        @relation("ServiceVisitTo")
-  staffDefaults  Staff[]               @relation("StaffDefaultLocation")
-  stockMoves     StockMove[]
+  purchaseOrders     PurchaseOrder[]
+  units              Unit[]
+  unitEventsFrom     UnitEvent[]           @relation("UnitEventFromLocation")
+  unitEventsTo       UnitEvent[]           @relation("UnitEventToLocation")
+  opnameSessions     OpnameSession[]
+  orders             Order[]
+  shifts             Shift[]
+  racks              Rack[]
+  stockIns           StockIn[]
+  opnameScopes       OpnameScopeLocation[]
+  opnameSurplus      OpnameSurplus[]
+  serviceFrom        ServiceVisit[]        @relation("ServiceVisitFrom")
+  serviceTo          ServiceVisit[]        @relation("ServiceVisitTo")
+  staffDefaults      Staff[]               @relation("StaffDefaultLocation")
+  staffStoreDefaults StaffStore[]
+  stockMoves         StockMove[]
+
+  @@unique([storeId, code])
 }
 
 model Supplier {
@@ -83,7 +88,9 @@ model Supplier {
 
 model PurchaseOrder {
   id         String    @id @default(cuid())
-  code       String    @unique @default(dbgenerated("next_doc_code('PI'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String    @default("main")
+  code       String    @default(dbgenerated("next_doc_code('PI'::text)"))
   supplierId String
   invoice    String?
   noInvoice  Boolean
@@ -125,6 +132,9 @@ model PurchaseOrder {
   stockIns        StockIn[]
   serviceVisits   ServiceVisit[]
   allocations     DepositAllocation[]
+  changeRequests  ChangeRequest[]
+
+  @@unique([storeId, code])
 }
 
 model PurchaseOrderItem {
@@ -218,7 +228,9 @@ model ArrivalPhoto {
 
 model SupplierReturn {
   id         String       @id @default(cuid())
-  code       String       @unique @default(dbgenerated("next_doc_code('SP'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String       @default("main")
+  code       String       @default(dbgenerated("next_doc_code('SP'::text)"))
   supplierId String
   poId       String?
   status     ReturnStatus
@@ -231,6 +243,8 @@ model SupplierReturn {
   staff    Staff          @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   items SupplierReturnItem[]
+
+  @@unique([storeId, code])
 }
 
 model SupplierReturnItem {
@@ -316,6 +330,8 @@ model CategoryVariantAxis {
 
 model CatalogModel {
   id         String         @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String         @default("main")
   categoryId String
   name       String
   year       String?
@@ -332,15 +348,65 @@ model CatalogModel {
   source     CatalogSource?
   archived   Boolean
   createdAt  DateTime
+  /// The product's facts (owner ask 2026-10-21: "a smart system and
+  /// structured product"). `family` is the line in full ("MacBook Air"),
+  /// `chip` an Apple-silicon chip — part of the product; an Intel processor
+  /// is a variant — and `extra` what else makes it a different product
+  /// ("TB"). Null on a product still known only by its name.
+  family     String?
+  chip       String?
+  extra      String?
+  /// `productKeyOf` the facts, or of the name. Unique among a store's live
+  /// products (partial index `CatalogModel_productKey_live` on
+  /// `("storeId", "productKey")`, hand-written, 2026-12-04), so a
+  /// second copy of a product cannot be created. Null when it cannot be
+  /// placed, and on an existing duplicate until it is merged.
+  productKey String?
 
   category Category @relation(fields: [categoryId], references: [id], onDelete: Restrict)
 
-  axes      ModelAxis[]
-  photos    ModelPhoto[]
-  skus      Sku[]
-  discounts Discount[]
+  axes          ModelAxis[]
+  photos        ModelPhoto[]
+  skus          Sku[]
+  discounts     Discount[]
+  identifiers   ModelIdentifier[]
+  notDuplicateA ModelNotDuplicate[] @relation("NotDuplicateA")
+  notDuplicateB ModelNotDuplicate[] @relation("NotDuplicateB")
+  stockWatches  StockWatch[]
 
-  @@unique([categoryId, name, year])
+  @@unique([storeId, categoryId, name, year])
+  @@unique([id, storeId])
+}
+
+/// An AppleDB identifier (`Mac14,2`) LINKED to a product (2026-10-21). Apple
+/// gives one marketing model several identifiers, and an import that finds
+/// the product already in the catalogue links instead of copying it.
+model ModelIdentifier {
+  id         String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String   @default("main")
+  modelId    String
+  identifier String
+  createdAt  DateTime
+
+  model CatalogModel @relation(fields: [modelId, storeId], references: [id, storeId], onDelete: Restrict)
+
+  @@unique([storeId, identifier])
+  @@index([modelId])
+}
+
+/// Two products a person said are NOT the same (2026-10-21), so the
+/// duplicate review stops suggesting them. Stored with aModelId < bModelId.
+model ModelNotDuplicate {
+  id        String   @id @default(cuid())
+  aModelId  String
+  bModelId  String
+  createdAt DateTime
+
+  a CatalogModel @relation("NotDuplicateA", fields: [aModelId], references: [id], onDelete: Restrict)
+  b CatalogModel @relation("NotDuplicateB", fields: [bModelId], references: [id], onDelete: Restrict)
+
+  @@unique([aModelId, bModelId])
 }
 
 model ModelAxis {
@@ -376,8 +442,10 @@ model ModelPhoto {
 
 model Sku {
   id           String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId      String   @default("main")
   modelId      String
-  code         String   @unique
+  code         String
   name         String
   variantLabel String?
   grade        Grade?
@@ -387,23 +455,43 @@ model Sku {
   landed       BigInt
   archived     Boolean
   createdAt    DateTime
+  /// Set when this variant was merged into another (2026-10-21). It stays —
+  /// past receipts and invoices name it — but is archived and offered by no
+  /// picker; its units and stock moved to `mergedInto`.
+  mergedIntoId String?
+  /// `variantKeyOf` the label. Unique per live product (partial index
+  /// `Sku_variantKey_live`, hand-written); null on an existing duplicate.
+  variantKey   String?
+  /// The variant's own marketplace listings (2026-10-28) — what the bot sends
+  /// a customer who asks to buy online. Per variant, not per unit: one listing
+  /// sells every unit of it. `https://` only, at most 500 characters (CHECK
+  /// `Sku_*Url_https`); null means the shop has no listing there.
+  shopeeUrl    String?
+  tokopediaUrl String?
+  instagramUrl String?
 
-  model CatalogModel @relation(fields: [modelId], references: [id], onDelete: Restrict)
+  model      CatalogModel @relation(fields: [modelId, storeId], references: [id, storeId], onDelete: Restrict)
+  mergedInto Sku?         @relation("SkuMerge", fields: [mergedIntoId], references: [id], onDelete: Restrict)
+  mergedFrom Sku[]        @relation("SkuMerge")
 
-  units            Unit[]
-  poItems          PurchaseOrderItem[]
-  orderItems       OrderItem[]
-  reservationItems ReservationItem[]
-  discountSkus     DiscountSku[]
-  priceLogs        PriceLog[]
-  priceReqs        PriceReq[]
-  axisValues       SkuAxisValue[]
-  stockIns         StockIn[]
-  tradeIns         TradeIn[]
-  opnameSurplus    OpnameSurplus[]
-  opnameCounts     OpnameCount[]
-  stockMoves       StockMove[]
-  chatActions      ChatAction[]
+  units                 Unit[]
+  poItems               PurchaseOrderItem[]
+  orderItems            OrderItem[]
+  reservationItems      ReservationItem[]
+  discountSkus          DiscountSku[]
+  priceLogs             PriceLog[]
+  priceReqs             PriceReq[]
+  axisValues            SkuAxisValue[]
+  stockIns              StockIn[]
+  tradeIns              TradeIn[]
+  opnameSurplus         OpnameSurplus[]
+  opnameCounts          OpnameCount[]
+  stockMoves            StockMove[]
+  chatActions           ChatAction[]
+  stockWatches          StockWatch[]
+  customerPurchaseItems CustomerPurchaseItem[]
+
+  @@unique([storeId, code])
 }
 
 // ============================================================================
@@ -412,7 +500,9 @@ model Sku {
 
 model Unit {
   id              String     @id @default(cuid())
-  serial          String     @unique
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId         String     @default("main")
+  serial          String
   skuId           String
   /// projection of the unit's event stream — never updated alone (08 §1)
   status          UnitStatus
@@ -441,6 +531,10 @@ model Unit {
   /// acceptance, and that rule lives in `lib/inboundQc.ts`, not in a NOT NULL —
   /// the column also has to hold the pre-2026-09-02 units, which have none.
   description     String?
+  /// Asked at QC (2026-10-28): true = never serviced or opened, false = it
+  /// has been. NULL = not answered — never read as either. A service visit
+  /// recorded in this app says "serviced" whatever this holds.
+  neverServiced   Boolean?
   /// Which shelf, once QC accepts it into stock.
   rackId          String?
   /// What THIS machine asks over the counter (owner revision 2026-09-08,
@@ -464,22 +558,27 @@ model Unit {
   rack          Rack?              @relation(fields: [rackId], references: [id], onDelete: Restrict)
   purchaseOrder PurchaseOrder?     @relation("UnitPurchaseOrder", fields: [purchaseOrderId], references: [id], onDelete: Restrict)
 
-  attributes          UnitAttribute[]
-  events              UnitEvent[]
-  notes               UnitNote[]
-  poItemSerials       PurchaseOrderItemSerial[]
-  supplierReturnItems SupplierReturnItem[]
-  opnameScans         OpnameScan[]
-  orderItems          OrderItem[]               @relation("OrderItemUnit")
-  tradeIns            TradeIn[]
-  reservationItems    ReservationItem[]
-  warrantyClaims      WarrantyClaim[]
-  stockIns            StockIn[]
-  adjustments         StockAdjustment[]
-  returns             UnitReturn[]              @relation("UnitReturnUnit")
-  exchanges           UnitReturn[]              @relation("UnitReturnExchange")
-  serviceVisits       ServiceVisit[]
-  chatActions         ChatAction[]
+  attributes            UnitAttribute[]
+  events                UnitEvent[]
+  notes                 UnitNote[]
+  poItemSerials         PurchaseOrderItemSerial[]
+  supplierReturnItems   SupplierReturnItem[]
+  opnameScans           OpnameScan[]
+  orderItems            OrderItem[]               @relation("OrderItemUnit")
+  tradeIns              TradeIn[]
+  reservationItems      ReservationItem[]
+  proposalItems         ReservationProposalItem[]
+  warrantyClaims        WarrantyClaim[]
+  stockIns              StockIn[]
+  adjustments           StockAdjustment[]
+  returns               UnitReturn[]              @relation("UnitReturnUnit")
+  exchanges             UnitReturn[]              @relation("UnitReturnExchange")
+  serviceVisits         ServiceVisit[]
+  chatActions           ChatAction[]
+  customerPurchaseItems CustomerPurchaseItem[]
+  writeDowns            UnitWriteDown[]
+
+  @@unique([storeId, serial])
 }
 
 model UnitAttribute {
@@ -497,29 +596,56 @@ model UnitAttribute {
 /// Append-only ledger. One row per unit state change, written in the same
 /// transaction as the projection it updates (08 §1, §4). Never updated,
 /// never deleted — the app DB role has INSERT only (08 §9).
+/// A unit's value written down while the shop holds it (owner 2026-11-24):
+/// a cracked screen on the shelf makes the unit worth less than it cost. The
+/// unit's COGS is buy + its share of the invoice's expenses + repairs − these;
+/// Profit & Loss lists each on its own line, *Penurunan harga barang*, in the
+/// month of `date`. No money moves — never an `Expense`, never on Income &
+/// Expense. Editable and deletable while the unit is held and nothing has
+/// taken it out of the shop since the row was written (owner choice A).
+model UnitWriteDown {
+  id        String   @id @default(cuid())
+  unitId    String
+  /// Whole rupiah, > 0. What the unit's COGS is lowered by.
+  amount    BigInt
+  /// Why — "Layar retak". Required.
+  reason    String
+  /// YYYY-MM-DD, the day the value was lost; decides the P&L month.
+  date      String
+  staffId   String
+  createdAt DateTime
+  updatedAt DateTime
+
+  unit  Unit  @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  staff Staff @relation(fields: [staffId], references: [id], onDelete: Restrict)
+
+  @@index([unitId])
+  @@index([staffId])
+}
+
 model UnitEvent {
-  id              String        @id @default(cuid())
-  unitId          String
+  id                 String        @id @default(cuid())
+  unitId             String
   /// immutable copy — history reads correctly even if Unit is archived (08 §4)
-  serial          String
+  serial             String
   /// Document number, e.g. TX-2026/08-000001. Only a DIPINDAH event carries
   /// one: a stock transfer is the one movement the shop numbers by hand, and
   /// the ERD gives it no document of its own. Filled by the application from
   /// next_doc_code('TX'), not by a column default, because a default cannot be
   /// conditional on the event type. Added in S9 follow-up with the owner's
   /// approval; docs/erd-pos-chatbot.drawio updated in the same commit.
-  code            String?       @unique
-  seq             Int
-  type            UnitEventType
-  at              DateTime
-  fromStatus      UnitStatus?
-  toStatus        UnitStatus
-  fromLocationId  String?
-  toLocationId    String?
-  orderId         String?
-  purchaseOrderId String?
-  claimId         String?
-  opnameSessionId String?
+  code               String?       @unique
+  seq                Int
+  type               UnitEventType
+  at                 DateTime
+  fromStatus         UnitStatus?
+  toStatus           UnitStatus
+  fromLocationId     String?
+  toLocationId       String?
+  orderId            String?
+  purchaseOrderId    String?
+  claimId            String?
+  opnameSessionId    String?
   /// Which hold this event belongs to, on DIRESERVASI and RESERVASI_BATAL.
   ///
   /// Without it the S/N timeline re-joins a hold to an event by serial and
@@ -527,24 +653,27 @@ model UnitEvent {
   /// different customer narrates the wrong person on both events. It is also
   /// what makes "which hold is holding this unit" answerable from the ledger
   /// rather than from a second copy on ReservationItem that would go stale.
-  reservationId   String?
+  reservationId      String?
   /// The customer or supplier return this event belongs to.
-  unitReturnId    String?
-  costDelta       BigInt
-  staffId         String
-  requestId       String?
-  note            String?
+  unitReturnId       String?
+  /// The purchase from a customer that brought the unit in (2026-10-31).
+  customerPurchaseId String?
+  costDelta          BigInt
+  staffId            String
+  requestId          String?
+  note               String?
 
-  unit          Unit           @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  fromLocation  Location?      @relation("UnitEventFromLocation", fields: [fromLocationId], references: [id], onDelete: Restrict)
-  toLocation    Location?      @relation("UnitEventToLocation", fields: [toLocationId], references: [id], onDelete: Restrict)
-  order         Order?         @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
-  claim         WarrantyClaim? @relation(fields: [claimId], references: [id], onDelete: Restrict)
-  opnameSession OpnameSession? @relation(fields: [opnameSessionId], references: [id], onDelete: Restrict)
-  reservation   Reservation?   @relation(fields: [reservationId], references: [id], onDelete: Restrict)
-  unitReturn    UnitReturn?    @relation(fields: [unitReturnId], references: [id], onDelete: Restrict)
-  staff         Staff          @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  unit             Unit              @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  fromLocation     Location?         @relation("UnitEventFromLocation", fields: [fromLocationId], references: [id], onDelete: Restrict)
+  toLocation       Location?         @relation("UnitEventToLocation", fields: [toLocationId], references: [id], onDelete: Restrict)
+  order            Order?            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  purchaseOrder    PurchaseOrder?    @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  claim            WarrantyClaim?    @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  opnameSession    OpnameSession?    @relation(fields: [opnameSessionId], references: [id], onDelete: Restrict)
+  reservation      Reservation?      @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  unitReturn       UnitReturn?       @relation(fields: [unitReturnId], references: [id], onDelete: Restrict)
+  customerPurchase CustomerPurchase? @relation(fields: [customerPurchaseId], references: [id], onDelete: Restrict)
+  staff            Staff             @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   @@unique([unitId, seq])
   @@index([reservationId])
@@ -586,7 +715,9 @@ model UnitNotePhoto {
 
 model OpnameSession {
   id         String       @id @default(cuid())
-  code       String       @unique @default(dbgenerated("next_doc_code('SO'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String       @default("main")
+  code       String       @default(dbgenerated("next_doc_code('SO'::text)"))
   /// What staff typed to tell two counts of one warehouse apart — "rak A-C,
   /// shift pagi". Nullable because `code` is the identifier; this is only a
   /// human hint (owner decision 2026-08-24).
@@ -611,6 +742,8 @@ model OpnameSession {
   surplus         OpnameSurplus[]
   counts          OpnameCount[]
   stockMoves      StockMove[]
+
+  @@unique([storeId, code])
 }
 
 /// One movement of a product the shop COUNTS rather than identifies — an
@@ -626,6 +759,8 @@ model OpnameSession {
 /// departure left at — a sale's COGS is `-qty * unitCost` of its TERJUAL rows.
 model StockMove {
   id              String        @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId         String        @default("main")
   skuId           String
   locationId      String
   qty             Int
@@ -656,6 +791,7 @@ model StockMove {
   @@index([skuId, locationId])
   @@index([orderId])
   @@index([poItemId])
+  @@index([storeId])
 }
 
 /// What a stock take found of a product it counts rather than scans.
@@ -742,10 +878,13 @@ model ReferralSource {
 
 model Customer {
   id               String    @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId          String    @default("main")
   name             String
   /// E.164. Nullable since 2026-09-13: the B2Soft import has no numbers,
-  /// and staff fill them in (owner answer). Unique still — NULLs never clash.
-  phone            String?   @unique
+  /// and staff fill them in (owner answer). Unique per store (2026-12-04:
+  /// each store keeps its own customers) — NULLs never clash.
+  phone            String?
   email            String?
   street           String?
   zip              String?
@@ -770,11 +909,18 @@ model Customer {
   openingPayments  Payment[]
   chatActions      ChatAction[]
   chatProfiles     CustomerProfile[]
+  stockWatches     StockWatch[]
+  /// Units the shop bought from this person with no sale (2026-10-31).
+  purchases        CustomerPurchase[]
+
+  @@unique([storeId, phone])
 }
 
 model Order {
   id               String      @id @default(cuid())
-  code             String      @unique @default(dbgenerated("next_doc_code('SI'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId          String      @default("main")
+  code             String      @default(dbgenerated("next_doc_code('SI'::text)"))
   ts               DateTime
   customerId       String?
   custName         String?
@@ -802,6 +948,9 @@ model Order {
   referralSourceId String?
   /// Who is credited with the sale — not the login that rang it up.
   salespersonId    String?
+  /// The account credited with the sale, from 2026-12-04 (salespeople became
+  /// accounts). A sale from before has `salespersonId` instead; never both.
+  salesStaffId     String?
   shippingAddress  String?
   /// The headline payment method; each part's own is on `Payment`.
   payMethodId      String?
@@ -810,6 +959,12 @@ model Order {
   netReceived      BigInt?
   /// The hold this sale came out of, if any.
   reservationId    String?
+  /// A trade-in on this sale is recorded GROSS (owner 2026-10-31): `total` is
+  /// the whole bill, a `Payment` of method TUKAR_TAMBAH (not in the balance)
+  /// is what the trade-in paid of it, and money the shop handed the customer
+  /// back is an `Expense` of kind TUKAR_TAMBAH. False on every sale before —
+  /// those netted the trade-in off `total`.
+  tradeInGross     Boolean     @default(false)
 
   customer       Customer?       @relation(fields: [customerId], references: [id], onDelete: Restrict)
   // Relation field is `discountRef` because the scalar column `discount`
@@ -821,20 +976,25 @@ model Order {
   location       Location        @relation(fields: [locationId], references: [id], onDelete: Restrict)
   referralSource ReferralSource? @relation(fields: [referralSourceId], references: [id], onDelete: Restrict)
   salesperson    Salesperson?    @relation(fields: [salespersonId], references: [id], onDelete: Restrict)
+  salesStaff     Staff?          @relation("OrderSalesStaff", fields: [salesStaffId], references: [id], onDelete: Restrict)
   payMethod      PaymentMethod?  @relation(fields: [payMethodId], references: [id], onDelete: Restrict)
   reservation    Reservation?    @relation(fields: [reservationId], references: [id], onDelete: Restrict)
 
-  items       OrderItem[]
-  tradeIns    TradeIn[]
-  payments    Payment[]
-  adjustments OrderAdjustment[]
-  expenses    Expense[]
-  incomes     ManualIncome[]
-  shipments   Shipment[]
-  unitEvents  UnitEvent[]
-  fees        OrderFee[]
-  settlements Settlement[]
-  stockMoves  StockMove[]
+  items          OrderItem[]
+  tradeIns       TradeIn[]
+  payments       Payment[]
+  adjustments    OrderAdjustment[]
+  expenses       Expense[]
+  incomes        ManualIncome[]
+  shipments      Shipment[]
+  unitEvents     UnitEvent[]
+  fees           OrderFee[]
+  settlements    Settlement[]
+  stockMoves     StockMove[]
+  changeRequests ChangeRequest[]
+
+  @@unique([storeId, code])
+  @@index([salesStaffId])
 }
 
 model OrderItem {
@@ -894,6 +1054,8 @@ model TradeIn {
 /// customer's payment MASUK.
 model Payment {
   id            String       @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId       String       @default("main")
   orderId       String?
   poId          String?
   /// A debt from before this app (`Customer.openingBalance`; owner
@@ -944,6 +1106,21 @@ model Payment {
   /// 2026-09-22). The debt is paid; Income & Expense's balance does not move.
   /// Default true, which is what every payment before the column was.
   inBalance     Boolean      @default(true)
+  /// The supplier return this payment is the credit of (owner 2026-10-26):
+  /// a unit sent back takes what it was worth off what its invoice still
+  /// owes, written as a payment with method RETUR_SUPPLIER and
+  /// `inBalance: false` — the debt shrinks and no money moved. Undoing the
+  /// return voids exactly this payment rather than guessing which one.
+  unitReturnId  String?
+  /// The reservation this payment is the DP of, or the refund of one (owner
+  /// 2026-10-27, "yes to DP"). A DP is customer money MASUK that belongs to a
+  /// hold before there is any sale, so before the sale the reservation is the
+  /// payment's ONE parent (invariant 7). At the sale the SAME row gains
+  /// `orderId` and keeps this as history: the money arrived once, and one row
+  /// is what keeps every reader from counting it twice. A refund of a DP is a
+  /// KELUAR naming the reservation alone; a kept DP ("hangus") is this row and
+  /// a cancelled reservation — no second row.
+  reservationId String?
 
   order       Order?            @relation(fields: [orderId], references: [id], onDelete: Restrict)
   po          PurchaseOrder?    @relation(fields: [poId], references: [id], onDelete: Restrict)
@@ -953,15 +1130,25 @@ model Payment {
   method      PaymentMethod     @relation(fields: [methodId], references: [id], onDelete: Restrict)
   fromDeposit SupplierDeposit?  @relation(fields: [fromDepositId], references: [id], onDelete: Restrict)
   poFee       PurchaseOrderFee? @relation(fields: [poFeeId], references: [id], onDelete: Restrict)
+  unitReturn  UnitReturn?       @relation(fields: [unitReturnId], references: [id], onDelete: Restrict)
+  reservation Reservation?      @relation(fields: [reservationId], references: [id], onDelete: Restrict)
 
-  logs        PaymentLog[]
-  settlements Settlement[]
+  logs                 PaymentLog[]
+  settlements          Settlement[]
+  /// What a reconciliation corrected or matched against this payment
+  /// (2026-10-27).
+  reconciliationEdits  ReconciliationEdit[]
+  statementMatches     BankStatementMatch[]
+  reconciliationAsides ReconciliationAside[]
 
   // Declared, not just created in SQL: an index that exists in the database
   // but not here is one Prisma emits a DROP for on the next migration.
   @@index([methodId])
   @@index([poFeeId])
   @@index([customerId])
+  @@index([unitReturnId])
+  @@index([reservationId])
+  @@index([storeId])
 }
 
 /// How money moved. A lookup table rather than an enum for the same reason
@@ -1018,7 +1205,9 @@ model OrderAdjustment {
 
 model Discount {
   id            String    @id @default(cuid())
-  code          String    @unique
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId       String    @default("main")
+  code          String
   /// PCT uses pct (+ optional maxRp cap); NOMINAL uses amountRp. Exactly one
   /// side is populated — enforced by CHECK discount_type_fields.
   type          DiscType
@@ -1045,6 +1234,8 @@ model Discount {
 
   skus   DiscountSku[]
   orders Order[]
+
+  @@unique([storeId, code])
 }
 
 model DiscountSku {
@@ -1074,6 +1265,15 @@ model Staff {
   /// initial password, or an owner's reset (owner ask 2026-09-18). A session
   /// of such an account can do nothing but choose a new one.
   mustChangePassword Boolean   @default(false)
+  /// May open Financial & Report and read the money behind it — expenses,
+  /// incomes, payouts and the payment edit logs (owner ask 2026-10-16: "only
+  /// Ersen and Dina"). Per person rather than per role: Dina is staff, and
+  /// making her an owner would also hand her everybody's passwords.
+  canViewFinance     Boolean   @default(false)
+  /// May open the chatbot audit (/audit): the nightly AI review of every chat
+  /// (2026-11-18, Widatech only). Never in /api/staff — the owner can neither
+  /// see nor change it; the migration and the CLI (`staff --audit`) set it.
+  canViewAudit       Boolean   @default(false)
   /// ⚠️ Dead since 2026-09-18, when Auth0 was retired for the app's own login.
   /// Kept for one release so the release before it still reads the table it
   /// expects through a deploy (docs/deploy-pipeline.md); drop it after that.
@@ -1082,9 +1282,21 @@ model Staff {
   createdAt          DateTime
   /// Signed-in account → default warehouse (owner rule: account A → warehouse X).
   defaultLocationId  String?
+  /// The store this account signs in to (2026-12-04, `stores.ts`): `main`
+  /// (Gading Serpong) or `store2` (Pagedangan). One of `stores` — a CHECK in
+  /// the migration.
+  homeStore          String    @default("main")
+  /// Every store this account may open. More than one draws the store
+  /// dropdown under the logo.
+  stores             String[]  @default(["main"])
+  /// May change any account's `homeStore`/`stores` (owner, 2026-12-04: Ersen
+  /// and Widatech only). Switched on by `staff --manage-stores on`, never by
+  /// the staff screen.
+  canManageStores    Boolean   @default(false)
 
   defaultLocation Location? @relation("StaffDefaultLocation", fields: [defaultLocationId], references: [id], onDelete: Restrict)
 
+  storeAccess              StaffStore[]
   sessions                 StaffSession[]
   purchaseOrders           PurchaseOrder[]
   arrivalPhotos            ArrivalPhoto[]
@@ -1092,26 +1304,28 @@ model Staff {
   unitEvents               UnitEvent[]
   stockMoves               StockMove[]
   unitNotes                UnitNote[]
+  unitWriteDowns           UnitWriteDown[]
   opnameSessions           OpnameSession[]
-  ordersApproved           Order[]             @relation("OrderApprovedBy")
-  ordersSold               Order[]             @relation("OrderSoldBy")
+  ordersApproved           Order[]               @relation("OrderApprovedBy")
+  ordersSold               Order[]               @relation("OrderSoldBy")
+  ordersSalesCredited      Order[]               @relation("OrderSalesStaff")
   payments                 Payment[]
   orderAdjustments         OrderAdjustment[]
   shifts                   Shift[]
   shipmentEvents           ShipmentEvent[]
   warrantyClaims           WarrantyClaim[]
-  priceLogs                PriceLog[]          @relation("PriceLogStaff")
-  priceLogsApproved        PriceLog[]          @relation("PriceLogApprovedBy")
-  priceReqsRequested       PriceReq[]          @relation("PriceReqRequestedBy")
-  priceReqsDecided         PriceReq[]          @relation("PriceReqDecidedBy")
+  priceLogs                PriceLog[]            @relation("PriceLogStaff")
+  priceLogsApproved        PriceLog[]            @relation("PriceLogApprovedBy")
+  priceReqsRequested       PriceReq[]            @relation("PriceReqRequestedBy")
+  priceReqsDecided         PriceReq[]            @relation("PriceReqDecidedBy")
   auditLogs                AuditLog[]
   pettyCashEntries         PettyCashEntry[]
   waMessagesAnswered       WaMessage[]
-  waThreadMemoriesDirected WaThreadMemory[]    @relation("WaThreadMemoryDirectedBy")
-  waThreadMemoriesToggled  WaThreadMemory[]    @relation("WaThreadMemoryAutoReplyBy")
+  waThreadMemoriesDirected WaThreadMemory[]      @relation("WaThreadMemoryDirectedBy")
+  waThreadMemoriesToggled  WaThreadMemory[]      @relation("WaThreadMemoryAutoReplyBy")
   idempotencyKeys          IdempotencyKey[]
-  igCommentsReplied        IgComment[]         @relation("IgCommentRepliedBy")
-  igCommentsDmSent         IgComment[]         @relation("IgCommentDmSentBy")
+  igCommentsReplied        IgComment[]           @relation("IgCommentRepliedBy")
+  igCommentsDmSent         IgComment[]           @relation("IgCommentDmSentBy")
   agentKnowledge           AgentKnowledge[]
   personas                 Persona[]
   agentCorrections         AgentCorrection[]
@@ -1127,7 +1341,21 @@ model Staff {
   serviceFees              ServiceFee[]
   deposits                 SupplierDeposit[]
   allocations              DepositAllocation[]
-  chatActionsResolved      ChatAction[]        @relation("ChatActionResolvedBy")
+  chatActionsResolved      ChatAction[]          @relation("ChatActionResolvedBy")
+  waThreadsLeadSet         WaThreadMemory[]      @relation("WaThreadMemoryLeadStaffBy")
+  waThreadsCleared         WaThreadMemory[]      @relation("WaThreadMemoryClearedBy")
+  profileFacts             CustomerProfileFact[]
+  evaluationsWritten       AgentEvaluation[]     @relation("AgentEvaluationCreatedBy")
+  evaluationsReviewed      AgentEvaluation[]     @relation("AgentEvaluationReviewedBy")
+  chatMediaUploaded        ChatMedia[]           @relation("ChatMediaUploadedBy")
+  reconciliations          Reconciliation[]
+  reconciliationEdits      ReconciliationEdit[]
+  reconciliationAsides     ReconciliationAside[]
+  customerPurchases        CustomerPurchase[]
+  changeRequestsMade       ChangeRequest[]       @relation("ChangeRequestRequestedBy")
+  changeRequestsDecided    ChangeRequest[]       @relation("ChangeRequestDecidedBy")
+  reviewFlagsDismissed     ChatReviewFlag[]      @relation("ChatReviewFlagDismissedBy")
+  reviewItemsDecided       ChatReviewItem[]      @relation("ChatReviewItemDecidedBy")
 }
 
 model StaffSession {
@@ -1139,12 +1367,17 @@ model StaffSession {
   revokedAt DateTime?
   ip        String?
   userAgent String?
+  /// The store this session is working in (2026-12-04): the account's
+  /// `homeStore` at sign-in, changed by POST /api/auth/store.
+  store     String    @default("main")
 
   staff Staff @relation(fields: [staffId], references: [id], onDelete: Restrict)
 }
 
 model Shift {
   id         String      @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String      @default("main")
   staffId    String
   locationId String
   status     ShiftStatus
@@ -1162,6 +1395,8 @@ model Shift {
   payments         Payment[]
   adjustments      OrderAdjustment[]
   pettyCashEntries PettyCashEntry[]
+
+  @@index([storeId])
 }
 
 // ============================================================================
@@ -1188,7 +1423,9 @@ model ReservationSource {
 
 model Reservation {
   id                  String            @id @default(cuid())
-  code                String            @unique @default(dbgenerated("next_doc_code('RV'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId             String            @default("main")
+  code                String            @default(dbgenerated("next_doc_code('RV'::text)"))
   customerId          String?
   custName            String?
   phone               String?
@@ -1200,14 +1437,24 @@ model Reservation {
   reservationSourceId String?
   note                String?
   createdAt           DateTime
+  /// The end of a FIRM hold — the DP's date plus `sales.dpDays` (owner
+  /// 2026-10-27). Null on a hold nobody has paid a DP for, which holds
+  /// nothing: its units stay TERSEDIA and sellable. Past it the worker's
+  /// expiry pass puts the units back on sale and staff decide the DP.
+  heldUntil           DateTime?
 
   customer          Customer?          @relation(fields: [customerId], references: [id], onDelete: Restrict)
   reservationSource ReservationSource? @relation(fields: [reservationSourceId], references: [id], onDelete: Restrict)
 
   items      ReservationItem[]
+  /// The DP and, if it was handed back, its refund (`Payment.reservationId`).
+  payments   Payment[]
   unitEvents UnitEvent[]
   orders     Order[]
+  /// The chatbot's confirmed proposal, when the bot made this booking.
+  proposal   ReservationProposal?
 
+  @@unique([storeId, code])
   /// The agent's duplicate guard and the phone-scoped cancel both read
   /// (phone, status) on every booking attempt.
   @@index([phone, status])
@@ -1287,7 +1534,9 @@ model ShipmentEvent {
 
 model WarrantyClaim {
   id          String      @id @default(cuid())
-  code        String      @unique @default(dbgenerated("next_doc_code('KG'::text)"))
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId     String      @default("main")
+  code        String      @default(dbgenerated("next_doc_code('KG'::text)"))
   unitId      String
   orderItemId String?
   supplierId  String?
@@ -1304,6 +1553,8 @@ model WarrantyClaim {
   staff     Staff      @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   unitEvents UnitEvent[]
+
+  @@unique([storeId, code])
 }
 
 // ============================================================================
@@ -1367,6 +1618,8 @@ model PriceReq {
 /// table it points at, so this is the one place a link is not an FK (ERD).
 model AuditLog {
   id        String      @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String      @default("main")
   at        DateTime
   staffId   String?
   entity    String
@@ -1387,23 +1640,33 @@ model AuditLog {
   @@index([at(sort: Desc)])
   @@index([entity, entityId, at(sort: Desc)])
   @@index([staffId, at(sort: Desc)])
+  @@index([storeId, at(sort: Desc)])
 }
 
 /// Crossing the transaction boundary (08 §5): the txn writes the row, the
 /// worker claims it with FOR UPDATE SKIP LOCKED and sends. No network I/O
 /// ever happens inside a database transaction.
 model Outbox {
-  id            String       @id @default(cuid())
-  kind          OutboxKind
+  id                String       @id @default(cuid())
+  kind              OutboxKind
   /// send intent — see the note on JSON columns at the top of this file
-  payload       Json
-  status        OutboxStatus
-  attempts      Int
-  nextAttemptAt DateTime
-  lastError     String?
-  requestId     String?
-  createdAt     DateTime
-  sentAt        DateTime?
+  payload           Json
+  status            OutboxStatus
+  attempts          Int
+  nextAttemptAt     DateTime
+  lastError         String?
+  requestId         String?
+  createdAt         DateTime
+  sentAt            DateTime?
+  /// The id WhatsApp gave the message when it went out (2026-10-23) — what an
+  /// edit or an unsend must name. Written by the worker with SENT; null on a
+  /// row sent before then, which can therefore be neither edited nor unsent.
+  providerMessageId String?
+  /// Staff unsent it (delete for everyone). The row stays; AuditLog says who.
+  retractedAt       DateTime?
+  /// Staff corrected its text; the new text is `payload.body`, the old one is
+  /// in the AuditLog row.
+  editedAt          DateTime?
 }
 
 /// NOT in docs/erd-pos-chatbot.drawio's original 62 tables. Added in S6 with the
@@ -1415,6 +1678,8 @@ model Outbox {
 /// responseBody is String, not Json: the permitted-JSON list stays closed.
 model IdempotencyKey {
   id           String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId      String   @default("main")
   /// The client-supplied Idempotency-Key header.
   key          String
   staffId      String
@@ -1432,6 +1697,7 @@ model IdempotencyKey {
 
   @@unique([key, staffId])
   @@index([expiresAt])
+  @@index([storeId])
 }
 
 // ============================================================================
@@ -1441,18 +1707,26 @@ model IdempotencyKey {
 /// singleton row
 model FinSettings {
   id        String   @id
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String   @default("main")
   cash      BigInt
   equipment BigInt
   updatedAt DateTime
+
+  @@unique([storeId])
 }
 
 model OpexItem {
   id        String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String   @default("main")
   label     String
   amount    BigInt
   kind      OpexKind
   recurring Boolean
   active    Boolean
+
+  @@index([storeId])
 }
 
 /// Staff-editable knobs too small to deserve a table each — the battery-health
@@ -1474,12 +1748,18 @@ model AppSetting {
 /// singleton row
 model PettyCash {
   id        String   @id
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String   @default("main")
   opening   BigInt
   updatedAt DateTime
+
+  @@unique([storeId])
 }
 
 model PettyCashEntry {
   id       String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId  String   @default("main")
   ts       DateTime
   category String
   note     String?
@@ -1490,6 +1770,8 @@ model PettyCashEntry {
 
   staff Staff  @relation(fields: [staffId], references: [id], onDelete: Restrict)
   shift Shift? @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@index([storeId])
 }
 
 // ============================================================================
@@ -1530,8 +1812,10 @@ model WaRawEvent {
 
 model WaMessage {
   id              String      @id @default(cuid())
+  /// WhatsApp's message id; an Instagram DM's is `ig:` + its mid (2026-11-16).
   waMessageId     String      @unique
-  /// wa_id
+  /// The thread key: the wa_id, or `ig:<IGSID>` for an Instagram DM thread
+  /// (2026-11-16, packages/domain chatChannel.ts).
   from            String
   customerId      String?
   name            String?
@@ -1554,6 +1838,12 @@ model WaMessage {
   coveredThreadMemories WaThreadMemory[]
   corrections           AgentCorrection[]
   chatActions           ChatAction[]
+  agentRuns             AgentRun[]
+  evaluations           AgentEvaluation[]
+  memoryChunksFrom      ChatMemoryChunk[] @relation("ChatMemoryChunkFrom")
+  memoryChunksTo        ChatMemoryChunk[] @relation("ChatMemoryChunkTo")
+  reviewFlags           ChatReviewFlag[]
+  reviewItemThreads     ChatReviewItemThread[]
 
   // Declared here because they exist in the database. Both were hand-written
   // into 20260820002832 without a matching @@index, so every `migrate dev`
@@ -1564,6 +1854,219 @@ model WaMessage {
   // syntax for that, which is also why the differ leaves it alone.
   @@index([from, ts])
   @@index([from, answeredAt])
+}
+
+/// One answered turn of a WhatsApp thread, kept for recall (owner,
+/// 2026-10-22). The turn's words — every inbound line of the burst and the
+/// reply — and, once the worker has embedded it, its vector. Recall searches
+/// ONE customer's own chunks, so the vector is int8 bytes scored in JS: no
+/// pgvector (not on the Mac mini, and CREATE EXTENSION needs a superuser).
+/// Written by the worker (nusantara_agent) only; the app role has no grant.
+model ChatMemoryChunk {
+  id            String    @id @default(cuid())
+  /// wa_id — the thread key WaMessage and WaThreadMemory use.
+  from          String
+  /// The first inbound row of the turn, and the row carrying the reply.
+  fromMessageId String
+  toMessageId   String
+  /// "customer: …" / "shop: …" lines, trimmed.
+  text          String
+  /// int8 vector, one byte per dimension. Null = not embedded yet.
+  embedding     Bytes?
+  model         String?
+  dims          Int?
+  createdAt     DateTime  @default(now())
+  embeddedAt    DateTime?
+
+  // Restrict: the chunk is a copy of those messages' words, so a purge of a
+  // message has to take its chunk with it rather than leave the words behind.
+  fromMessage WaMessage @relation("ChatMemoryChunkFrom", fields: [fromMessageId], references: [id], onDelete: Restrict)
+  toMessage   WaMessage @relation("ChatMemoryChunkTo", fields: [toMessageId], references: [id], onDelete: Restrict)
+
+  @@index([from, createdAt])
+}
+
+/// One night of the chatbot audit (2026-11-18,
+/// docs/superpowers/specs/2026-11-18-chatbot-audit-design.md): an AI reviewer
+/// reads every chat with new bot replies and flags what is wrong or could be
+/// better. Written by the worker (nusantara_agent); the app reads it.
+model ChatReviewRun {
+  id           String          @id @default(cuid())
+  startedAt    DateTime
+  finishedAt   DateTime?
+  model        String
+  status       ReviewRunStatus
+  /// Why it stopped or failed, in words.
+  reason       String?
+  chats        Int             @default(0)
+  flags        Int             @default(0)
+  inputTokens  Int             @default(0)
+  outputTokens Int             @default(0)
+  /// US dollars × 1 000 000, as AgentRun.costMicros.
+  costMicros   BigInt          @default(0)
+
+  threads ChatReviewThread[]
+  report  ChatReviewReport?
+
+  @@index([startedAt])
+}
+
+/// One chat a review run read, and the window of answered lines it read —
+/// the cursor: what is left is every line answered after the newest
+/// `reviewedTo` of that thread.
+model ChatReviewThread {
+  id           String   @id @default(cuid())
+  runId        String
+  /// The thread key, as WaMessage.from.
+  from         String
+  reviewedFrom DateTime
+  reviewedTo   DateTime
+  flagCount    Int      @default(0)
+  createdAt    DateTime
+
+  run   ChatReviewRun    @relation(fields: [runId], references: [id], onDelete: Restrict)
+  flags ChatReviewFlag[]
+
+  @@index([from, reviewedTo])
+  @@index([runId])
+}
+
+/// One thing the reviewer flagged in a chat.
+model ChatReviewFlag {
+  id            String         @id @default(cuid())
+  threadId      String
+  /// The line it is about, when the reviewer named one inside the window.
+  messageId     String?
+  category      ReviewCategory
+  severity      ReviewSeverity
+  /// The flagged words (≤ 500).
+  quote         String
+  /// One line on what to do instead (≤ 300).
+  suggestion    String
+  createdAt     DateTime
+  dismissedAt   DateTime?
+  dismissedById String?
+  /// The checker's second reading of this flag. Null = not checked.
+  checkedAt     DateTime?
+  checkVerdict  CheckVerdict?
+  checkReason   String?
+
+  thread      ChatReviewThread @relation(fields: [threadId], references: [id], onDelete: Restrict)
+  message     WaMessage?       @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  dismissedBy Staff?           @relation("ChatReviewFlagDismissedBy", fields: [dismissedById], references: [id], onDelete: Restrict)
+
+  @@index([threadId])
+  @@index([createdAt])
+  @@index([messageId])
+}
+
+/// What one night's review run concluded, for staff to act on at /audit.
+model ChatReviewReport {
+  id        String   @id @default(cuid())
+  runId     String   @unique
+  insights  String
+  wentWell  String
+  wentWrong String
+  createdAt DateTime
+
+  run   ChatReviewRun    @relation(fields: [runId], references: [id], onDelete: Restrict)
+  items ChatReviewItem[]
+}
+
+/// One line of a report. A PROPOSAL waits for a person's decision.
+model ChatReviewItem {
+  id           String           @id @default(cuid())
+  reportId     String
+  sortOrder    Int
+  kind         ReviewItemKind
+  proposalKind ProposalKind?
+  text         String
+  /// A knowledge-base proposal's question and answer.
+  question     String?
+  answer       String?
+  /// The answer it became when applied.
+  knowledgeId  String?
+  status       ReviewItemStatus @default(OPEN)
+  decidedAt    DateTime?
+  decidedById  String?
+  recurred     Boolean?
+
+  report    ChatReviewReport       @relation(fields: [reportId], references: [id], onDelete: Restrict)
+  knowledge AgentKnowledge?        @relation(fields: [knowledgeId], references: [id], onDelete: SetNull)
+  decidedBy Staff?                 @relation("ChatReviewItemDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+  threads   ChatReviewItemThread[]
+
+  @@index([reportId])
+}
+
+/// A chat behind a report item.
+model ChatReviewItemThread {
+  id        String  @id @default(cuid())
+  itemId    String
+  /// The thread key, as WaMessage.from.
+  from      String
+  messageId String?
+
+  item    ChatReviewItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  message WaMessage?     @relation(fields: [messageId], references: [id], onDelete: Restrict)
+
+  @@index([itemId])
+  @@index([from])
+  @@index([messageId])
+}
+
+/// A picture staff sent a customer from their own device (owner ask
+/// 2026-10-27) — not a unit's QC photo, so it has no `UnitNotePhoto` to live
+/// in. The API writes it with the WA_IMAGE `Outbox` row that names it
+/// (`payload.chatMediaId`) in one transaction; the worker reads the bytes at
+/// send time, as it reads a QC photo's. Never updated and never deleted by a
+/// writer role: `wa_thread_delete` removes a deleted conversation's.
+model ChatMedia {
+  id           String   @id @default(cuid())
+  /// wa_id — the thread key WaMessage, WaThreadMemory and ChatMemoryChunk use.
+  from         String
+  /// The image as uploaded. JPEG, PNG or WebP, at most 5 MB (CHECK).
+  data         Bytes
+  contentType  String
+  /// octet_length(data), kept so a list never has to read the bytes.
+  size         Int
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  uploadedBy Staff @relation("ChatMediaUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@index([from, createdAt])
+}
+
+/// "Tell me when it's in stock" (owner-approved 2026-10-27). The bot offers
+/// it when what a customer asked for is not on the shelf; their yes writes a
+/// row, and a worker pass leaves ONE staff task per thread ("Perlu kabari —
+/// …") once a matching unit is sellable, stamping `notifiedAt`. Staff send
+/// the message; nothing goes out by itself. Keyed by wa_id like
+/// `ChatMemoryChunk.from` — there is no thread table to point at.
+model StockWatch {
+  id         String    @id @default(cuid())
+  /// wa_id — the thread key WaMessage and WaThreadMemory use.
+  from       String
+  customerId String?
+  /// What they asked for, in the shop's words ("macbook air m3 16/512").
+  query      String
+  /// Resolved when the words name exactly one product or one variant.
+  modelId    String?
+  skuId      String?
+  /// Whole rupiah, when they gave a ceiling.
+  budget     BigInt?
+  createdAt  DateTime
+  /// The staff task was left. Never twice.
+  notifiedAt DateTime?
+  /// Closed by staff on /chat, or by the worker once sixty days old unmet.
+  closedAt   DateTime?
+
+  customer Customer?     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  model    CatalogModel? @relation(fields: [modelId], references: [id], onDelete: Restrict)
+  sku      Sku?          @relation(fields: [skuId], references: [id], onDelete: Restrict)
+
+  @@index([from, createdAt])
 }
 
 /// Two writers, disjoint column sets (08 §7). The webhook summarizer owns the
@@ -1592,9 +2095,37 @@ model WaThreadMemory {
   /// pass skips it entirely and answers every other thread as before. Defaults
   /// true, so a number nobody has ruled on is answered by the bot — the
   /// behaviour every thread had before this column existed.
-  autoReply        Boolean   @default(true)
+  /// ⚠️ `dbgenerated`, not `@default(true)`: with a plain default Prisma
+  /// sends `true` in every INSERT, and the agent role holds no INSERT on this
+  /// staff-owned column — so every memory row the worker tried to create was
+  /// refused (found 2026-10-15, apps/worker/test/agentRole.test.ts). The
+  /// database's own DEFAULT true is unchanged; Prisma now leaves it to it.
+  autoReply        Boolean   @default(dbgenerated("true"))
   autoReplyAt      DateTime?
   autoReplyById    String?
+  /// agent-owned. The worker's claim on this thread: only the holder may
+  /// answer it until the lease runs out, so N threads run in parallel and one
+  /// thread never runs twice (chatbot v2, 2026-10-14).
+  leaseUntil       DateTime?
+  leasedBy         String?
+  /// agent-owned. The router's last lead score (0–100), and when it last
+  /// crossed the threshold — the bot's half of the 🔥 tag.
+  leadScore        Int?
+  leadAt           DateTime?
+  /// staff-owned. The staff half of the 🔥 tag, and the clear that ends both
+  /// halves — written by a person, or by the sale (owner: a lead clears at
+  /// sale). A lead is shown while max(leadAt, leadStaffAt) > leadClearedAt.
+  leadStaffAt      DateTime?
+  leadStaffById    String?
+  leadClearedAt    DateTime?
+  /// staff-owned. The inbox read marker: inbound messages after it are unread.
+  readAt           DateTime?
+  /// staff-owned. *Clear chat* (owner ask 2026-10-27): the conversation is
+  /// hidden from /chat and the bot forgets it — every reader of the thread's
+  /// past starts at the later of this and the last `/new` (`resetPointFor`).
+  /// Nothing is deleted. A message answered (or waiting) after it shows again.
+  clearedAt        DateTime?
+  clearedById      String?
   clarifyCount     Int
   clarifyAt        DateTime?
   updatedAt        DateTime
@@ -1603,6 +2134,8 @@ model WaThreadMemory {
   coveredThrough WaMessage? @relation(fields: [coveredThroughId], references: [id], onDelete: Restrict)
   directiveBy    Staff?     @relation("WaThreadMemoryDirectedBy", fields: [directiveById], references: [id], onDelete: Restrict)
   autoReplyBy    Staff?     @relation("WaThreadMemoryAutoReplyBy", fields: [autoReplyById], references: [id], onDelete: Restrict)
+  leadStaffBy    Staff?     @relation("WaThreadMemoryLeadStaffBy", fields: [leadStaffById], references: [id], onDelete: Restrict)
+  clearedBy      Staff?     @relation("WaThreadMemoryClearedBy", fields: [clearedById], references: [id], onDelete: Restrict)
 }
 
 /// Something a person has to do for a chat customer (owner ask 2026-09-29):
@@ -1662,15 +2195,163 @@ model CustomerProfile {
   name          String?
   /// What they want it for: kuliah, editing video, kantor…
   useCase       String?
-  /// Whole rupiah, as the customer stated it.
+  /// Whole rupiah, as the customer stated it. ⚠️ Superseded by budgetMin /
+  /// budgetMax (2026-10-14) and kept one release so the release before reads
+  /// it during a deploy. Drop it after.
   budget        BigInt?
+  /// The budget as a range, whole rupiah (owner: budget is a min–max range).
+  /// "sekitar 15 jt" is min = max = 15.000.000; "di bawah 20" is max only.
+  budgetMin     BigInt?
+  budgetMax     BigInt?
+  /// The bot's GUESS at an age band ("20–25"). Always shown as an estimate.
+  ageEstimate   String?
+  /// Job or school, as told or guessed ("mahasiswa DKV", "programmer").
+  occupation    String?
   /// What they use now.
   currentDevice String?
   /// Anything else they asked for: colour, size, "yang ringan".
   preference    String?
   updatedAt     DateTime
 
-  customer Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customer Customer?             @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  facts    CustomerProfileFact[]
+}
+
+/// One bullet of a customer profile: a usage area, an app, a preference or
+/// anything else worth knowing (chatbot v2, 2026-10-14). A table rather than a
+/// comma list so "who uses Photoshop" is a query, and rather than JSON because
+/// JSON columns are forbidden here. Never deleted: a fact taken back carries
+/// `removedAt`.
+model CustomerProfileFact {
+  id          String          @id @default(cuid())
+  profileId   String
+  kind        ProfileFactKind
+  value       String
+  source      FactSource
+  createdById String?
+  createdAt   DateTime
+  removedAt   DateTime?
+
+  profile   CustomerProfile @relation(fields: [profileId], references: [id], onDelete: Restrict)
+  createdBy Staff?          @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([profileId])
+  @@index([kind, value])
+}
+
+/// A booking the bot has PROPOSED and the customer has not yet confirmed
+/// (chatbot v2). Holds no unit and writes no UnitEvent; confirming it creates
+/// the real Reservation in one transaction and sets `reservationId`. The
+/// confirm is refused past `expiresAt` or once confirmed.
+model ReservationProposal {
+  id            String    @id @default(cuid())
+  /// wa_id — the only phone the booking can be made for.
+  from          String
+  custName      String
+  /// The visit: when the customer will come to see the units.
+  scheduledFor  DateTime
+  createdAt     DateTime
+  expiresAt     DateTime
+  confirmedAt   DateTime?
+  cancelledAt   DateTime?
+  reservationId String?   @unique
+
+  reservation Reservation?              @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+  items       ReservationProposalItem[]
+
+  @@index([from, createdAt])
+}
+
+model ReservationProposalItem {
+  id         String @id @default(cuid())
+  proposalId String
+  unitId     String
+  sortOrder  Int    @default(0)
+
+  proposal ReservationProposal @relation(fields: [proposalId], references: [id], onDelete: Restrict)
+  unit     Unit                @relation(fields: [unitId], references: [id], onDelete: Restrict)
+
+  @@unique([proposalId, unitId])
+}
+
+/// One bot turn: what the router read, which agents ran, what it cost and how
+/// long it took (chatbot v2). Evaluation and the simulator read it.
+model AgentRun {
+  id            String   @id @default(cuid())
+  /// wa_id. A simulator turn has its own tester id.
+  from          String
+  /// The inbound row whose replyText holds this turn's answer.
+  messageId     String?
+  dryRun        Boolean  @default(false)
+  pipeline      String
+  language      String?
+  tone          String?
+  intent        String?
+  leadScore     Int?
+  escalateTopic String?
+  /// REPLIED, HANDOFF, SKIPPED or ERROR.
+  outcome       String
+  inputTokens   Int      @default(0)
+  cachedTokens  Int      @default(0)
+  outputTokens  Int      @default(0)
+  /// US dollars × 1 000 000. Not rupiah: what Anthropic bills.
+  costMicros    BigInt   @default(0)
+  latencyMs     Int      @default(0)
+  createdAt     DateTime
+
+  message     WaMessage?        @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  steps       AgentRunStep[]
+  evaluations AgentEvaluation[]
+
+  @@index([from, createdAt])
+  @@index([messageId])
+}
+
+model AgentRunStep {
+  id           String    @id @default(cuid())
+  runId        String
+  sortOrder    Int
+  agent        AgentRole
+  model        String
+  /// The tool called, or null for the model call itself.
+  tool         String?
+  ok           Boolean
+  ms           Int
+  inputTokens  Int       @default(0)
+  outputTokens Int       @default(0)
+
+  run AgentRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@index([runId])
+}
+
+/// A staff verdict on one bot reply (owner, 2026-10-14). A BAD one reaches the
+/// bot only when somebody presses Apply, which writes `correctionId`.
+model AgentEvaluation {
+  id           String      @id @default(cuid())
+  messageId    String
+  runId        String?
+  rating       EvalRating
+  reason       EvalReason?
+  /// Which agent the reviewer blames, when they can tell.
+  agent        AgentRole?
+  note         String?
+  corrected    String?
+  status       EvalStatus  @default(OPEN)
+  correctionId String?     @unique
+  createdById  String
+  createdAt    DateTime
+  reviewedById String?
+  reviewedAt   DateTime?
+
+  message    WaMessage        @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  run        AgentRun?        @relation(fields: [runId], references: [id], onDelete: Restrict)
+  correction AgentCorrection? @relation(fields: [correctionId], references: [id], onDelete: Restrict)
+  createdBy  Staff            @relation("AgentEvaluationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  reviewedBy Staff?           @relation("AgentEvaluationReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([messageId])
 }
 
 model AgentCache {
@@ -1699,19 +2380,23 @@ model AgentKnowledge {
   updatedAt   DateTime
 
   createdBy Staff @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  reviewItems ChatReviewItem[]
 }
 
 /// The agent's voice. Exactly one row is active, enforced by a partial unique
 /// index rather than by convention — see the migration.
 model Persona {
-  id          String   @id @default(cuid())
-  name        String   @unique
+  id          String     @id @default(cuid())
+  name        String     @unique
   blurb       String?
   /// The prompt text itself. Free text a staff member wrote.
   prompt      String
   active      Boolean
   /// A built-in cannot be deleted by staff, only deactivated.
   builtIn     Boolean
+  /// Which of the three chatbot agents this persona is (chatbot v2). One
+  /// persona per agent (owner, 2026-10-14); null for a persona no agent uses.
+  agent       AgentRole? @unique
   createdById String?
   createdAt   DateTime
   updatedAt   DateTime
@@ -1732,8 +2417,10 @@ model AgentCorrection {
   createdById String
   createdAt   DateTime
 
-  message   WaMessage? @relation(fields: [messageId], references: [id], onDelete: Restrict)
-  createdBy Staff      @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  message    WaMessage?       @relation(fields: [messageId], references: [id], onDelete: Restrict)
+  createdBy  Staff            @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  /// The evaluation whose Apply wrote this correction, if any.
+  evaluation AgentEvaluation?
 }
 
 // ============================================================================
@@ -1789,6 +2476,43 @@ model IgComment {
   dmSentBy  Staff?  @relation("IgCommentDmSentBy", fields: [dmSentById], references: [id], onDelete: Restrict)
 }
 
+/// One Instagram sender (2026-11-16): who `ig:<igsid>` is, as the User
+/// Profile API tells the worker — the @username the inbox and the staff alert
+/// show. Their messages are `WaMessage` rows under the thread key
+/// `ig:<igsid>` (packages/domain chatChannel.ts); this is only the name tag.
+/// Written by the worker (nusantara_agent); the app role reads it.
+model IgContact {
+  id        String    @id @default(cuid())
+  /// The Instagram-scoped user id, digits (CHECK).
+  igsid     String    @unique
+  username  String?
+  name      String?
+  /// Last successful profile fetch; null = never.
+  fetchedAt DateTime?
+  /// Why the last fetch failed, so the sync pass waits before trying again.
+  lastError String?
+  createdAt DateTime
+  updatedAt DateTime
+}
+
+/// The connected Instagram professional account (2026-11-16), as the worker
+/// last saw it. A singleton (`id = 'singleton'`, CHECK). The worker holds the
+/// token (worker.env only) and writes this; the Settings card reads it. The
+/// token itself is never stored here.
+model IgConnection {
+  id               String    @id
+  /// The account's IG user id — `entry[].id` on every webhook delivery.
+  igUserId         String?
+  username         String?
+  name             String?
+  accountType      String?
+  tokenRefreshedAt DateTime?
+  tokenExpiresAt   DateTime?
+  checkedAt        DateTime?
+  lastError        String?
+  updatedAt        DateTime
+}
+
 /// singleton row
 model IgSettings {
   id            String   @id
@@ -1801,6 +2525,13 @@ model IgSettings {
 // ============================================================================
 // Enums (34)
 // ============================================================================
+
+/// What an account is in one store (2026-12-04): a SUPERADMIN has a row in
+/// every store; an ADMIN has one for each store they run.
+enum StoreRole {
+  SUPERADMIN
+  ADMIN
+}
 
 enum Role {
   OWNER
@@ -2018,6 +2749,9 @@ enum ReqStatus {
 enum AuditAction {
   CREATE
   UPDATE
+  /// A row the store REMOVED — a QC photo purged, an unused discount, a
+  /// draft count (2026-10-22, the activity log).
+  DELETE
   ARCHIVE
   LOGIN
   LOGIN_GAGAL
@@ -2056,9 +2790,19 @@ enum OutboxKind {
   /// bytes and uploads them to Graph at send time, because this deployment has
   /// no public origin for Meta to fetch a link from.
   WA_IMAGE
+  /// A public reply under an Instagram comment.
   IG_REPLY
+  /// A text DM to an Instagram thread. Stored by `enqueueOutbox` for a
+  /// WA_REPLY addressed to an `ig:` key (packages/domain `outboxKindFor`).
   IG_DM
   ALERT
+  /// A picture to an Instagram thread, sent by public URL through the webhook
+  /// (2026-11-16) — Instagram fetches images, it takes no upload.
+  IG_IMAGE
+  /// The one private DM an Instagram comment allows, within 7 days.
+  IG_PRIVATE_REPLY
+  /// Hide or show an Instagram comment (`payload.hidden`).
+  IG_HIDE
 }
 
 enum OutboxStatus {
@@ -2080,11 +2824,103 @@ enum ChatActionKind {
   RESERVATION
   PHOTOS
   OTHER
+  /// The customer is ready to buy, asked to keep a unit (a DP) or how to pay
+  /// (2026-10-27): a person closes the sale. The bot never quotes a DP.
+  CLOSING
 }
 
 enum ChatActionStatus {
   OPEN
   DONE
+}
+
+/// The three chatbot v2 agents.
+enum ReviewRunStatus {
+  RUNNING
+  DONE
+  STOPPED
+  FAILED
+}
+
+enum ReviewCategory {
+  WRONG_FACT
+  UNANSWERED
+  HANDOVER
+  RULE_BROKEN
+  TONE
+  MISSED_SALE
+  OTHER
+}
+
+enum ReviewSeverity {
+  BAD
+  IMPROVE
+  GOOD
+}
+
+/// The checker's answer to a reviewer's flag.
+enum CheckVerdict {
+  CONFIRMED
+  REJECTED
+}
+
+enum ReviewItemKind {
+  INSIGHT
+  GOOD
+  WRONG
+  PROPOSAL
+}
+
+enum ProposalKind {
+  KB
+  RULE
+  POS
+}
+
+enum ReviewItemStatus {
+  OPEN
+  APPLIED
+  REJECTED
+  DONE
+}
+
+enum AgentRole {
+  ROUTER
+  ADVISOR
+  OPERATIONS
+}
+
+enum ProfileFactKind {
+  USAGE
+  APP
+  PREFERENCE
+  ABOUT
+}
+
+enum FactSource {
+  BOT
+  STAFF
+}
+
+enum EvalRating {
+  GOOD
+  BAD
+}
+
+enum EvalReason {
+  WRONG_FACT
+  WRONG_TONE
+  TOO_LONG
+  MISSED_QUESTION
+  SHOULD_ESCALATE
+  SHOULD_NOT_ESCALATE
+  OTHER
+}
+
+enum EvalStatus {
+  OPEN
+  APPLIED
+  DISMISSED
 }
 
 enum WaMsgStatus {
@@ -2129,12 +2965,17 @@ model Rack {
 
 /// Every reason a person can pick, per activity (owner decision 2026-08-24).
 model Reason {
-  id        String         @id @default(cuid())
-  activity  ReasonActivity
-  label     String
-  active    Boolean
-  sortOrder Int
-  createdAt DateTime
+  id           String         @id @default(cuid())
+  activity     ReasonActivity
+  label        String
+  active       Boolean
+  sortOrder    Int
+  createdAt    DateTime
+  /// An ADJUSTMENT reason whose stock-out is a real loss (lost, stolen,
+  /// broken beyond repair), counted in Profit & Loss. False: the unit leaves
+  /// stock at cost and stays out of P&L — internal use, transfer, service
+  /// (owner 2026-12-07).
+  countsAsLoss Boolean        @default(false)
 
   adjustments StockAdjustment[]
   stockMoves  StockMove[]
@@ -2145,12 +2986,16 @@ model Reason {
 /// Who a sale is credited to. NOT `Staff`, which is a login.
 model Salesperson {
   id        String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String   @default("main")
   name      String
   active    Boolean
   sortOrder Int
   createdAt DateTime
 
   orders Order[]
+
+  @@index([storeId])
 }
 
 /// What QC inspects on a category of machine — "Screen", "Ports".
@@ -2239,6 +3084,8 @@ model AppleDbHiddenModel {
 /// rejected a machine and when.
 model StockIn {
   id              String             @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId         String             @default("main")
   unitId          String
   skuId           String
   purchaseOrderId String?
@@ -2263,11 +3110,14 @@ model StockIn {
   staff         Staff          @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   @@index([unitId])
+  @@index([storeId])
 }
 
 /// A logged stock adjustment, IN or OUT, entered in a batch.
 model StockAdjustment {
   id            String         @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId       String         @default("main")
   unitId        String
   description   String
   reasonId      String
@@ -2286,6 +3136,7 @@ model StockAdjustment {
   staff  Staff  @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   @@index([unitId])
+  @@index([storeId])
 }
 
 /// One of a customer's delivery addresses (owner ask 2026-09-01).
@@ -2317,7 +3168,9 @@ model OrderFee {
 /// A machine coming back — from a customer (SG) or going back to a supplier (SP).
 model UnitReturn {
   id             String           @id @default(cuid())
-  code           String           @unique
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId        String           @default("main")
+  code           String
   kind           ReturnKind
   unitId         String
   reason         String
@@ -2339,49 +3192,141 @@ model UnitReturn {
   staff        Staff     @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   unitEvents UnitEvent[]
+  /// The credit taken off the unit's invoice (method RETUR_SUPPLIER).
+  payments   Payment[]
+  /// The rest of the credit, once the supplier refunded it.
+  incomes    ManualIncome[]
+
+  @@unique([storeId, code])
 }
 
 /// Money out, entered by hand (owner ask 2026-09-01).
 model Expense {
-  id               String      @id @default(cuid())
-  label            String?
-  kind             ExpenseKind
-  amount           BigInt
+  id                 String      @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId            String      @default("main")
+  label              String?
+  kind               ExpenseKind
+  amount             BigInt
   /// YYYY-MM-DD.
-  date             String
-  note             String?
-  referralSourceId String?
-  methodId         String
-  staffId          String
+  date               String
+  note               String?
+  referralSourceId   String?
+  methodId           String
+  staffId            String
   /// The sale this is about, where the category needs one — a customer
   /// compensation, a refund (owner ask 2026-09-23).
-  orderId          String?
-  createdAt        DateTime
+  orderId            String?
+  /// The service charge this expense paid (owner 2026-10-26), kind UNIT. One
+  /// expense per charge at most; deleting the charge takes this row with it,
+  /// and the store refuses a charge removed while its expense stays.
+  serviceFeeId       String?     @unique
+  /// The bank transfer's reference number, where the money went by one
+  /// (owner 2026-10-31 — a trade-in's payout).
+  ref                String?
+  /// The purchase from a customer this paid for (2026-10-31), kind
+  /// TUKAR_TAMBAH.
+  customerPurchaseId String?
+  createdAt          DateTime
 
-  referralSource ReferralSource? @relation(fields: [referralSourceId], references: [id], onDelete: Restrict)
-  method         PaymentMethod   @relation(fields: [methodId], references: [id], onDelete: Restrict)
-  staff          Staff           @relation(fields: [staffId], references: [id], onDelete: Restrict)
-  order          Order?          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  referralSource   ReferralSource?   @relation(fields: [referralSourceId], references: [id], onDelete: Restrict)
+  method           PaymentMethod     @relation(fields: [methodId], references: [id], onDelete: Restrict)
+  staff            Staff             @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  order            Order?            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  serviceFee       ServiceFee?       @relation(fields: [serviceFeeId], references: [id], onDelete: Restrict)
+  customerPurchase CustomerPurchase? @relation(fields: [customerPurchaseId], references: [id], onDelete: Restrict)
+
+  /// A reconciliation that corrected, added or matched it (2026-10-27). While
+  /// one that is not OPEN names the row, deleting it is refused.
+  reconciliationEdits  ReconciliationEdit[]
+  statementMatches     BankStatementMatch[]
+  reconciliationAsides ReconciliationAside[]
+  changeRequests       ChangeRequest[]
+
+  @@index([storeId])
+}
+
+/// A unit bought from a customer with no sale (owner 2026-10-31) — the
+/// trade-in's "+ Trade-in" on Inbound. Paid in full on the spot; its money is
+/// ONE `Expense` of kind TUKAR_TAMBAH naming it. The person is required (a
+/// name or a phone — `Customer` holds either): a unit bought from a stranger
+/// is the one somebody may come looking for.
+model CustomerPurchase {
+  id         String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String   @default("main")
+  code       String   @default(dbgenerated("next_doc_code('BP'::text)"))
+  at         DateTime
+  customerId String
+  staffId    String
+  note       String?
+  createdAt  DateTime
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  staff    Staff    @relation(fields: [staffId], references: [id], onDelete: Restrict)
+
+  items      CustomerPurchaseItem[]
+  expenses   Expense[]
+  unitEvents UnitEvent[]
+
+  @@unique([storeId, code])
+}
+
+/// One unit (or a counted product's pieces) of a `CustomerPurchase`.
+/// CHECK (value > 0 AND qty > 0) is hand-written in the migration.
+model CustomerPurchaseItem {
+  id         String  @id @default(cuid())
+  purchaseId String
+  skuId      String
+  /// The unit minted for it; null for a counted product (a `StockMove`).
+  unitId     String?
+  label      String
+  /// What the shop paid, for all `qty` pieces.
+  value      BigInt
+  qty        Int     @default(1)
+  sortOrder  Int     @default(0)
+
+  purchase CustomerPurchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  sku      Sku              @relation(fields: [skuId], references: [id], onDelete: Restrict)
+  unit     Unit?            @relation(fields: [unitId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseId])
 }
 
 /// Money in that no sale accounts for (owner ask 2026-09-01).
 model ManualIncome {
-  id        String       @id @default(cuid())
-  reason    IncomeReason
-  amount    BigInt
+  id           String       @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId      String       @default("main")
+  reason       IncomeReason
+  amount       BigInt
   /// YYYY-MM-DD.
-  date      String
-  note      String?
-  methodId  String
-  staffId   String
+  date         String
+  note         String?
+  methodId     String
+  staffId      String
   /// The sale or return this is about, where the category needs one — a
   /// supplier's refund credit (owner ask 2026-09-23).
-  orderId   String?
-  createdAt DateTime
+  orderId      String?
+  /// The supplier return this is the refund of (owner 2026-10-26) — the part
+  /// of the credit the unit's invoice no longer owed, received from the
+  /// supplier. Reason REFUND.
+  unitReturnId String?
+  createdAt    DateTime
 
-  method PaymentMethod @relation(fields: [methodId], references: [id], onDelete: Restrict)
-  staff  Staff         @relation(fields: [staffId], references: [id], onDelete: Restrict)
-  order  Order?        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  method     PaymentMethod @relation(fields: [methodId], references: [id], onDelete: Restrict)
+  staff      Staff         @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  order      Order?        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  unitReturn UnitReturn?   @relation(fields: [unitReturnId], references: [id], onDelete: Restrict)
+
+  /// See `Expense.reconciliationEdits`.
+  reconciliationEdits  ReconciliationEdit[]
+  statementMatches     BankStatementMatch[]
+  reconciliationAsides ReconciliationAside[]
+  changeRequests       ChangeRequest[]
+
+  @@index([unitReturnId])
+  @@index([storeId])
 }
 
 /// Every change ever made to a sale payment (owner ask 2026-09-08). Append-only.
@@ -2404,6 +3349,8 @@ model PaymentLog {
 /// A marketplace withdrawal, itemised (owner ask 2026-09-08).
 model Settlement {
   id        String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId   String   @default("main")
   paymentId String
   orderId   String
   channel   Platform
@@ -2419,6 +3366,8 @@ model Settlement {
 
   fees SettlementFee[]
   logs SettlementLog[]
+
+  @@index([storeId])
 }
 
 model SettlementFee {
@@ -2453,6 +3402,8 @@ model SettlementLog {
 /// A machine's trip to the repairer, and what it cost (owner ask 2026-09-08).
 model ServiceVisit {
   id              String          @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId         String          @default("main")
   unitId          String
   fromLocationId  String
   openedAt        DateTime
@@ -2460,6 +3411,10 @@ model ServiceVisit {
   arrivedAt       DateTime?
   closedAt        DateTime?
   toLocationId    String?
+  /// A name for the trip, shared by every visit of one batch (owner ask
+  /// 2026-11-11: "add title / description per service so it's more
+  /// identifiable"). `note` stays the unit's own "what is wrong".
+  title           String?
   note            String?
   raisedBy        ServiceRaisedBy
   purchaseOrderId String?
@@ -2472,9 +3427,13 @@ model ServiceVisit {
   staff         Staff          @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   fees ServiceFee[]
+
+  @@index([storeId])
 }
 
-/// A charge on a service visit. Edited, never removed — zero says "quoted and not paid".
+/// A charge on a service visit. Edited, and since 2026-10-26 removable (owner
+/// decision; the visit can be deleted whole too) — `nusantara_app` holds
+/// DELETE on this table and `ServiceVisit`, the sixth sanctioned hard delete.
 model ServiceFee {
   id        String         @id @default(cuid())
   visitId   String
@@ -2485,13 +3444,17 @@ model ServiceFee {
   staffId   String
   sortOrder Int
 
-  visit ServiceVisit @relation(fields: [visitId], references: [id], onDelete: Restrict)
-  staff Staff        @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  visit   ServiceVisit @relation(fields: [visitId], references: [id], onDelete: Restrict)
+  staff   Staff        @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  /// What paid it, when it has been paid (kind UNIT).
+  expense Expense?
 }
 
 /// Money paid to a supplier before anybody decided which invoice it settles.
 model SupplierDeposit {
   id         String   @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String   @default("main")
   supplierId String
   amount     BigInt
   methodId   String
@@ -2509,6 +3472,12 @@ model SupplierDeposit {
 
   allocations DepositAllocation[]
   payments    Payment[]
+
+  reconciliationEdits  ReconciliationEdit[]
+  statementMatches     BankStatementMatch[]
+  reconciliationAsides ReconciliationAside[]
+
+  @@index([storeId])
 }
 
 /// Part of a deposit put against an invoice.
@@ -2605,11 +3574,14 @@ model OpnameSurplus {
 /// window are pruned.
 model StoreChange {
   id         BigInt   @id @default(autoincrement())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId    String   @default("main")
   collection String
   rowKey     String
   at         DateTime @default(now())
 
   @@index([at])
+  @@index([storeId, id])
 }
 
 enum ReasonActivity {
@@ -2671,6 +3643,25 @@ enum ExpenseKind {
   KOMPENSASI
   SUPPLIER
   TRANSFER
+  // A unit's own cost — a service charge paid (owner 2026-10-26). Already in
+  // the unit's COGS, so Profit & Loss never counts it as operating.
+  UNIT
+  // What a bank or a marketplace kept on the way: an admin charge, a transfer
+  // fee, a payout deduction (owner 2026-10-27). An operating cost, its own
+  // Profit & Loss line.
+  BIAYA_ADMIN
+  // A courier fee kept as the shop's own cost rather than split into the
+  // units it carried (owner 2026-10-30). An operating cost, its own line.
+  ONGKIR
+  // Buying a customer's unit — a trade-in's payout, or a purchase with no
+  // sale (owner 2026-10-31). The unit is stock at that cost, so Profit & Loss
+  // never counts it as operating.
+  TUKAR_TAMBAH
+  // Money that moves the cash or the bank but is not an expense (owner
+  // 2026-12-07), so Profit & Loss never reads it: a debt from before this app
+  // (B2Soft) paid off, and the owner taking money out (prive).
+  SISTEM_LAMA
+  MODAL
 }
 
 enum IncomeReason {
@@ -2679,6 +3670,15 @@ enum IncomeReason {
   REFUND
   BUNGA
   SELISIH
+  // Money withdrawn from a marketplace's seller balance into the bank
+  // (2026-11-13). A move between pots, never revenue.
+  PENARIKAN_SHOPEE
+  PENARIKAN_TOKOPEDIA
+  // Money that moves the cash or the bank but is not revenue (owner
+  // 2026-12-07), so Profit & Loss never reads it: a customer's debt from
+  // before this app (B2Soft) paid off, and the owner putting money in.
+  SISTEM_LAMA
+  MODAL
 }
 
 enum PaymentLogAction {
@@ -2727,4 +3727,304 @@ enum StockMoveType {
   /// `UnitReturn`: the SP code is `refCode`, the invoice they came in on is
   /// `purchaseOrderId`, and that invoice is what names the supplier.
   RETUR_SUPPLIER
+}
+
+// ---------------------------------------------------------------------------
+// Reconciliation (owner ask 2026-10-27, answers "1B 2B 3B 4A";
+// docs/superpowers/specs/2026-10-27-reconciliation-design.md)
+// ---------------------------------------------------------------------------
+
+enum ReconKind {
+  /// One pot on one day: the bank balance or the counted drawer.
+  DAILY
+  /// The bank against its e-statement, one month, line by line.
+  MONTHLY
+}
+
+/// Which of `lib/accounts.ts`'s two pots.
+enum ReconPot {
+  BANK
+  CASH
+}
+
+enum ReconStatus {
+  /// Saved with a difference left (a note says why), or reopened.
+  OPEN
+  /// The POS balance equalled what was counted.
+  MATCHED
+  /// It did after corrections made in the reconciliation.
+  ADJUSTED
+  /// A month whose every statement line is matched or ignored.
+  RECONCILED
+}
+
+enum StatementLineStatus {
+  UNMATCHED
+  MATCHED
+  SUGGESTED
+  IGNORED
+}
+
+enum ReconEditAction {
+  /// An amount corrected on the real record.
+  EDITED
+  /// A transaction added from the reconciliation.
+  ADDED
+}
+
+/// A count of the bank or the drawer on one day, or the bank against its
+/// e-statement for one month (owner ask 2026-10-27). `posBalance` is the
+/// cash-basis pot balance Income & Expense computes, stored as it was when the
+/// reconciliation was saved — the page reads "changed since reconciled" by
+/// comparing it with today's figure, so nothing else is stored for that.
+model Reconciliation {
+  id               String      @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId          String      @default("main")
+  kind             ReconKind
+  pot              ReconPot
+  /// YYYY-MM-DD (Asia/Jakarta): the day, or the month's first day.
+  periodStart      String
+  /// YYYY-MM-DD: the same day, or the month's last day.
+  periodEnd        String
+  posBalance       BigInt
+  actualBalance    BigInt
+  /// MONTHLY: SALDO AWAL and SALDO AKHIR, whole rupiah as printed.
+  statementOpening BigInt?
+  statementClosing BigInt?
+  /// The uploaded file's NAME — the statement itself is not kept.
+  statementFile    String?
+  status           ReconStatus
+  note             String?
+  /// Who saved it last.
+  staffId          String
+  createdAt        DateTime
+  updatedAt        DateTime
+
+  staff Staff @relation(fields: [staffId], references: [id], onDelete: Restrict)
+
+  edits  ReconciliationEdit[]
+  lines  BankStatementLine[]
+  asides ReconciliationAside[]
+
+  @@unique([storeId, kind, pot, periodStart])
+  @@unique([id, storeId])
+  @@index([staffId])
+}
+
+/// One correction a reconciliation wrote to a real record, or one transaction
+/// it added — before → after, who, when. Exactly one money row (CHECK). Written
+/// once; removed only through `reconciliation_edit_drop`, on an OPEN
+/// reconciliation, when the adjustment it names is deleted.
+model ReconciliationEdit {
+  id               String          @id @default(cuid())
+  reconciliationId String
+  paymentId        String?
+  expenseId        String?
+  incomeId         String?
+  depositId        String?
+  action           ReconEditAction
+  before           BigInt?
+  after            BigInt
+  staffId          String
+  at               DateTime
+
+  reconciliation Reconciliation   @relation(fields: [reconciliationId], references: [id], onDelete: Restrict)
+  payment        Payment?         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  expense        Expense?         @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  income         ManualIncome?    @relation(fields: [incomeId], references: [id], onDelete: Restrict)
+  deposit        SupplierDeposit? @relation(fields: [depositId], references: [id], onDelete: Restrict)
+  staff          Staff            @relation(fields: [staffId], references: [id], onDelete: Restrict)
+
+  @@index([reconciliationId])
+  @@index([paymentId])
+  @@index([expenseId])
+  @@index([incomeId])
+  @@index([depositId])
+  @@index([staffId])
+}
+
+/// One movement off the bank's e-statement, for a MONTHLY reconciliation.
+/// `amount` is signed (a debit is negative) and whole rupiah — the sen are
+/// checked when the file is read and are not carried. Re-uploading a month
+/// DELETES its lines and their matches (the eighth sanctioned hard delete; do
+/// not generalise it): the corrections already written stay.
+model BankStatementLine {
+  id               String              @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId          String              @default("main")
+  reconciliationId String
+  lineNo           Int
+  /// YYYY-MM-DD.
+  date             String
+  description      String
+  amount           BigInt
+  balance          BigInt?
+  status           StatementLineStatus
+  note             String?
+
+  reconciliation Reconciliation @relation(fields: [reconciliationId, storeId], references: [id, storeId], onDelete: Restrict)
+
+  matches BankStatementMatch[]
+
+  @@unique([reconciliationId, lineNo])
+  @@index([storeId])
+}
+
+/// A statement line paired with one POS movement. Several rows per line is a
+/// payout covering several sales (SPLIT); several lines naming one movement
+/// is a deposit made in several slips. `reason`: EXACT, DATE_SHIFT, TYPO,
+/// DEDUCTION, SPLIT, MERGE, ADDED, MANUAL.
+model BankStatementMatch {
+  id        String  @id @default(cuid())
+  lineId    String
+  paymentId String?
+  expenseId String?
+  incomeId  String?
+  depositId String?
+  reason    String
+
+  line    BankStatementLine @relation(fields: [lineId], references: [id], onDelete: Restrict)
+  payment Payment?          @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  expense Expense?          @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  income  ManualIncome?     @relation(fields: [incomeId], references: [id], onDelete: Restrict)
+  deposit SupplierDeposit?  @relation(fields: [depositId], references: [id], onDelete: Restrict)
+
+  @@index([lineId])
+  @@index([paymentId])
+  @@index([expenseId])
+  @@index([incomeId])
+  @@index([depositId])
+}
+
+/// A POS bank movement the e-statement never shows, explained with a note
+/// instead of paired (owner, 2026-10-27): a month is reconciled only once
+/// every such movement is paired or set aside. Belongs to a MONTHLY
+/// reconciliation (the adapter holds that). Exactly one money row (CHECK);
+/// at most one ACTIVE aside per (reconciliation, money row) — partial unique
+/// indexes, hand-written in `20261027200000_reconciliation_aside`. Taken back
+/// by stamping `withdrawnAt`, never by a delete: the app may UPDATE that column
+/// alone. The one door out is `reconciliation_aside_drop`, for a WITHDRAWN
+/// aside whose Expense or ManualIncome is being deleted.
+model ReconciliationAside {
+  id               String    @id @default(cuid())
+  reconciliationId String
+  paymentId        String?
+  expenseId        String?
+  incomeId         String?
+  depositId        String?
+  /// Why the bank never saw it. Never blank (CHECK).
+  note             String
+  staffId          String
+  at               DateTime
+  withdrawnAt      DateTime?
+
+  reconciliation Reconciliation   @relation(fields: [reconciliationId], references: [id], onDelete: Restrict)
+  payment        Payment?         @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  expense        Expense?         @relation(fields: [expenseId], references: [id], onDelete: Restrict)
+  income         ManualIncome?    @relation(fields: [incomeId], references: [id], onDelete: Restrict)
+  deposit        SupplierDeposit? @relation(fields: [depositId], references: [id], onDelete: Restrict)
+  staff          Staff            @relation(fields: [staffId], references: [id], onDelete: Restrict)
+
+  @@index([reconciliationId])
+  @@index([paymentId])
+  @@index([expenseId])
+  @@index([incomeId])
+  @@index([depositId])
+  @@index([staffId])
+}
+
+/// An edit or a delete of money a person without `Staff.canApprove` ASKED for
+/// (owner/user 2026-11-13: "others can only send request … they can add a note
+/// of why"). Past sales, a purchase invoice's money and Income & Expense's
+/// typed adjustments are corrected this way; the approver decides on
+/// Financial & Report → Approvals.
+///
+/// `changeset` is the store changeset the edit WOULD commit (wire form, the
+/// shape `POST /api/store/commit` takes), computed in the requester's browser
+/// by running the dialog's own mutation on a copy. ⚠️ It is the SEVENTH JSON
+/// exception (user go-ahead 2026-11-13): a changeset's shape is the whole
+/// store contract, and a table per collection would be a second copy of
+/// `@nusantara/store` that drifts. Nothing reads inside it but `commitStore`.
+///
+/// Approving commits it AS THE APPROVER. Its rows carry the versions the
+/// requester started from, so a record that changed since answers 409 and the
+/// request becomes STALE; a request is never rewritten to fit.
+///
+/// At most ONE target (CHECK in the migration). Expense and income can be
+/// hard-deleted (2026-10-24), so those two links are SET NULL and `label`
+/// still says what it was about; a sale and an invoice never are.
+/// `code` CR-YYYY/MM-NNNNNN. No DELETE for the app role.
+model ChangeRequest {
+  id              String              @id @default(cuid())
+  /// The store this row belongs to (one database, two stores, 2026-12-04): never changes.
+  storeId         String              @default("main")
+  code            String              @default(dbgenerated("next_doc_code('CR'::text)"))
+  kind            ChangeRequestKind
+  status          ChangeRequestStatus @default(PENDING)
+  orderId         String?
+  purchaseOrderId String?
+  expenseId       String?
+  manualIncomeId  String?
+  /// What it is about, as the requester's screen named it ("SI-2026/11-000012").
+  label           String
+  /// The change in words, before → after.
+  summary         String
+  /// Why — required.
+  note            String
+  changeset       Json
+  requestedById   String
+  requestedAt     DateTime
+  decidedById     String?
+  decidedAt       DateTime?
+  /// A rejection's reason, or why the commit refused a STALE one.
+  decisionNote    String?
+
+  order         Order?         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  expense       Expense?       @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  manualIncome  ManualIncome?  @relation(fields: [manualIncomeId], references: [id], onDelete: SetNull)
+  requestedBy   Staff          @relation("ChangeRequestRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  decidedBy     Staff?         @relation("ChangeRequestDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+
+  @@unique([storeId, code])
+  @@index([status, requestedAt])
+  @@index([requestedById, requestedAt])
+  @@index([orderId])
+  @@index([purchaseOrderId])
+  @@index([expenseId])
+  @@index([manualIncomeId])
+}
+
+enum ChangeRequestKind {
+  EDIT
+  DELETE
+}
+
+enum ChangeRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  /// The record changed after the request was made, or the change no longer
+  /// fits; the requester asks again.
+  STALE
+}
+
+/// An account's role in one store (2026-12-04). Finance and Approve are per
+/// store, per person. Replaces Staff.homeStore/stores/canManageStores and
+/// OWNER/STAFF, which stay written in step until a later release drops them.
+model StaffStore {
+  staffId           String
+  store             String
+  role              StoreRole
+  canApprove        Boolean   @default(false)
+  canViewFinance    Boolean   @default(false)
+  /// This account's default warehouse in this store (a Location of the same store).
+  defaultLocationId String?
+
+  staff           Staff     @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  defaultLocation Location? @relation(fields: [defaultLocationId], references: [id], onDelete: Restrict)
+
+  @@id([staffId, store])
+  @@index([store])
 }

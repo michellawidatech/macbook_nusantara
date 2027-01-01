@@ -19,6 +19,7 @@
 
 import { readFile } from "node:fs/promises";
 import {
+  CHATBOT_STORE,
   db,
   disconnect,
   recordStoreChanges,
@@ -107,6 +108,7 @@ export async function importKnowledge(
       }
       await recordStoreChanges(
         tx,
+        CHATBOT_STORE, // the knowledge base is the chatbot's — Gading Serpong's
         ids.map((id) => ["knowledge", id] as [string, string]),
       );
     });

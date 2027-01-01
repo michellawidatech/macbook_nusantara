@@ -16,6 +16,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CustomerReturnPanel } from "../src/routes/returns/CustomerReturnPage.js";
 import { ReturnHistoryTable } from "../src/routes/returns/ReturnHistoryTable.js";
 import { getDb, mutate } from "../src/mock/store.js";
+import { diffStore, encodeChangeset, type StoreShape } from "@nusantara/store";
 import { orderBalance } from "../src/lib/salePayments.js";
 import type { SalePayment } from "../src/lib/salePayments.js";
 import { onHand } from "../src/lib/stock.js";
@@ -152,8 +153,8 @@ const outTable = () => screen.getByRole("group", { name: "Units going out" });
 
 /**
  * The 2026-09-25 flow: a serial (or a transaction number) in the one box,
- * Enter, then *Select n units* on the picker that opens with everything
- * ticked. The unit is in the return table afterwards.
+ * Enter, then *Add n units* on the picker that opens with everything
+ * ticked — inline in the form since 2026-11-16, not a popup. The unit is in the return table afterwards.
  */
 async function scanBack(serial: string) {
   await userEvent.type(
@@ -161,7 +162,7 @@ async function scanBack(serial: string) {
     `${serial}{Enter}`,
   );
   await userEvent.click(
-    await screen.findByRole("button", { name: /^Select \d+ units?$/ }),
+    await screen.findByRole("button", { name: /^Add \d+ units?$/ }),
   );
   expect(within(backTable()).getByText(serial)).toBeInTheDocument();
 }
@@ -296,6 +297,7 @@ beforeEach(() => {
 describe("taking a unit back", () => {
   it("buys back a paid unit at full price, and hands the money back", async () => {
     sellOne([paid("p-ret-1", 5_000_000)]);
+    const before = getDb();
     renderPanel();
     await scanBack(SOLD);
     await pickReason();
@@ -303,6 +305,22 @@ describe("taking a unit back", () => {
     // The section of the owner's screenshot is gone.
     expect(screen.queryByLabelText("Refund value")).not.toBeInTheDocument();
     await record();
+
+    /*
+     * What the shop's server would be sent (2026-12-17). Tests run the store
+     * locally and never encode, so a return carrying fields the store
+     * contract does not know — `beforeGrade`, `adjustment` — passed here for
+     * three months while every real one was refused with "Not saved —
+     * Unrecognized keys" behind a toast saying it was recorded.
+     */
+    expect(() =>
+      encodeChangeset(
+        diffStore(
+          before as unknown as StoreShape,
+          getDb() as unknown as StoreShape,
+        ),
+      ),
+    ).not.toThrow();
 
     const o = order();
     expect(o.adjustments).toMatchObject([{ type: "RETUR", amount: 5_000_000 }]);
@@ -375,11 +393,9 @@ describe("the additional charge (owner, 2026-09-26)", () => {
     expect(o.adjustments).toMatchObject([{ type: "RETUR", amount: 4_750_000 }]);
     expect(o.refunds).toMatchObject([{ method: "TUNAI", amount: 4_750_000 }]);
     expect(orderBalance(o)).toMatchObject({ total: 250_000, customerOwes: 0 });
-    // Handed back, so the Refund expense says the same figure.
-    expect(getDb().expenses[0]).toMatchObject({
-      kind: "REFUND",
-      amount: 4_750_000,
-    });
+    // The refund on the sale IS the money handed back; no Refund expense is
+    // written beside it any more (2026-10-30), or it would count twice.
+    expect(getDb().expenses.some((e) => e.amount === 4_750_000)).toBe(false);
   });
 
   it("charges it per exchange unit instead, and leaves the price read-only", async () => {
@@ -420,10 +436,8 @@ describe("the additional charge (owner, 2026-09-26)", () => {
       total: 6_500_000,
       customerOwes: 0,
     });
-    expect(getDb().incomes[0]).toMatchObject({
-      reason: "REFUND",
-      amount: 1_500_000,
-    });
+    // The top-up payment IS the money taken; no Refund income beside it.
+    expect(getDb().incomes.some((i) => i.amount === 1_500_000)).toBe(false);
   });
 });
 
@@ -550,16 +564,24 @@ describe("exchanging (owner, 2026-09-21)", () => {
       screen.getByLabelText("Transaction number"),
       `${CODE}{Enter}`,
     );
-    // The picker: the sale's units, named and priced, everything ticked.
-    const dialog = (await screen.findByText(`Units on ${CODE}`)).closest(
-      "[role='dialog']",
-    ) as HTMLElement;
-    expect(within(dialog).getByText(SOLD)).toBeInTheDocument();
-    expect(within(dialog).getByText("Rp 5.000.000")).toBeInTheDocument();
+    // The picker: the sale's units, named and priced, everything ticked —
+    // in the form itself, not a popup (2026-11-16).
+    const picker = await screen.findByRole("group", {
+      name: `Units on ${CODE}`,
+    });
+    // The return form's own dialog is the only one open.
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog")).toContainElement(picker);
+    expect(within(picker).getByText(SOLD)).toBeInTheDocument();
+    expect(within(picker).getByText("Rp 5.000.000")).toBeInTheDocument();
     await userEvent.click(
-      within(dialog).getByRole("button", { name: /Select 1 units/ }),
+      within(picker).getByRole("button", { name: /Add 1 units/ }),
     );
     expect(within(backTable()).getByText(SOLD)).toBeInTheDocument();
+    // Added: the list folds away.
+    expect(
+      screen.queryByRole("group", { name: `Units on ${CODE}` }),
+    ).toBeNull();
   });
 
   it("leaves out a unit unticked in the picker", async () => {
@@ -569,16 +591,35 @@ describe("exchanging (owner, 2026-09-21)", () => {
       screen.getByLabelText("Transaction number"),
       `${CODE}{Enter}`,
     );
-    const dialog = (await screen.findByText(`Units on ${CODE}`)).closest(
-      "[role='dialog']",
-    ) as HTMLElement;
+    const picker = await screen.findByRole("group", {
+      name: `Units on ${CODE}`,
+    });
     // Untick the one unit: the button counts down, and refuses an empty pick.
     await userEvent.click(
-      within(dialog).getAllByRole("checkbox").slice(-1)[0]!,
+      within(picker).getAllByRole("checkbox").slice(-1)[0]!,
     );
     expect(
-      within(dialog).getByRole("button", { name: /Select 0 units/ }),
+      within(picker).getByRole("button", { name: /Add 0 units/ }),
     ).toBeDisabled();
+  });
+
+  it("dismisses the inline list without adding anything", async () => {
+    sellOne([paid("p-ret-5e", 5_000_000)]);
+    renderPanel();
+    await userEvent.type(
+      screen.getByLabelText("Transaction number"),
+      `${CODE}{Enter}`,
+    );
+    const picker = await screen.findByRole("group", {
+      name: `Units on ${CODE}`,
+    });
+    await userEvent.click(
+      within(picker).getByRole("button", { name: /Not this sale/ }),
+    );
+    expect(
+      screen.queryByRole("group", { name: `Units on ${CODE}` }),
+    ).toBeNull();
+    expect(within(backTable()).queryByText(SOLD)).toBeNull();
   });
 
   it("keeps the exchange shut until it is asked for, then picks by serial", async () => {
@@ -660,5 +701,78 @@ describe("exchanging (owner, 2026-09-21)", () => {
     // The unit that came back is what the row's popup lists; the counted
     // product went OUT, which its stock move above already records.
     expect(within(await openRow(ret.code)).getByText(SOLD)).toBeInTheDocument();
+  });
+
+  /*
+   * Where it comes back to is asked, not assumed (owner ask 2026-10-21: "we
+   * should be able to choose the warehouse instead of automatically sending
+   * it to warehouse 4"). It starts on this desk's warehouse.
+   */
+  /*
+   * A fresh database has no reasons at all (go-live 2026-09-29 imported none),
+   * and a pick-only box with nothing in it refused every return. A reason
+   * typed here joins Settings' list, as an adjustment's always has.
+   */
+  it("takes a reason nobody has listed yet, and adds it to the list", async () => {
+    sellOne([paid("p-ret-newreason", 5_000_000)]);
+    renderPanel();
+    await scanBack(SOLD);
+    await userEvent.type(
+      within(returnForm()).getByLabelText("Reason"),
+      "Layar bergaris",
+    );
+    await record();
+
+    expect(unit(SOLD).status).toBe("TERSEDIA");
+    expect(
+      getDb().reasons.filter(
+        (r) => r.activity === "RETURN_CUSTOMER" && r.label === "Layar bergaris",
+      ),
+    ).toHaveLength(1);
+    expect(returnOf(SOLD).reason).toBe("Layar bergaris");
+  });
+
+  it("puts the unit back in the warehouse the form names", async () => {
+    sellOne([paid("p-ret-wh", 5_000_000)]);
+    renderPanel();
+    await scanBack(SOLD);
+    await pickReason();
+    await chooseOption(
+      within(returnForm()).getByLabelText("Back to warehouse"),
+      "02 · Gudang Serpong",
+      { search: false },
+    );
+    await record();
+
+    expect(unit(SOLD).locationId).toBe("wh-2");
+    const back = getDb().events.filter(
+      (e) => e.serial === SOLD && e.type === "RETUR_PELANGGAN",
+    );
+    // The serial is reused by every test here; the newest return is this one.
+    expect(back.at(-1)).toMatchObject({ locationId: "wh-2" });
+  });
+
+  /*
+   * The SERVIS-kind warehouse is a warehouse like any other (2026-10-26): in
+   * the shop's database it is 04, *Gudang Masuk Belum QC*. A desk whose own
+   * warehouse it is returns there by default, as any desk does.
+   */
+  it("starts on this desk's warehouse, whatever its kind", async () => {
+    mutate((d) => {
+      d.myWarehouseId = "wh-4";
+    });
+    try {
+      sellOne([paid("p-ret-wh4", 5_000_000)]);
+      renderPanel();
+      await scanBack(SOLD);
+      await pickReason();
+      await record();
+      expect(unit(SOLD).status).toBe("TERSEDIA");
+      expect(unit(SOLD).locationId).toBe("wh-4");
+    } finally {
+      mutate((d) => {
+        d.myWarehouseId = "wh-1";
+      });
+    }
   });
 });

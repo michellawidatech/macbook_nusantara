@@ -18,6 +18,11 @@
  * with a tick and all of them ticked. *Select n units* puts them in the
  * table: **Unit name | Unit serial**, and the button that takes a row off.
  *
+ * The picker is INLINE since 2026-11-16 (owner: "yes"): the list opens in the
+ * form itself, under the box, with *Add n units* and an × for "not this
+ * sale" — no popup, so the form inside Inventory's Stock In is not a dialog
+ * opening a dialog.
+ *
  * What went, and why it could: the LIST of sales (a return spanning two
  * transactions is now two returns), the Transaction column that told one
  * sale's rows from another's, the per-row Condition Select (see `Pick.grade`),
@@ -88,7 +93,8 @@
  * The reason list is Settings' (`db.reasons`, activity `RETURN_CUSTOMER`);
  * "Other" asks for a sentence.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { warehouseLabel } from "../../lib/warehouses";
 import {
   Alert,
   App,
@@ -103,6 +109,7 @@ import {
   Select,
   Table,
   Typography,
+  theme,
 } from "antd";
 import {
   CloseOutlined,
@@ -113,6 +120,7 @@ import {
 import dayjs from "dayjs";
 import { MoneyInput } from "../../components/MoneyInput";
 import { GradeTag } from "../../components/GradeTag";
+import { EmbeddedFooter } from "../../components/EmbeddedFooter";
 import { fmtRp, fmtDate, fmtNone } from "../../lib/format.js";
 import { customerLabel } from "../../lib/customers.js";
 import { gradeForCondition } from "../../lib/condition.js";
@@ -142,6 +150,7 @@ import {
   splitByWeight,
   type ReturnSaleInput,
 } from "../../lib/returns.js";
+import { returnNote } from "../../lib/returnUndo.js";
 import {
   useDb,
   mutate,
@@ -149,6 +158,7 @@ import {
   docCode,
   appendEvent,
   currentStaffName,
+  ensureReason,
   purgeQcPhotos,
 } from "../../mock/store.js";
 import type {
@@ -360,13 +370,47 @@ function worthOn(order: Order, back: Back): number {
   return line === undefined ? 0 : Math.max(0, line.price * back.qty);
 }
 
+/**
+ * The return form inside somebody else's dialog — Inventory's Stock In, where
+ * *Return from customer* is one of the types picked at the top (owner ask
+ * 2026-11-16) rather than a second dialog opened over the first. The same
+ * fields, the same draft (it is kept on this device under the same keys as
+ * the Returns page's), the same write; only the frame differs.
+ */
+export function CustomerReturnForm({
+  onDone,
+  scanRef,
+}: {
+  /** After a return is recorded, or Cancel. */
+  readonly onDone: () => void;
+  /** Filled with the lookup, so the host can hand it a stray scan. */
+  readonly scanRef?: { current: ((text: string) => void) | null };
+}) {
+  return (
+    <CustomerReturnPanel
+      addOpen
+      onCloseAdd={onDone}
+      onOpenAdd={() => undefined}
+      embedded
+      scanRef={scanRef}
+    />
+  );
+}
+
 export function CustomerReturnPanel({
   addOpen,
   onCloseAdd,
   onOpenAdd,
   checkOpen = false,
   onCloseCheck,
+  prefillLookup,
+  embedded = false,
+  scanRef,
 }: {
+  /** Draw the form and its buttons with no dialog around them. */
+  embedded?: boolean;
+  /** See `CustomerReturnForm`. */
+  scanRef?: { current: ((text: string) => void) | null };
   addOpen: boolean;
   onCloseAdd: () => void;
   /** Open the Add-return form — what a Shopee refund's *Record return* does. */
@@ -380,10 +424,17 @@ export function CustomerReturnPanel({
    */
   checkOpen?: boolean;
   onCloseCheck?: () => void;
+  /**
+   * A serial (or number) to look up the moment the form opens — what
+   * Stock in → Return from customer hands over (2026-10-30), so a unit
+   * already scanned there is not scanned twice.
+   */
+  prefillLookup?: string;
 }) {
   const { t } = useTranslation();
   const db = useDb();
   const { message } = App.useApp();
+  const { token } = theme.useToken();
 
   // ── The form's state ────────────────────────────────────────────────────
   const [lookup, setLookup] = usePersistentState<string>(
@@ -422,6 +473,16 @@ export function CustomerReturnPanel({
     "",
     asString,
   );
+  /*
+   * Where what comes back goes (owner ask 2026-10-21: *"we should be able to
+   * choose the warehouse instead of automatically sending it to warehouse
+   * 4"*). It used to be this desk's warehouse, unasked — and an account whose
+   * warehouse was the service bench sent every return there. Only a PICKED
+   * warehouse is kept; see `returnTo` for the default.
+   */
+  const [warehousePicked, setWarehousePicked] = usePersistentState<
+    string | undefined
+  >(RETURN_DRAFT("warehouse"), undefined, asString);
   /*
    * Only a date somebody PICKED is kept. "Today" is not a value to store: a
    * form reopened tomorrow would otherwise open on yesterday.
@@ -498,6 +559,18 @@ export function CustomerReturnPanel({
     (r) => r.activity === "RETURN_CUSTOMER" && r.active,
   );
   const needsDetail = (reason ?? "").trim().toLowerCase() === OTHER;
+  /**
+   * Where a returned unit can be put: any active warehouse. "Not the bench"
+   * (`kind !== "SERVIS"`) went on 2026-10-26 — in the shop's database that
+   * kind is on 04, *Gudang Masuk Belum QC*, a real warehouse a return may
+   * well go to. A unit with a fault goes to service from its row, by a
+   * decision.
+   */
+  const shelves = db.warehouses.filter((w) => w.active);
+  /** This desk's warehouse when it is active; otherwise nothing, and the form asks. */
+  const returnTo =
+    shelves.find((w) => w.id === warehousePicked)?.id ??
+    shelves.find((w) => w.id === db.myWarehouseId)?.id;
 
   const unitBySerial = useMemo(
     () => new Map(db.units.map((u) => [u.serial, u])),
@@ -730,6 +803,7 @@ export function CustomerReturnPanel({
     setQtyPicks({});
     setReason(undefined);
     setReasonDetail("");
+    setWarehousePicked(undefined);
     setDatePicked(undefined);
     setReplacements([]);
     setReturnFee(null);
@@ -795,8 +869,8 @@ export function CustomerReturnPanel({
    * question — *which sale is this?* — and the bench has whichever of the two
    * is in front of it.
    */
-  const find = () => {
-    const text = lookup.trim();
+  const find = (raw: string = lookup) => {
+    const text = raw.trim();
     if (text === "") return;
     const wanted = text.toUpperCase();
     const byCode = db.orders.find(
@@ -815,7 +889,7 @@ export function CustomerReturnPanel({
       openPicker(byCode);
       return;
     }
-    const serial = resolveSerialQuery(lookup, allSerials, supplierCodes);
+    const serial = resolveSerialQuery(text, allSerials, supplierCodes);
     const order = serial ? saleOfSerial(db.orders, serial) : undefined;
     if (!order || statusOf(serial) !== "TERJUAL" || pendingBack.has(serial)) {
       setLookupMiss(text);
@@ -824,6 +898,26 @@ export function CustomerReturnPanel({
     setLookup("");
     openPicker(order);
   };
+
+  // A scan the host dialog caught is looked up as Enter would.
+  useEffect(() => {
+    if (!scanRef) return;
+    scanRef.current = (text: string) => {
+      setLookup(text);
+      find(text);
+    };
+    return () => {
+      scanRef.current = null;
+    };
+  });
+
+  // The hand-over from Stock in: look the serial up once, as Enter would.
+  useEffect(() => {
+    if (!addOpen || !prefillLookup) return;
+    setLookup(prefillLookup);
+    find(prefillLookup);
+    // Once per opening; `find` reads the store as it is now.
+  }, [addOpen, prefillLookup]);
 
   /** *Select n units*: what was ticked becomes the return's rows. */
   const confirmPick = () => {
@@ -955,6 +1049,16 @@ export function CustomerReturnPanel({
       );
       return;
     }
+    if (returnTo === undefined) {
+      message.error(
+        t(
+          "returnCustomer.needWarehouse",
+          "Pick the warehouse it goes back to.",
+        ),
+      );
+      return;
+    }
+    const intoWarehouse = returnTo;
 
     const now = new Date().toISOString();
     const day = date.format("YYYY-MM-DD");
@@ -1083,53 +1187,46 @@ export function CustomerReturnPanel({
           : { exchange: { total: replacementTotal, into: intoId } }),
         method: refundMethod,
         at: now,
+        ...(paymentRef.trim() ? { ref: paymentRef.trim() } : {}),
         code: firstCode,
         newId: () => nextId("pay"),
       });
       outcome.refund = plan.refund;
       outcome.topUp = plan.topUp;
 
+      // A typed reason joins Settings' list in the same write (2026-10-21): a
+      // fresh database has none, and a pick-only box refused every return.
+      ensureReason(d, "RETURN_CUSTOMER", reason);
+
       // One return per unit, each waiting for the unit — unchanged.
       d.returns.unshift(
-        ...unitBacks.map((b, i): ReturnRec => {
-          const currentGrade = d.units.find(
-            (u) => u.serial === b.serial,
-          )?.grade;
-          const chosenGrade = picks[b.serial]?.grade;
-          const afterGrade =
-            chosenGrade === null || chosenGrade === undefined
-              ? undefined
-              : chosenGrade;
-          return {
-            id: nextId("r"),
-            code: codeOf.get(b)!,
-            kind: "CUSTOMER",
-            serial: b.serial,
-            reason: reason!,
-            reasonDetail: needsDetail ? reasonDetail.trim() : undefined,
-            date: day,
-            // ARRIVED at once (owner ask 2026-09-23): *"auto record it, no
-            // need to add additional to receive it."* The form already asks
-            // the condition per unit, which was the only thing the receive
-            // step added.
-            status: "ARRIVED",
-            ...(firstReplacement === undefined
-              ? {}
-              : { exchangeSerial: firstReplacement }),
-            ...(i === 0 && plan.topUp > 0 ? { fee: plan.topUp } : {}),
-            // Grade snapshot (owner ask 2026-09-21): the "before" is what the
-            // unit was graded before this row wrote its `afterGrade`; the
-            // "after" is what was chosen on the form, or absent if unchanged.
-            ...(currentGrade === undefined
-              ? {}
-              : { beforeGrade: currentGrade }),
-            ...(afterGrade === undefined ? {} : { afterGrade }),
-            // Signed adjustment recorded on the FIRST unit only, so a return
-            // with three units back does not add its refund up three times.
-            ...(i === 0 && plan.topUp > 0 ? { adjustment: plan.topUp } : {}),
-            ...(i === 0 && plan.refund > 0 ? { adjustment: -plan.refund } : {}),
-          };
-        }),
+        ...unitBacks.map((b, i): ReturnRec => ({
+          id: nextId("r"),
+          code: codeOf.get(b)!,
+          kind: "CUSTOMER",
+          serial: b.serial,
+          reason: reason!,
+          reasonDetail: needsDetail ? reasonDetail.trim() : undefined,
+          date: day,
+          // ARRIVED at once (owner ask 2026-09-23): *"auto record it, no
+          // need to add additional to receive it."* The form already asks
+          // the condition per unit, which was the only thing the receive
+          // step added.
+          status: "ARRIVED",
+          ...(firstReplacement === undefined
+            ? {}
+            : { exchangeSerial: firstReplacement }),
+          ...(i === 0 && plan.topUp > 0 ? { fee: plan.topUp } : {}),
+          /*
+           * ⚠️ Only the store contract's fields (`packages/store`
+           * `unitReturn`, a STRICT object). The grade snapshot and the
+           * signed money written here from 2026-09-21 had no column, and
+           * every return was refused in the browser — "Not saved —
+           * Unrecognized keys" — behind a toast saying it was recorded
+           * (2026-12-17). The grade the return found is in the
+           * RETUR_PELANGGAN note below; the money is on the sale.
+           */
+        })),
       );
 
       /*
@@ -1147,14 +1244,20 @@ export function CustomerReturnPanel({
           chosen === null || chosen === undefined
             ? gradeForCondition("SECOND", u?.grade)
             : chosen;
+        const was = u?.grade;
         if (u) u.grade = grade as typeof u.grade;
         appendEvent(d, b.serial, {
           type: "RETUR_PELANGGAN",
           toStatus: "TERSEDIA",
-          toLocationId: d.myWarehouseId,
-          note: [why, `restocked on arrival (${codeOf.get(b)!})`]
-            .filter(Boolean)
-            .join(" — "),
+          toLocationId: intoWarehouse,
+          // Says the grade it went out at when this changes it, which is what
+          // an undo puts back (`gradeBeforeReturn`).
+          note: returnNote({
+            why,
+            code: codeOf.get(b)!,
+            before: was,
+            after: grade,
+          }),
           refCode: codeOf.get(b)!,
         });
       }
@@ -1205,7 +1308,7 @@ export function CustomerReturnPanel({
           d.stockMoves.push({
             id: nextId("sm"),
             skuId: line.skuId,
-            locationId: d.myWarehouseId,
+            locationId: intoWarehouse,
             qty: b.qty,
             cost: each,
             type: "RETUR_PELANGGAN",
@@ -1229,9 +1332,11 @@ export function CustomerReturnPanel({
               method: refundMethod,
               amount: sp.refund,
               at: now,
-              note: `Returned ${here.map(labelOf).join(", ")} (${here
-                .map((b) => codeOf.get(b)!)
-                .join(", ")})`,
+              note:
+                `Returned ${here.map(labelOf).join(", ")} (${here
+                  .map((b) => codeOf.get(b)!)
+                  .join(", ")})` +
+                (paymentRef.trim() ? ` · ${paymentRef.trim()}` : ""),
             },
           ];
         }
@@ -1344,37 +1449,12 @@ export function CustomerReturnPanel({
       }
 
       /*
-       * The cash side of the return, as an adjustment (owner ask 2026-09-21).
-       *
-       * *"The money will go to income adjustment with the income under the
-       * category 'Refund', then the description is the payment reference."* A
-       * plain return, or a cheaper exchange, hands money BACK — an EXPENSE
-       * with kind REFUND. A dearer exchange takes money IN — a ManualIncome
-       * with reason REFUND. Either way the RETUR adjustment on the sale is
-       * untouched, so the sale's ledger still says a unit came back and this
-       * row only records where the rupiah went.
+       * The cash side of the return is the sale's own refund (a Refund row on
+       * Income & Expense) or the exchange sale's top-up payment, each carrying
+       * the payment reference. Until 2026-10-30 a REFUND Expense / ManualIncome
+       * was written beside them, and the money counted twice; `cashflowRows`
+       * hides the ones already written (`isReturnDuplicate`).
        */
-      const description = paymentRef.trim() || `Return ${allCodes.join(", ")}`;
-      if (outcome.refund > 0) {
-        d.expenses.unshift({
-          id: nextId("e"),
-          kind: "REFUND",
-          amount: outcome.refund,
-          date: day,
-          method: refundMethod,
-          note: description,
-        });
-      }
-      if (outcome.topUp > 0) {
-        d.incomes.unshift({
-          id: nextId("mi"),
-          reason: "REFUND",
-          amount: outcome.topUp,
-          date: day,
-          method: refundMethod,
-          note: description,
-        });
-      }
     };
 
     try {
@@ -1565,7 +1645,8 @@ export function CustomerReturnPanel({
    *
    * antd's own `rowSelection` is what draws the ticks, which also gives the
    * header's select-all for free — untick-a-few is the whole point of opening
-   * on everything ticked.
+   * on everything ticked. Drawn in the form under the box since 2026-11-16,
+   * not in a popup (owner).
    */
   interface PickRow {
     readonly key: string;
@@ -1600,22 +1681,42 @@ export function CustomerReturnPanel({
         ];
   const pickedKeys = pickRows.filter((r) => pickSel[r.key]).map((r) => r.key);
 
-  const pickerModal = (
-    <Modal
-      open={picking !== null}
-      onCancel={() => setPicking(null)}
-      onOk={confirmPick}
-      destroyOnHidden
-      width={720}
-      okButtonProps={{ disabled: pickedKeys.length === 0 }}
-      okText={t("returnCustomer.selectNUnits", "Select {{count}} units", {
-        count: pickedKeys.length,
+  const pickerBlock = picking !== null && (
+    <div
+      role="group"
+      aria-label={t("returnCustomer.pickUnits", "Units on {{code}}", {
+        code: picking.code,
       })}
-      title={t("returnCustomer.pickUnits", "Units on {{code}}", {
-        code: picking?.code ?? "",
-      })}
+      style={{
+        border: `1px solid ${token.colorBorderSecondary}`,
+        borderRadius: token.borderRadiusLG,
+        padding: 12,
+        marginBottom: 12,
+      }}
     >
+      <Flex gap={8} align="center" justify="space-between" wrap>
+        <Flex vertical gap={0}>
+          <Typography.Text strong>
+            {t("returnCustomer.pickUnits", "Units on {{code}}", {
+              code: picking.code,
+            })}
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+            {[customerName(picking), fmtDate(picking.ts)]
+              .filter(Boolean)
+              .join(" · ")}
+          </Typography.Text>
+        </Flex>
+        <Button
+          type="text"
+          size="small"
+          icon={<CloseOutlined />}
+          aria-label={t("returnCustomer.closePicker", "Not this sale")}
+          onClick={() => setPicking(null)}
+        />
+      </Flex>
       <Table<PickRow>
+        style={{ marginTop: 8 }}
         size="small"
         rowKey="key"
         pagination={false}
@@ -1669,7 +1770,18 @@ export function CustomerReturnPanel({
           },
         ]}
       />
-    </Modal>
+      <Flex justify="flex-end" style={{ marginTop: 8 }}>
+        <Button
+          type="primary"
+          disabled={pickedKeys.length === 0}
+          onClick={confirmPick}
+        >
+          {t("returnCustomer.addNUnits", "Add {{count}} units", {
+            count: pickedKeys.length,
+          })}
+        </Button>
+      </Flex>
+    </div>
   );
 
   // ── The exchange, under the return ─────────────────────────────────────
@@ -1849,6 +1961,357 @@ export function CustomerReturnPanel({
    * groups a document's lines, since they share one code.
    */
 
+  const addForm = (
+    <Form layout="vertical" component="div">
+      {/* Reason and date first — they are about the whole return. */}
+      <Flex gap={12} wrap>
+        <Form.Item
+          label={t("returnCustomer.reason", "Reason")}
+          required
+          style={{ flex: "1 1 260px", marginBottom: 12 }}
+          validateStatus={tried && !reason ? "error" : undefined}
+        >
+          {/* Pick one, or type a new one — it joins Settings' list. */}
+          <AutoComplete
+            value={reason}
+            placeholder={t(
+              "returnCustomer.searchAReasonOrType",
+              "Search a reason, or type a new one",
+            )}
+            aria-label={t("returnCustomer.reason", "Reason")}
+            options={reasons.map((r) => ({ value: r.label }))}
+            filterOption={(input, opt) =>
+              String(opt?.value ?? "")
+                .toLowerCase()
+                .includes(input.toLowerCase())
+            }
+            onChange={(v: string) => setReason(v.trim() === "" ? undefined : v)}
+          />
+        </Form.Item>
+        {needsDetail && (
+          <Form.Item
+            label={t("returnCustomer.specifyTheReason", "Specify the reason")}
+            required
+            style={{ flex: "2 1 320px", marginBottom: 12 }}
+            validateStatus={
+              tried && reasonDetail.trim() === "" ? "error" : undefined
+            }
+          >
+            <Input
+              value={reasonDetail}
+              onChange={(e) => setReasonDetail(e.target.value)}
+              aria-label={t(
+                "returnCustomer.specifyTheReason",
+                "Specify the reason",
+              )}
+              placeholder={t(
+                "returnCustomer.whatWasWrongWithIt",
+                "What was wrong with it?",
+              )}
+            />
+          </Form.Item>
+        )}
+        <Form.Item
+          label={t("returnCustomer.warehouse", "Back to warehouse")}
+          required
+          style={{ flex: "1 1 220px", marginBottom: 12 }}
+          validateStatus={tried && !returnTo ? "error" : undefined}
+        >
+          <Select
+            value={returnTo}
+            placeholder={t("returnCustomer.pickAWarehouse", "Pick a warehouse")}
+            aria-label={t("returnCustomer.warehouse", "Back to warehouse")}
+            options={shelves.map((w) => ({
+              value: w.id,
+              label: warehouseLabel(w),
+            }))}
+            onChange={setWarehousePicked}
+          />
+        </Form.Item>
+        <Form.Item
+          label={t("returnCustomer.date", "Date")}
+          style={{ flex: "0 0 auto", marginBottom: 12 }}
+        >
+          <DatePicker
+            format="DD MMM YYYY"
+            value={date}
+            allowClear={false}
+            onChange={(d) => d && setDate(d)}
+          />
+        </Form.Item>
+      </Flex>
+
+      {/*
+       * The one thing the form asks for (owner ask 2026-09-25): *"the
+       * user only need to fill: Transaction number (only 1 transaction
+       * at a time)."* Enter opens the picker under it. An AutoComplete rather
+       * than a plain box so a half-remembered number offers the sales
+       * it could be — and a serial read off the unit in the customer's
+       * hand still resolves to the sale it went out on, which is the
+       * same question asked with the other label.
+       */}
+      <Flex gap={8} wrap align="flex-start">
+        <Form.Item
+          label={t("returnCustomer.transactionNumber", "Transaction number")}
+          required
+          style={{ flex: "1 1 320px", marginBottom: 12 }}
+          validateStatus={
+            lookupMiss || (tried && involved.length === 0) ? "error" : undefined
+          }
+          help={
+            lookupMiss
+              ? t(
+                  "returnCustomer.noSuchSale",
+                  "No sale found for {{text}} that still has units out. Check the number, or search by serial.",
+                  { text: lookupMiss },
+                )
+              : undefined
+          }
+        >
+          <AutoComplete
+            value={lookup}
+            options={saleOptions}
+            /*
+             * Enter belongs to the BOX, not to the list. With the first
+             * option active by default, a serial typed in full — which
+             * matches no sale's label and so leaves the list showing
+             * whatever it was last filtered to — would open the picker
+             * on whichever sale happened to be highlighted.
+             */
+            defaultActiveFirstOption={false}
+            filterOption={(input, option) =>
+              (option?.label ?? "")
+                .toString()
+                .toLowerCase()
+                .includes(input.trim().toLowerCase())
+            }
+            onChange={(value: string) => {
+              setLookup(value.toUpperCase());
+              setLookupMiss(null);
+            }}
+            onSelect={(value: string) => {
+              setLookup("");
+              const order = db.orders.find((o) => o.id === value);
+              if (order) openPicker(order);
+            }}
+          >
+            <Input
+              onPressEnter={(e) => {
+                e.preventDefault();
+                find();
+              }}
+              placeholder={t(
+                "returnCustomer.typeTheTransaction",
+                "Type the transaction number, or scan the serial",
+              )}
+              style={{ fontFamily: "monospace" }}
+              aria-label={t(
+                "returnCustomer.transactionNumber",
+                "Transaction number",
+              )}
+              data-scan-target=""
+            />
+          </AutoComplete>
+        </Form.Item>
+        <Button
+          icon={<SearchOutlined />}
+          onClick={() => find()}
+          style={{ marginTop: 30 }}
+        >
+          {t("returnCustomer.findSale", "Find the sale")}
+        </Button>
+      </Flex>
+
+      {pickerBlock}
+
+      {/* What is coming back. */}
+      {views[0] !== undefined && (
+        <Flex
+          gap={8}
+          align="center"
+          wrap
+          style={{ marginBottom: 8 }}
+          justify="space-between"
+        >
+          <Typography.Text type="secondary">
+            {[
+              views[0].sale.code,
+              customerName(views[0].sale),
+              fmtDate(views[0].sale.ts),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </Typography.Text>
+          <Flex gap={8}>
+            <Button size="small" onClick={() => openPicker(views[0]!.sale)}>
+              {t("returnCustomer.changeUnits", "Change the units")}
+            </Button>
+            <Button size="small" onClick={removeSale}>
+              {t("returnCustomer.startOver", "Start over")}
+            </Button>
+          </Flex>
+        </Flex>
+      )}
+      {returnTable}
+
+      {/*
+       * One charge for the whole return (owner ask 2026-09-26).
+       *
+       * Drawn only while nothing is going out in exchange: with a
+       * replacement on the form the charge is asked for per exchange
+       * unit instead, in the column beside its price, and two boxes
+       * both meaning "and this much on top" is a sale charged twice.
+       */}
+      {backRows.length > 0 && chosen.length === 0 && (
+        <Form.Item
+          style={{ marginTop: 12, marginBottom: 0, maxWidth: 260 }}
+          label={t("returnCustomer.returnFee", "Additional fee")}
+          tooltip={t(
+            "returnCustomer.returnFeeHint",
+            "Charged for taking the return — it comes off what the customer gets back.",
+          )}
+        >
+          <MoneyInput
+            value={returnFee ?? undefined}
+            aria-label={t("returnCustomer.returnFee", "Additional fee")}
+            onChange={(value) => setReturnFee(value)}
+          />
+        </Form.Item>
+      )}
+
+      {/*
+       * The exchange, below (owner ask 2026-09-25). Nothing of it is
+       * drawn until somebody asks for it, and it cannot be asked for
+       * until something is coming back — the 2026-09-19 rule: *"only
+       * then, show the unit for replacement."*
+       */}
+      <div style={{ marginTop: 16 }}>
+        {!exchangeOpen ? (
+          <Button
+            icon={<PlusOutlined />}
+            disabled={backRows.length === 0}
+            onClick={() => setExchangeOpen(true)}
+          >
+            {t("returnCustomer.addExchangeUnit", "Exchange unit")}
+          </Button>
+        ) : (
+          <Flex vertical gap={8}>
+            <Flex gap={8} align="center" justify="space-between" wrap>
+              <Typography.Title level={5} style={{ margin: 0 }}>
+                {t("returnCustomer.exchangeFor", "Exchange for")}
+              </Typography.Title>
+              <Button
+                type="text"
+                size="small"
+                icon={<CloseOutlined />}
+                aria-label={t("returnCustomer.closeExchange", "No exchange")}
+                onClick={() => {
+                  setExchangeOpen(false);
+                  setReplacements([]);
+                }}
+              />
+            </Flex>
+            <Select
+              showSearch
+              value={null}
+              optionFilterProp="label"
+              options={shelfOptions}
+              placeholder={t(
+                "returnCustomer.pickReplacement",
+                "Pick a unit — serial or name",
+              )}
+              aria-label={t(
+                "returnCustomer.searchReplacementAria",
+                "Find a replacement in the inventory",
+              )}
+              onChange={(value: string) => pickReplacement(value)}
+            />
+            {exchangeTable}
+            {stale.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                title={t(
+                  "returnCustomer.staleReplacements",
+                  "No longer on the shelf, so left out: {{list}}",
+                  { list: stale.join(", ") },
+                )}
+              />
+            )}
+          </Flex>
+        )}
+      </div>
+
+      {/* The money — only what somebody has to act on. */}
+      {preview !== undefined && !preview.exchange && preview.refund > 0 && (
+        <Flex gap={12} align="center" wrap style={{ marginTop: 16 }}>
+          <Typography.Text strong>
+            {t("returnCustomer.handBack", "Hand back {{amount}}", {
+              amount: fmtRp(preview.refund),
+            })}
+          </Typography.Text>
+          {methodChips}
+        </Flex>
+      )}
+      {preview !== undefined && preview.exchange && preview.topUp > 0 && (
+        <Flex gap={12} align="center" wrap style={{ marginTop: 16 }}>
+          <Typography.Text strong>
+            {t(
+              "returnCustomer.customerPays",
+              "Customer pays {{amount}} for the exchange",
+              { amount: fmtRp(preview.topUp) },
+            )}
+          </Typography.Text>
+          {methodChips}
+        </Flex>
+      )}
+      {/*
+       * Payment reference (owner ask 2026-09-21, evening).
+       *
+       * Only drawn once money is going to move — a plain return with no
+       * refund does not need one. Whatever is typed becomes the
+       * description of the Refund adjustment written when the form is
+       * saved, so a reconciliation later can key on it. Empty falls
+       * back to the return's SG codes.
+       */}
+      {preview !== undefined &&
+        ((!preview.exchange && preview.refund > 0) ||
+          (preview.exchange && preview.topUp > 0)) && (
+          <Form.Item
+            style={{ marginTop: 12, marginBottom: 0 }}
+            label={t("returnCustomer.paymentRef", "Payment reference")}
+            tooltip={t(
+              "returnCustomer.paymentRefHint",
+              "Written on the Refund adjustment. A bank slip, a courier's receipt, or the message ID the customer sent.",
+            )}
+          >
+            <Input
+              value={paymentRef}
+              onChange={(e) => setPaymentRef(e.target.value)}
+              placeholder={t(
+                "returnCustomer.paymentRefPlaceholder",
+                "e.g. BCA 20260921-4711, or the courier's receipt number",
+              )}
+              aria-label={t("returnCustomer.paymentRef", "Payment reference")}
+            />
+          </Form.Item>
+        )}
+    </Form>
+  );
+
+  if (embedded)
+    return (
+      <>
+        {addForm}
+        <EmbeddedFooter>
+          <Button onClick={close}>{t("common.cancel", "Cancel")}</Button>
+          <Button type="primary" onClick={submit}>
+            {t("returnCustomer.recordReturn", "Record return")}
+          </Button>
+        </EmbeddedFooter>
+      </>
+    );
+
   return (
     <>
       <Flex vertical gap={16}>
@@ -1867,343 +2330,8 @@ export function CustomerReturnPanel({
           okText={t("returnCustomer.recordReturn", "Record return")}
           onOk={submit}
         >
-          <Form layout="vertical" component="div">
-            {/* Reason and date first — they are about the whole return. */}
-            <Flex gap={12} wrap>
-              <Form.Item
-                label={t("returnCustomer.reason", "Reason")}
-                required
-                style={{ flex: "1 1 260px", marginBottom: 12 }}
-                validateStatus={tried && !reason ? "error" : undefined}
-              >
-                <Select
-                  showSearch
-                  value={reason}
-                  optionFilterProp="label"
-                  placeholder={t(
-                    "returnCustomer.pickOrSearchAReason",
-                    "Pick or search a reason",
-                  )}
-                  aria-label={t("returnCustomer.reason", "Reason")}
-                  options={reasons.map((r) => ({
-                    value: r.label,
-                    label: r.label,
-                  }))}
-                  onChange={setReason}
-                />
-              </Form.Item>
-              {needsDetail && (
-                <Form.Item
-                  label={t(
-                    "returnCustomer.specifyTheReason",
-                    "Specify the reason",
-                  )}
-                  required
-                  style={{ flex: "2 1 320px", marginBottom: 12 }}
-                  validateStatus={
-                    tried && reasonDetail.trim() === "" ? "error" : undefined
-                  }
-                >
-                  <Input
-                    value={reasonDetail}
-                    onChange={(e) => setReasonDetail(e.target.value)}
-                    aria-label={t(
-                      "returnCustomer.specifyTheReason",
-                      "Specify the reason",
-                    )}
-                    placeholder={t(
-                      "returnCustomer.whatWasWrongWithIt",
-                      "What was wrong with it?",
-                    )}
-                  />
-                </Form.Item>
-              )}
-              <Form.Item
-                label={t("returnCustomer.date", "Date")}
-                style={{ flex: "0 0 auto", marginBottom: 12 }}
-              >
-                <DatePicker
-                  format="DD MMM YYYY"
-                  value={date}
-                  allowClear={false}
-                  onChange={(d) => d && setDate(d)}
-                />
-              </Form.Item>
-            </Flex>
-
-            {/*
-             * The one thing the form asks for (owner ask 2026-09-25): *"the
-             * user only need to fill: Transaction number (only 1 transaction
-             * at a time)."* Enter opens the picker. An AutoComplete rather
-             * than a plain box so a half-remembered number offers the sales
-             * it could be — and a serial read off the unit in the customer's
-             * hand still resolves to the sale it went out on, which is the
-             * same question asked with the other label.
-             */}
-            <Flex gap={8} wrap align="flex-start">
-              <Form.Item
-                label={t(
-                  "returnCustomer.transactionNumber",
-                  "Transaction number",
-                )}
-                required
-                style={{ flex: "1 1 320px", marginBottom: 12 }}
-                validateStatus={
-                  lookupMiss || (tried && involved.length === 0)
-                    ? "error"
-                    : undefined
-                }
-                help={
-                  lookupMiss
-                    ? t(
-                        "returnCustomer.noSuchSale",
-                        "{{text}} is not a transaction with anything still out.",
-                        { text: lookupMiss },
-                      )
-                    : undefined
-                }
-              >
-                <AutoComplete
-                  value={lookup}
-                  options={saleOptions}
-                  /*
-                   * Enter belongs to the BOX, not to the list. With the first
-                   * option active by default, a serial typed in full — which
-                   * matches no sale's label and so leaves the list showing
-                   * whatever it was last filtered to — would open the picker
-                   * on whichever sale happened to be highlighted.
-                   */
-                  defaultActiveFirstOption={false}
-                  filterOption={(input, option) =>
-                    (option?.label ?? "")
-                      .toString()
-                      .toLowerCase()
-                      .includes(input.trim().toLowerCase())
-                  }
-                  onChange={(value: string) => {
-                    setLookup(value.toUpperCase());
-                    setLookupMiss(null);
-                  }}
-                  onSelect={(value: string) => {
-                    setLookup("");
-                    const order = db.orders.find((o) => o.id === value);
-                    if (order) openPicker(order);
-                  }}
-                >
-                  <Input
-                    onPressEnter={(e) => {
-                      e.preventDefault();
-                      find();
-                    }}
-                    placeholder={t(
-                      "returnCustomer.typeTheTransaction",
-                      "Type the transaction number, or scan the serial",
-                    )}
-                    style={{ fontFamily: "monospace" }}
-                    aria-label={t(
-                      "returnCustomer.transactionNumber",
-                      "Transaction number",
-                    )}
-                    data-scan-target=""
-                  />
-                </AutoComplete>
-              </Form.Item>
-              <Button
-                icon={<SearchOutlined />}
-                onClick={find}
-                style={{ marginTop: 30 }}
-              >
-                {t("returnCustomer.findSale", "Find the sale")}
-              </Button>
-            </Flex>
-
-            {/* What is coming back. */}
-            {views[0] !== undefined && (
-              <Flex
-                gap={8}
-                align="center"
-                wrap
-                style={{ marginBottom: 8 }}
-                justify="space-between"
-              >
-                <Typography.Text type="secondary">
-                  {[
-                    views[0].sale.code,
-                    customerName(views[0].sale),
-                    fmtDate(views[0].sale.ts),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Typography.Text>
-                <Flex gap={8}>
-                  <Button
-                    size="small"
-                    onClick={() => openPicker(views[0]!.sale)}
-                  >
-                    {t("returnCustomer.changeUnits", "Change the units")}
-                  </Button>
-                  <Button size="small" onClick={removeSale}>
-                    {t("returnCustomer.startOver", "Start over")}
-                  </Button>
-                </Flex>
-              </Flex>
-            )}
-            {returnTable}
-
-            {/*
-             * One charge for the whole return (owner ask 2026-09-26).
-             *
-             * Drawn only while nothing is going out in exchange: with a
-             * replacement on the form the charge is asked for per exchange
-             * unit instead, in the column beside its price, and two boxes
-             * both meaning "and this much on top" is a sale charged twice.
-             */}
-            {backRows.length > 0 && chosen.length === 0 && (
-              <Form.Item
-                style={{ marginTop: 12, marginBottom: 0, maxWidth: 260 }}
-                label={t("returnCustomer.returnFee", "Additional fee")}
-                tooltip={t(
-                  "returnCustomer.returnFeeHint",
-                  "Charged for taking the return — it comes off what the customer gets back.",
-                )}
-              >
-                <MoneyInput
-                  value={returnFee ?? undefined}
-                  aria-label={t("returnCustomer.returnFee", "Additional fee")}
-                  onChange={(value) => setReturnFee(value)}
-                />
-              </Form.Item>
-            )}
-
-            {/*
-             * The exchange, below (owner ask 2026-09-25). Nothing of it is
-             * drawn until somebody asks for it, and it cannot be asked for
-             * until something is coming back — the 2026-09-19 rule: *"only
-             * then, show the unit for replacement."*
-             */}
-            <div style={{ marginTop: 16 }}>
-              {!exchangeOpen ? (
-                <Button
-                  icon={<PlusOutlined />}
-                  disabled={backRows.length === 0}
-                  onClick={() => setExchangeOpen(true)}
-                >
-                  {t("returnCustomer.addExchangeUnit", "Exchange unit")}
-                </Button>
-              ) : (
-                <Flex vertical gap={8}>
-                  <Flex gap={8} align="center" justify="space-between" wrap>
-                    <Typography.Title level={5} style={{ margin: 0 }}>
-                      {t("returnCustomer.exchangeFor", "Exchange for")}
-                    </Typography.Title>
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<CloseOutlined />}
-                      aria-label={t(
-                        "returnCustomer.closeExchange",
-                        "No exchange",
-                      )}
-                      onClick={() => {
-                        setExchangeOpen(false);
-                        setReplacements([]);
-                      }}
-                    />
-                  </Flex>
-                  <Select
-                    showSearch
-                    value={null}
-                    optionFilterProp="label"
-                    options={shelfOptions}
-                    placeholder={t(
-                      "returnCustomer.pickReplacement",
-                      "Pick a unit — serial or name",
-                    )}
-                    aria-label={t(
-                      "returnCustomer.searchReplacementAria",
-                      "Find a replacement in the inventory",
-                    )}
-                    onChange={(value: string) => pickReplacement(value)}
-                  />
-                  {exchangeTable}
-                  {stale.length > 0 && (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      title={t(
-                        "returnCustomer.staleReplacements",
-                        "No longer on the shelf, so left out: {{list}}",
-                        { list: stale.join(", ") },
-                      )}
-                    />
-                  )}
-                </Flex>
-              )}
-            </div>
-
-            {/* The money — only what somebody has to act on. */}
-            {preview !== undefined &&
-              !preview.exchange &&
-              preview.refund > 0 && (
-                <Flex gap={12} align="center" wrap style={{ marginTop: 16 }}>
-                  <Typography.Text strong>
-                    {t("returnCustomer.handBack", "Hand back {{amount}}", {
-                      amount: fmtRp(preview.refund),
-                    })}
-                  </Typography.Text>
-                  {methodChips}
-                </Flex>
-              )}
-            {preview !== undefined && preview.exchange && preview.topUp > 0 && (
-              <Flex gap={12} align="center" wrap style={{ marginTop: 16 }}>
-                <Typography.Text strong>
-                  {t(
-                    "returnCustomer.customerPays",
-                    "Customer pays {{amount}} for the exchange",
-                    { amount: fmtRp(preview.topUp) },
-                  )}
-                </Typography.Text>
-                {methodChips}
-              </Flex>
-            )}
-            {/*
-             * Payment reference (owner ask 2026-09-21, evening).
-             *
-             * Only drawn once money is going to move — a plain return with no
-             * refund does not need one. Whatever is typed becomes the
-             * description of the Refund adjustment written when the form is
-             * saved, so a reconciliation later can key on it. Empty falls
-             * back to the return's SG codes.
-             */}
-            {preview !== undefined &&
-              ((!preview.exchange && preview.refund > 0) ||
-                (preview.exchange && preview.topUp > 0)) && (
-                <Form.Item
-                  style={{ marginTop: 12, marginBottom: 0 }}
-                  label={t("returnCustomer.paymentRef", "Payment reference")}
-                  tooltip={t(
-                    "returnCustomer.paymentRefHint",
-                    "Written on the Refund adjustment. A bank slip, a courier's receipt, or the message ID the customer sent.",
-                  )}
-                >
-                  <Input
-                    value={paymentRef}
-                    onChange={(e) => setPaymentRef(e.target.value)}
-                    placeholder={t(
-                      "returnCustomer.paymentRefPlaceholder",
-                      "e.g. BCA 20260921-4711, or the courier's receipt number",
-                    )}
-                    aria-label={t(
-                      "returnCustomer.paymentRef",
-                      "Payment reference",
-                    )}
-                  />
-                </Form.Item>
-              )}
-          </Form>
+          {addForm}
         </Modal>
-
-        {pickerModal}
 
         {/*
          * The check itself is unchanged; only where it is opened from has

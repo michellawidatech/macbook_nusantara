@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { OpnameSessionPage } from "../src/routes/opname/OpnameSessionPage.js";
 import { getDb, mutate } from "../src/mock/store.js";
 import { skuTracksSerial } from "../src/lib/serialTracking.js";
+import { saleOfSerial, saleSwapBlock } from "../src/lib/saleSwap.js";
 
 // A whole page rendered into jsdom and driven with real events — the same
 // budget the other page tests take.
@@ -304,6 +305,8 @@ describe("on a desktop", () => {
         .getAllByRole("columnheader")
         .map((h) => h.textContent),
     ).toEqual([
+      // A running number first (owner ask, 2026-11-09).
+      "No.",
       "Unit",
       "Serial",
       "Warehouse",
@@ -452,5 +455,242 @@ describe("posting, after the table changed", () => {
         { type: "DICATAT", note: "Counted at opname" },
       );
     }
+  });
+});
+
+/**
+ * A unit on service is on the shelf of the warehouse it is serviced in
+ * (owner report 2026-11-09: a count of warehouses 02, 03 and 05 filed every
+ * unit on service in 02 and 05 as "Belongs elsewhere").
+ */
+describe("a unit on service", () => {
+  /** Put the third shelf unit on service, on its own rack, in an open visit. */
+  function sendToService(serial: string) {
+    mutate((d) => {
+      // By id as well: an earlier test's visit may name a different serial.
+      d.services = d.services.filter(
+        (r) => r.serial !== serial && r.id !== "svc-opname-test",
+      );
+      const u = d.units.find((x) => x.serial === serial)!;
+      u.status = "SERVIS";
+      d.services.push({
+        id: "svc-opname-test",
+        serial,
+        fromLocationId: u.locationId,
+        openedAt: "2026-11-01T10:00:00.000Z",
+        arrivedAt: "2026-11-01T10:00:00.000Z",
+        fees: [],
+        raisedBy: "ADJUSTMENT",
+        staff: "Michella",
+      });
+    });
+  }
+
+  it("is expected in its warehouse, and counted when scanned", async () => {
+    const serial = shelf[2]!;
+    sendToService(serial);
+    renderSession();
+
+    expect(rowOrder()).toContain(serial);
+    await scan(serial);
+    expect(within(row(serial)).getByText("Found")).toBeVisible();
+    expect(within(row(serial)).queryByText("Belongs elsewhere")).toBeNull();
+  });
+
+  it("leaves its service visit when it is marked lost", async () => {
+    const gone = shelf[2]!;
+    sendToService(gone);
+    renderSession();
+    await scan(shelf[0]!);
+    await scan(shelf[1]!);
+    await userEvent.click(
+      screen.getByRole("button", { name: /Review & finish/i }),
+    );
+    await userEvent.type(
+      screen.getByPlaceholderText(/Required — say what happened/i),
+      "Not at the bench",
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Post count/i }));
+    const confirm = await screen.findByRole("dialog");
+    await userEvent.click(
+      within(confirm).getByRole("button", { name: /Post count/i }),
+    );
+
+    await waitFor(() =>
+      expect(getDb().units.find((u) => u.serial === gone)?.status).toBe(
+        "HILANG",
+      ),
+    );
+    const visit = getDb().services.find((r) => r.id === "svc-opname-test");
+    expect(visit?.closedAt).toBeDefined();
+  });
+});
+
+/**
+ * A serial typed wrong, found by the count (owner ask 2026-11-19): one unit
+ * read as a not-scanned row AND a not-in-system row. `lib/opnameMatch.ts` is
+ * the rule; this checks the page offers the pair and that Match makes it one.
+ */
+describe("tabs and the typo match", () => {
+  /** shelf[2] with its last character changed — what was keyed at intake. */
+  const typoOf = (serial: string) =>
+    serial.slice(0, -1) + (serial.endsWith("Y") ? "X" : "Y");
+
+  it("groups the rows by tab, with the two disagreeing lists side by side", async () => {
+    renderSession();
+    await scan(shelf[0]!);
+    await scan(away);
+    await scan(STRANGER);
+
+    await userEvent.click(screen.getByText("Found (1)"));
+    expect(rowOrder()).toEqual([shelf[0]]);
+
+    await userEvent.click(screen.getByText("To check (4)"));
+    const left = screen
+      .getByText("Expected here, not scanned (2)")
+      .closest(".ant-card")! as HTMLElement;
+    const right = screen
+      .getByText("Scanned, not expected here (2)")
+      .closest(".ant-card")! as HTMLElement;
+    const serialsIn = (el: HTMLElement) =>
+      [...el.querySelectorAll("[data-count-row]")].map((e) =>
+        e.getAttribute("data-count-row"),
+      );
+    expect(serialsIn(left).sort()).toEqual([shelf[1], shelf[2]].sort());
+    expect(serialsIn(right)).toEqual([STRANGER, away]);
+    // Only a serial no unit carries can be matched: `away` is a real unit.
+    // By text, not role: a role query computes every name in a two-table
+    // page and takes half a minute in jsdom.
+    expect(within(row(STRANGER)).getByText("Match")).toBeVisible();
+    expect(within(row(away)).queryByText("Match")).toBeNull();
+  });
+
+  it("suggests the pair, and Match corrects the unit to the serial on its case", async () => {
+    const real = shelf[2]!;
+    const onCase = typoOf(real);
+    renderSession();
+    await scan(onCase);
+
+    await userEvent.click(screen.getByText(/To check \(4\) · 1 possible typo/));
+    const pair = document.querySelector<HTMLElement>(
+      `[data-typo="${onCase}"]`,
+    )!;
+    await userEvent.click(within(pair).getByRole("button", { name: /Match/ }));
+    const dialog = await screen.findByRole("dialog");
+    // The scanned serial is the default answer.
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: /Match/ }),
+    );
+
+    await waitFor(() =>
+      expect(getDb().units.some((u) => u.serial === onCase)).toBe(true),
+    );
+    expect(getDb().units.some((u) => u.serial === real)).toBe(false);
+    // The history moved with it, and says what happened.
+    expect(getDb().events.some((e) => e.serial === real)).toBe(false);
+    expect(
+      getDb().events.find((e) => e.serial === onCase && e.type === "DICATAT")
+        ?.note,
+    ).toContain(`${real} → ${onCase}`);
+    // One row, found.
+    await userEvent.click(screen.getByText(/^All \(/));
+    expect(rowOrder()).not.toContain(real);
+    expect(within(row(onCase)).getByText("Found")).toBeVisible();
+  });
+
+  it("replaces the scan instead when the system's serial is the right one", async () => {
+    const real = shelf[2]!;
+    const keyed = typoOf(real);
+    const before = getDb().units.find((u) => u.serial === real);
+    renderSession();
+    await scan(keyed);
+
+    await userEvent.click(
+      within(row(keyed)).getByRole("button", { name: /Match/ }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByText(/the one in the system/));
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: /Match/ }),
+    );
+
+    await waitFor(() => expect(rowOrder()).not.toContain(keyed));
+    expect(within(row(real)).getByText("Found")).toBeVisible();
+    expect(getDb().units.find((u) => u.serial === real)).toEqual(before);
+  });
+});
+
+/**
+ * A sale recorded on the wrong serial (owner ask 2026-11-19): the unit the
+ * receipt names is still on the shelf and reads Sold, and the one that went
+ * out is never scanned. `lib/saleSwap.ts` is the rule; this checks the page
+ * offers Swap on the sold scan and that it makes the count agree.
+ */
+describe("swapping a sale onto the unit that went out", () => {
+  /** A sold unit whose sale can be corrected, filed back on the counted rack. */
+  function soldOnRack(): string {
+    const db = getDb();
+    const sold = db.units.find(
+      (u) =>
+        u.status === "TERJUAL" &&
+        saleSwapBlock(db, u.serial, shelf[2]!) === undefined,
+    )!.serial;
+    mutate((d) => {
+      const u = d.units.find((x) => x.serial === sold)!;
+      u.rackId = RACK;
+      // Sold from the counted warehouse, so it comes back into this count.
+      for (const e of d.events) {
+        if (e.serial === sold) e.locationId = d.myWarehouseId;
+      }
+      u.locationId = d.myWarehouseId;
+    });
+    return sold;
+  }
+
+  it("offers Swap only on a scanned unit the system says is sold", async () => {
+    const sold = soldOnRack();
+    renderSession();
+    await scan(sold);
+    await scan(away);
+    await userEvent.click(screen.getByText(/^To check \(/));
+    expect(within(row(sold)).getByText("Swap")).toBeVisible();
+    expect(within(row(away)).queryByText("Swap")).toBeNull();
+  });
+
+  it("moves the sale to the missing unit and counts the scanned one as found", async () => {
+    const sold = soldOnRack();
+    const missing = shelf[2]!;
+    const code = saleOfSerial(getDb(), sold)!.code;
+    renderSession();
+    await scan(shelf[0]!);
+    await scan(shelf[1]!);
+    await scan(sold);
+
+    await userEvent.click(screen.getByText(/^To check \(/));
+    await userEvent.click(within(row(sold)).getByText("Swap"));
+    const dialog = await screen.findByRole("dialog");
+    // The serial is drawn a character at a time (the typo highlight), so
+    // the radio is found by its value.
+    await userEvent.click(
+      dialog.querySelector<HTMLInputElement>(`input[value="${missing}"]`)!,
+    );
+    expect(dialog.textContent).toContain(`will name ${missing}`);
+    await userEvent.click(within(dialog).getByRole("button", { name: /Swap/ }));
+
+    await waitFor(() =>
+      expect(getDb().units.find((u) => u.serial === missing)?.status).toBe(
+        "TERJUAL",
+      ),
+    );
+    expect(getDb().units.find((u) => u.serial === sold)?.status).toBe(
+      "TERSEDIA",
+    );
+    const order = getDb().orders.find((o) => o.code === code)!;
+    expect(order.serials).toContain(missing);
+    expect(order.serials).not.toContain(sold);
+
+    await userEvent.click(screen.getByText(/^All \(/));
+    expect(rowOrder()).not.toContain(missing);
+    expect(within(row(sold)).getByText("Found")).toBeVisible();
   });
 });

@@ -85,12 +85,20 @@
  * no one to telephone, and "Walk-in customers" is a heading, not a person.
  * `tillProblems` reports `NO_DEBTOR` until the sale names a customer with a
  * name OR a phone number (`lib/customers.ts` — either is enough). A sale paid
- * in full is still recordable without anyone, which is nine sales in ten.
+ * in full owes nobody — but see below: off the marketplaces it needs a number.
+ *
+ * ## A phone on every sale outside the marketplaces
+ *
+ * The chatbot's A/B report matches a purchase to a chat by phone number, so
+ * the owner decided (*"All except marketplaces"*) that every sale outside
+ * Shopee, Tokopedia and TikTok names a customer with a phone (`NO_PHONE`,
+ * `phoneOk`). Where it applies together with `NO_DEBTOR` it is the stricter
+ * of the two and is reported first.
  *
  * Pure: no React, no store. `test/tillPayments.test.ts` is the spec.
  */
 import { holdsFunds, type SaleSource } from "./channels.js";
-import { hasContact, type CustomerContact } from "./customers.js";
+import { hasContact, phoneKey, type CustomerContact } from "./customers.js";
 import type { SalePayment } from "./salePayments.js";
 
 /** One of the four chips. */
@@ -288,8 +296,22 @@ export type TillProblem =
   | "PAID_OVER"
   /** A marketplace part, or a marketplace sale, without its order number. */
   | "NO_REF"
+  /** A sale outside the marketplaces without the customer's phone number. */
+  | "NO_PHONE"
   /** Something is owed and the sale names nobody with a name or a number. */
   | "NO_DEBTOR";
+
+/** The channels whose sales need no phone number: the marketplaces. */
+export const PHONE_EXEMPT_CHANNELS = ["SHOPEE", "TOKOPEDIA", "TIKTOK"] as const;
+
+export function phoneExempt(channel: string): boolean {
+  return (PHONE_EXEMPT_CHANNELS as readonly string[]).includes(channel);
+}
+
+/** A number somebody can be matched by: nine digits or more, `0…` as `62…`. */
+export function phoneOk(raw: string | null | undefined): boolean {
+  return phoneKey(raw).length >= 9;
+}
 
 export function tillProblems(input: {
   readonly total: number;
@@ -302,6 +324,8 @@ export function tillProblems(input: {
    * something is owed. Absent or null is a walk-in.
    */
   readonly debtor?: CustomerContact | null;
+  /** The picked customer's phone number; absent or null is none. */
+  readonly phone?: string | null;
 }): TillProblem[] {
   const out: TillProblem[] = [];
   const bill = whole(input.total);
@@ -327,8 +351,11 @@ export function tillProblems(input: {
   ) {
     out.push("NO_REF");
   }
-  // Last, because it is the one problem not on the payment table: the box
-  // that answers it is the customer's, and the toast names the first problem.
+  // Last, because these are the problems not on the payment table: the box
+  // that answers them is the customer's, and the toast names the first problem.
+  if (!phoneExempt(input.source) && !phoneOk(input.phone)) {
+    out.push("NO_PHONE");
+  }
   if (owed > 0 && !(input.debtor && hasContact(input.debtor))) {
     out.push("NO_DEBTOR");
   }

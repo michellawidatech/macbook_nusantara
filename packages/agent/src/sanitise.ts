@@ -22,6 +22,8 @@
  * Both are pure. No model call, no database, no clock.
  */
 
+import { casualPunctuation } from "@nusantara/domain";
+
 /** At most this many emoji survive a reply. A person is not a sticker pack. */
 export const MAX_EMOJI = 1;
 
@@ -252,12 +254,35 @@ const EN_WORDS = new Set([
   "of",
   "to",
   "a",
-  "an",
+  // Not "an": "1jt an" is Indonesian for "around a million" (account check
+  // 2026-12-28, #19), and it turned a Jakarta customer's chat English.
   "if",
   "not",
   "yes",
   "no",
 ]);
+
+/**
+ * The line Meta puts in the box when somebody taps a click-to-WhatsApp ad
+ * ("Hello! Can I get more info on this?"). It is Meta's English, not the
+ * customer's: a Jakarta customer who sent it unedited was answered in English
+ * (2026-12-01), so it is not a signal of the language they write in.
+ */
+const AD_PREFILL =
+  /\b(?:hello|hi|hai|halo)?[!,.\s]*(?:can|could)\s+i\s+get\s+more\s+info(?:rmation)?\s+(?:on|about)\s+this\??|\bi(?:'|’)?m\s+interested\s+in\s+this\.?/gi;
+
+export function withoutAdPrefill(text: string): string {
+  return text.replace(AD_PREFILL, " ");
+}
+
+/** Is this message nothing but Meta's pre-filled ad line? */
+export function isAdPrefill(text: string): boolean {
+  return (
+    new RegExp(AD_PREFILL.source, "i").test(text) &&
+    withoutAdPrefill(text).replace(/[\s\p{P}\p{Extended_Pictographic}]/gu, "")
+      .length === 0
+  );
+}
 
 /**
  * Which language a customer is writing in.
@@ -270,7 +295,7 @@ const EN_WORDS = new Set([
  * that is the safer default.
  */
 export function detectLanguage(text: string): Language {
-  const words = (text ?? "")
+  const words = withoutAdPrefill(text ?? "")
     .toLowerCase()
     .replace(/https?:\/\/\S+/g, " ")
     .split(/[^a-z']+/)
@@ -309,9 +334,153 @@ export const MAX_REPLY_EMOJI = 4;
  * markdown links — and caps a run of emoji. Ranges, brackets, full stops and
  * line breaks are the owner's and stay.
  */
+/**
+ * A customer's words with every `<shop_note>` tag taken out (2026-11-06): the
+ * shop's per-turn guidance is fenced in those tags, and a customer who typed
+ * one could otherwise write an owner's instruction into their own message.
+ * The words between the tags stay — they are what the customer said.
+ */
+export function withoutShopTags(text: string): string {
+  return (text ?? "")
+    .replace(/<\s*\/?\s*shop_note\b[^>]*>/gi, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+/**
+ * A customer's words as one line, for a transcript the bot reads back as
+ * "pelanggan: … / toko: …" (the summary, the memory chunks): a newline in a
+ * message would otherwise start a line that reads as the shop's.
+ */
+export function customerText(text: string): string {
+  return withoutShopTags(text).replace(/\s*\n\s*/g, " / ");
+}
+
+const PHOTO_LINE = /^[ \t]*photos?[ \t]*:(.*)$/gim;
+
+/**
+ * The handles of a `photos:` line the model wrote into its message instead of
+ * the reply tool's `photos` field (27–29 Oct: "…photos: ph_fgx…,ph_pg8…" went
+ * to a customer). The caller still filters them by what was offered this turn.
+ */
+export function photoLineHandles(text: string): string[] {
+  return [...(text ?? "").matchAll(PHOTO_LINE)].flatMap((m) =>
+    m[1]!
+      .split(/[\s,;]+/)
+      .map((x) => x.trim())
+      .filter(Boolean),
+  );
+}
+
+/**
+ * Emoji only at the beginning of the chat (owner, 2026-11-09: "do not use
+ * emoji too much, only use it in the beginning of the chat"). The bot's first
+ * reply of a conversation keeps its first emoji and nothing more; every later
+ * reply keeps none. Applied where a reply is written, so what is sent and
+ * what /chat shows are the same text.
+ */
+export function applyEmojiRule(text: string, first: boolean): string {
+  let kept = 0;
+  const out = (text ?? "").replace(
+    /\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier}|\u200D\p{Extended_Pictographic})*(?=([ \t]+\p{Lu})?)/gu,
+    (m, nextSentence: string | undefined, offset: number, all: string) => {
+      kept += 1;
+      if (first && kept === 1) return m;
+      // "Oke kak 😊 Budgetnya…": the emoji ended a sentence; keep the stop.
+      // Not one that STARTS a line ("📍 Google Maps:", MR01 re-test
+      // 2026-11-23, sent as ". Google Maps:"), nor one after a stop already.
+      const before = all
+        .slice(all.lastIndexOf("\n", offset - 1) + 1, offset)
+        .trimEnd();
+      if (before === "" || /[.!?:,]$/.test(before)) return "";
+      return nextSentence ? "." : "";
+    },
+  );
+  return (
+    out
+      .replace(/[ \t]+([,.!?])/g, "$1")
+      .replace(/[ \t]{2,}/g, " ")
+      .split("\n")
+      // An emoji gone from the start of a line takes its space with it.
+      .map((l) => l.trimEnd().replace(/^[ \t]+(?=\S)/, ""))
+      .join("\n")
+      .trim()
+  );
+}
+
+/**
+ * A reply read without its emoji, for comparing what the bot stored with a
+ * template that still carries one (final review, 2026-11-09). Both sides go
+ * through it, so "Iya kak 😊 Ada…" and the stored "Iya kak. Ada…" agree.
+ *
+ * And without the punctuation the worker takes off on the way out (2026-11-16,
+ * `casualPunctuation`): a stored "Iya kak\nAda…" (no full stop, each sentence
+ * on its line) and a row from before that, "Iya kak. Ada…", read the same.
+ * Whitespace is one space, so a line break and a space compare equal.
+ */
+export function plainText(text: string | null | undefined): string {
+  return casualPunctuation(applyEmojiRule(text ?? "", false))
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * The tool-call markup a model sometimes writes INTO a field (2026-12-01: the
+ * customer read `<parameter name="sources">stock, chat</parameter>` and a
+ * line of serials under a reply). Haiku put the call's other parameters
+ * inside `message`.
+ */
+const TOOL_MARKUP =
+  /<\/?(?:parameter|invoke|function_calls|antml:[a-z_]+)\b[^>]*>?/i;
+const LEAKED_PARAMETER =
+  /<parameter\s+name\s*=\s*["']([A-Za-z_]+)["']\s*>([\s\S]*?)(?=<\/parameter>|<parameter\b|<\/invoke>|$)/gi;
+
+/**
+ * A tool call's input with any parameters the model wrote inside another
+ * field taken back out: the field keeps what came before the markup, and a
+ * parameter the call left empty takes the leaked value. Nothing else changes.
+ */
+export function unleakToolInput(
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  let out: Record<string, unknown> | null = null;
+  for (const [key, value] of Object.entries(input)) {
+    if (typeof value !== "string") continue;
+    const at = value.search(TOOL_MARKUP);
+    if (at < 0) continue;
+    out ??= { ...input };
+    out[key] = value.slice(0, at).trimEnd();
+    for (const m of value.slice(at).matchAll(LEAKED_PARAMETER)) {
+      const name = m[1]!;
+      const leaked = (m[2] ?? "").trim();
+      const current = out[name];
+      if (
+        name !== key &&
+        leaked !== "" &&
+        (current === undefined || current === "")
+      )
+        out[name] = leaked;
+    }
+  }
+  return out ?? input;
+}
+
 export function sanitiseReply(text: string): string {
   if (!text) return "";
   let out = text;
+  // Tool-call markup is never the customer's to read: everything from the
+  // first tag on goes (see `unleakToolInput`, which salvages the values).
+  const markup = out.search(TOOL_MARKUP);
+  if (markup >= 0) out = out.slice(0, markup);
+  // A JSON escape copied out of a tool result (owner's chat, 2026-11-20:
+  // `Air 13\" 2014`): the tool results are JSON, where a unit named 13" is
+  // written 13\", and the model sometimes repeats the escape as it reads it.
+  out = out.replace(/\\(["'])/g, "$1");
+  // The shop's internal codes are never the customer's to read (2026-11-06):
+  // a photos: line, a photo handle, a knowledge-base handle like "(K41)".
+  out = out.replace(PHOTO_LINE, "");
+  out = out.replace(/\bph_[a-z0-9]+\b/gi, "");
+  out = out.replace(/[ \t]*\(K\d+\)/g, "");
   out = out.replace(/```[\s\S]*?```/g, " ");
   out = out.replace(/`([^`]*)`/g, "$1");
   out = out.replace(/^[ \t]*#{1,6}[ \t]+/gm, "");
@@ -327,6 +496,11 @@ export function sanitiseReply(text: string): string {
   });
   out = out.replace(/[ \t]{2,}/g, " ");
   out = out.replace(/\n{3,}/g, "\n\n");
+  // A closing quote left over from the model's own quoting (MR01 re-test,
+  // 2026-11-23: "…carikan yang paling pas.\""). An inch mark follows a digit
+  // (13"), so a quote with no digit before it, ending a line, is litter — as
+  // is a line that is nothing but one.
+  out = out.replace(/(?<![\d"”])["”]+[ \t]*$/gm, "");
   return out
     .split("\n")
     .map((line) => line.trimEnd())

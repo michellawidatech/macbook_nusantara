@@ -48,14 +48,23 @@ export type UnitStatus =
 
 export interface Warehouse {
   id: string;
+  /**
+   * `Location.code` — the shop's own number, `01`…`04` (owner ask
+   * 2026-10-08: they have used them for six years). Printed beside the name
+   * through `warehouseLabel`; optional because a warehouse can be made
+   * without one.
+   */
+  code?: string;
   name: string;
   active: boolean;
   /**
    * `Location.kind` in the schema — TOKO, GUDANG, SERVIS, TRANSIT.
    *
-   * Carried since 2026-09-08 because the service bench has to be findable by
-   * KIND rather than by id: `wh-4` is this shop's service location and the
-   * next shop's will not be. See `serviceLocationOf` in lib/service.ts.
+   * Carried since 2026-09-08, when the service bench was found by KIND.
+   * ⚠️ Nothing picks a warehouse by it since 2026-10-26: in the shop's own
+   * database 04 is *Gudang Masuk Belum QC* and carries `SERVIS`, so inbound
+   * units sat in "the bench" and the bench was a receiving room. Send to
+   * service asks where; the kind is only what Settings says it is.
    */
   kind?: string;
 }
@@ -128,6 +137,14 @@ export interface Reason {
   activity: ReasonActivity;
   label: string;
   active: boolean;
+  /**
+   * An ADJUSTMENT reason whose stock-out is a real loss — lost, stolen,
+   * broken beyond repair — and so a cost in Profit & Loss (owner 2026-12-07).
+   * Absent or false: the unit leaves stock at cost and stays out of P&L
+   * (internal use, transfer, service). See `stockWriteOffs` in
+   * lib/profitLoss.ts.
+   */
+  countsAsLoss?: boolean;
 }
 /**
  * A phrase QC reaches for when describing a machine (owner revision
@@ -205,6 +222,19 @@ export interface Sku {
    */
   axisValues?: Record<string, string>;
   price: number;
+  /**
+   * Merged into another variant (2026-10-21). Kept because receipts and
+   * invoices name it; offered by no picker or list — see `isLiveSku`.
+   */
+  mergedIntoId?: string;
+  /**
+   * The variant's marketplace listings (2026-10-28), `https://` only — what
+   * the bot sends a customer who asks to buy online. One listing often
+   * sells several variants, so two variants may hold the same link.
+   */
+  shopeeUrl?: string;
+  tokopediaUrl?: string;
+  instagramUrl?: string;
 }
 /** A product category — see `MockDb.categories`. */
 export interface ProductCategory {
@@ -228,6 +258,19 @@ export interface CatalogModel {
   /** Apple's model identifier when the row came from AppleDB (e.g. Mac14,2). */
   identifier?: string;
   source?: "MANUAL" | "APPLEDB";
+  /**
+   * The product's facts (2026-10-21) — `lib/modelName.ts`. `family` is the
+   * line in full ("MacBook Air"), `chip` an Apple-silicon chip, `extra` what
+   * else makes it a different product ("TB"). Absent on a product still known
+   * only by its name.
+   */
+  family?: string;
+  chip?: string;
+  extra?: string;
+  /** AppleDB identifiers linked to it — added, never removed. */
+  identifiers?: string[];
+  /** Products a person said are NOT this one — added, never removed. */
+  notDuplicateOf?: string[];
 }
 export interface Unit {
   serial: string;
@@ -314,6 +357,12 @@ export interface Unit {
    * ⚠️ Schema gap, as `cycleCount`.
    */
   fcc?: number;
+  /**
+   * Asked at QC (2026-10-28): true = never serviced or opened, false = it has
+   * been, absent = not answered. A service visit says "serviced" whatever
+   * this holds (`servicedState`, packages/domain).
+   */
+  neverServiced?: boolean;
 }
 /**
  * A photograph attached to a note about one machine. Mirrors `UnitNotePhoto`.
@@ -351,6 +400,26 @@ export interface UnitNote {
   staff: string;
   at: string;
   photos: UnitNotePhoto[];
+}
+
+/**
+ * A unit's value written down while the shop holds it (owner 2026-11-24):
+ * *"it might decrease by 500k because it has been broken while they still
+ * store it"*. The unit's COGS goes down by `amount` (`costBreakdown`), and
+ * Profit & Loss lists it as "Penurunan harga barang" in the month of `date`.
+ * No money moves. `lib/writeDown.ts` holds the rules.
+ */
+export interface WriteDown {
+  id: string;
+  serial: string;
+  /** Whole rupiah, > 0. */
+  amount: number;
+  reason: string;
+  /** YYYY-MM-DD, the day the value was lost. */
+  date: string;
+  staff: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface UnitEvent {
@@ -469,6 +538,13 @@ export interface PoPayment {
    * meant. `Payment.inBalance`.
    */
   inBalance?: boolean;
+  /**
+   * The supplier return this payment is the credit of — a `ReturnRec.id`
+   * (`Payment.unitReturnId`, owner 2026-10-26). Written with method
+   * RETUR_SUPPLIER and `inBalance: false`: the invoice owes less and no money
+   * moved.
+   */
+  returnId?: string;
 }
 
 /**
@@ -878,6 +954,39 @@ export interface Order {
   netReceived?: number;
   /** Which reservation this sale came out of, if any. */
   reservationId?: string;
+  /**
+   * The trade-in is recorded GROSS (owner 2026-10-31, `Order.tradeInGross`):
+   * `total` is the whole bill, a TUKAR_TAMBAH payment is what the trade-in
+   * paid of it, and money handed back to the customer is an `Expense` of
+   * kind TUKAR_TAMBAH naming the sale. Absent on every sale before, which
+   * netted the trade-in off `total`. See `lib/tradeIn.ts`.
+   */
+  tradeInGross?: boolean;
+}
+
+/**
+ * Units bought from a customer with no sale (owner 2026-10-31) — Inbound →
+ * Trade-in's "+ Trade-in". `CustomerPurchase` and its items; its money is ONE
+ * `Expense` of kind TUKAR_TAMBAH naming it (`customerPurchaseId`).
+ */
+export interface CustomerPurchaseRec {
+  id: string;
+  /** `BP-2026/10-000001`. */
+  code: string;
+  at: string;
+  customerId: string;
+  note?: string;
+  items: {
+    id: string;
+    skuId: string;
+    /** The unit minted for it; absent for a counted product. */
+    serial?: string;
+    label: string;
+    /** What the shop paid, for all `qty` pieces. */
+    value: number;
+    qty: number;
+  }[];
+  createdAt?: string;
 }
 export interface ReturnRec {
   id: string;
@@ -901,27 +1010,31 @@ export interface ReturnRec {
   exchangeSerial?: string;
   fee?: number;
   supplierId?: string;
+  /**
+   * On a supplier return, the CREDIT (2026-10-26): what the unit is worth
+   * back, `Unit.buy` by default plus any service charges somebody added. Rule
+   * C splits it into what comes off the invoice and a refund
+   * (`lib/supplierReturn.ts`).
+   */
   expectedCredit?: number;
   /**
-   * The unit's grade BEFORE this return recorded it — snapshotted at write
-   * time so the history can show "A → B" without inferring "before" from the
-   * timeline (owner ask 2026-09-21).
+   * Σ the REFUND incomes naming this return — DERIVED by the server
+   * (2026-10-26), no column. An account without finance access is sent no
+   * incomes, and without this would read every refund as still awaited and
+   * offer to record it twice. The browser sets it in the same mutation that
+   * writes such an income; the server's projection is the truth.
    */
-  beforeGrade?: string;
-  /**
-   * The unit's grade AS RECORDED by this return. Undefined means the return
-   * did not overwrite it; the unit's current grade is still the before-value.
+  refundReceived?: number;
+  /*
+   * ⚠️ No `beforeGrade`, `afterGrade` or `adjustment` (removed 2026-12-17).
+   * They were written here from 2026-09-21 and the store contract
+   * (`packages/store` `unitReturn`, a strict object) never had them, so every
+   * customer return was refused in the browser before it reached the server
+   * ("Not saved — Unrecognized keys") while the form said it was recorded.
+   * The grade a return found is in its `RETUR_PELANGGAN` note
+   * (`lib/returnUndo.ts` `returnNote` / `gradeBeforeReturn`); the money is on
+   * the sale.
    */
-  afterGrade?: string;
-  /**
-   * Money received AFTER the refund — positive when the customer paid extra
-   * on a dearer exchange, negative when the shop handed money back on a
-   * plain return or a cheaper exchange, zero on an even swap. Set on the
-   * FIRST unit's ReturnRec of a press, so the history's row does not double
-   * it. Mock-only; the schema holds `refund` on `Order` and this is the
-   * portion attributable to this document.
-   */
-  adjustment?: number;
 }
 /**
  * One machine inside a reservation. Mirrors `ReservationItem`.
@@ -935,8 +1048,19 @@ export interface ReturnRec {
  */
 export interface ReservationItem {
   id: string;
-  /** `ReservationItem.unitId` in the schema; the serial is how the mock names a unit. */
-  serial: string;
+  /**
+   * `ReservationItem.unitId` in the schema; the serial is how the mock names a
+   * unit. Absent on a PRODUCT line (below).
+   */
+  serial?: string;
+  /**
+   * A product, not a unit (staff's *Add reservation*, owner ask 2026-11-13:
+   * *"unit (can be just name)"*): `ReservationItem.skuId` with no `unitId`.
+   * It holds nothing — which unit goes out is picked at the till — so a
+   * reservation of products only reads as a visit to every unit rule
+   * (`isVisit`, lib/reservations.ts). Exactly one of `serial` and `skuId`.
+   */
+  skuId?: string;
   // No note. A hold's note belongs to the hold and not to one machine on it
   // (owner revision 2026-08-27) — `Reservation.note` above is the one place it
   // is written and the one place it is read. `ReservationItem.note` still
@@ -969,6 +1093,61 @@ export interface Reservation {
   sourceId?: string;
   items: ReservationItem[];
   status: "ACTIVE" | "DONE" | "CANCELLED";
+  /**
+   * The end of a FIRM hold — `Reservation.heldUntil`, the DP's moment plus
+   * the rule's days (owner, 2026-10-27). Absent: nobody paid a DP, and the
+   * hold holds nothing — its units stay on sale, tagged for the customer.
+   */
+  heldUntil?: string;
+  /** The DP, once staff have checked the transfer and recorded it. */
+  dp?: ReservationDp;
+}
+
+/**
+ * A reservation REQUEST the bot filed from a chat (2026-10-27) — a
+ * `ReservationProposal`, read-only in the store: staff approve or reject it
+ * through `/api/reservations/requests` (`lib/reservationRequests.ts`). Its
+ * status is derived (`requestStatus`, packages/domain), because `expiresAt`
+ * passes by itself.
+ */
+export interface ReservationRequest {
+  id: string;
+  /** wa_id — the chat it came from. */
+  phone: string;
+  custName: string;
+  /** When they will come or pay. */
+  when: string;
+  createdAt: string;
+  expiresAt: string;
+  confirmedAt?: string;
+  cancelledAt?: string;
+  /** A later request of the same customer replaced it. */
+  replaced: boolean;
+  reservationId?: string;
+  items: { id: string; serial: string }[];
+  /** A `Perlu verifikasi DP` task on the thread since it was filed. */
+  dpProofAt?: string;
+}
+
+/**
+ * A reservation's DP (owner, 2026-10-27, "yes to DP"): a `Payment` MASUK
+ * naming the reservation. ONE row for its whole life — a sale that takes it
+ * adopts the same payment (`orderId`), so the money is counted once, on the
+ * day it came in. `lib/dp.ts` reads what became of it.
+ */
+export interface ReservationDp {
+  /** `Payment.id` — the same id the sale's payment carries once applied. */
+  id: string;
+  /** A `PaymentMethod` code: TUNAI or TRANSFER. */
+  method: string;
+  amount: number;
+  /** When the money came in. */
+  at: string;
+  note?: string;
+  /** The sale it went towards — DERIVED by the server (`Payment.orderId`). */
+  orderId?: string;
+  /** Handed back: a `Payment` KELUAR naming the reservation. */
+  refund?: { id: string; method: string; amount: number; at: string };
 }
 /**
  * A discount, in one of three shapes.
@@ -1005,7 +1184,9 @@ export interface Discount {
  * but which rows already written still carry, so their label resolves;
  * `needsTransaction` marks the ones that mean nothing without a sale, an
  * invoice or a return beside them. `guide` is what the "?" beside the picker
- * shows.
+ * shows. `outsidePnl` (2026-12-07) marks money that moves the cash or the
+ * bank but is neither revenue nor an expense — Profit & Loss and the charts
+ * leave it out, and the dialog says so under the picker.
  *
  * The same values name the DERIVED rows on Income & Expense — a sale's
  * payment is `SALES`, a supplier's is `SUPPLIER` — so the Category column and
@@ -1055,7 +1236,52 @@ export const EXPENSE_CATEGORIES = [
     label: "Bank transfer",
     guide: "Money moved out to another account of the business.",
   },
-  { value: "BUNGA", label: "Interest", guide: "Bank interest and charges." },
+  /*
+   * Money out that is not an expense (owner 2026-12-07). `outsidePnl`: it
+   * moves the cash or the bank like any other row, and Profit & Loss and the
+   * charts leave it out. A unit is never paid for here — that is a purchase
+   * invoice.
+   */
+  {
+    value: "SISTEM_LAMA",
+    label: "Old-system receivable / payable",
+    guide:
+      "Paying off a debt from before this app (B2Soft). Not an expense — stays out of Profit & Loss.",
+    outsidePnl: true,
+  },
+  {
+    value: "MODAL",
+    label: "Owner capital / withdrawal",
+    guide:
+      "The owner taking money out of the business. Not an expense — stays out of Profit & Loss.",
+    outsidePnl: true,
+  },
+  {
+    value: "BUNGA",
+    label: "Interest",
+    guide: "Bank interest, and the tax on it.",
+  },
+  {
+    /*
+     * What a bank or a marketplace kept on the way (owner 2026-10-27): an
+     * admin charge, a transfer fee, a payout deduction. The monthly
+     * reconciliation records an accepted DEDUCTION, and adds a "BIAYA ADM"
+     * line, under it. An operating cost — its own Profit & Loss line.
+     */
+    value: "BIAYA_ADMIN",
+    label: "Bank / marketplace fee",
+    guide: "Admin charges, transfer fees and what a marketplace kept.",
+  },
+  {
+    /*
+     * A courier fee the shop keeps as its own cost (owner 2026-10-30) — a
+     * service batch's ongkir with "split into each unit's cost" switched off.
+     * An operating cost, its own Profit & Loss line.
+     */
+    value: "ONGKIR",
+    label: "Shipping / ongkir",
+    guide: "Courier fees the shop pays that are not part of a unit's cost.",
+  },
   {
     value: "PROFESSIONAL",
     label: "Professional Services",
@@ -1067,6 +1293,33 @@ export const EXPENSE_CATEGORIES = [
     label: "Software & Technology",
     guide: "Subscriptions, hosting and IT hardware.",
     retired: true,
+  },
+  {
+    /*
+     * A service charge that was paid (owner 2026-10-26). `automatic`: written
+     * only from the charge dialog, with `Expense.serviceFeeId` naming the
+     * charge — never offered by Add adjustment. Already in the unit's cost
+     * (`costOfUnit`), so Profit & Loss keeps it out of OPERATING_KINDS.
+     */
+    value: "UNIT",
+    label: "Unit expense",
+    guide: "A service charge paid for one unit.",
+    needsTransaction: false,
+    automatic: true,
+  },
+  {
+    /*
+     * Buying a customer's unit (owner 2026-10-31): a trade-in on a sale, and
+     * the money handed back when it was worth more than the bill, or a unit
+     * bought from a customer with no sale. Written only by the till and by
+     * Inbound → Trade-in, never from Add adjustment. The unit is stock at
+     * that cost, so Profit & Loss keeps it out of OPERATING_KINDS.
+     */
+    value: "TUKAR_TAMBAH",
+    label: "Trade-in purchase",
+    guide: "A unit the shop bought from a customer.",
+    needsTransaction: false,
+    automatic: true,
   },
 ] as const;
 export type ExpenseKind = (typeof EXPENSE_CATEGORIES)[number]["value"];
@@ -1103,6 +1356,50 @@ export const INCOME_REASONS = [
     label: "Balance mismatch",
     guide: "The counted balance is above the books.",
   },
+  /*
+   * Money in that is not revenue (owner 2026-12-07: an old customer's payment
+   * for Macs had been typed as a mismatch, an old receivable as interest, and
+   * Profit & Loss showed both as income). `outsidePnl`: it moves the cash or
+   * the bank like any other row, and Profit & Loss and the charts leave it
+   * out. A unit is never paid for here — that is a sale.
+   */
+  {
+    value: "SISTEM_LAMA",
+    label: "Old-system receivable / payable",
+    guide:
+      "A customer paying off a debt from before this app (B2Soft). Not revenue — stays out of Profit & Loss.",
+    outsidePnl: true,
+  },
+  {
+    value: "MODAL",
+    label: "Owner capital / withdrawal",
+    guide:
+      "The owner putting money into the business. Not revenue — stays out of Profit & Loss.",
+    outsidePnl: true,
+  },
+  /*
+   * Money withdrawn from a marketplace's seller balance into the bank (owner
+   * 2026-11-13). Shopee pays each sale into the seller balance and staff move
+   * lumps of any size to the bank from Shopee's site; no withdrawal names an
+   * order. So the withdrawal is its own row: into the pot its method names,
+   * out of that channel's marketplace pot (`marketplacePots`). Not revenue —
+   * Profit & Loss counted the sale — and left out of the charts like a
+   * transfer between the shop's own accounts.
+   */
+  {
+    value: "PENARIKAN_SHOPEE",
+    label: "Shopee withdrawal",
+    guide:
+      "Money moved from the Shopee seller balance to the bank. Not revenue — the sales were.",
+    marketplace: "SHOPEE",
+  },
+  {
+    value: "PENARIKAN_TOKOPEDIA",
+    label: "Tokopedia withdrawal",
+    guide:
+      "Money moved from the Tokopedia seller balance to the bank. Not revenue — the sales were.",
+    marketplace: "TOKOPEDIA",
+  },
 ] as const;
 export type IncomeReason = (typeof INCOME_REASONS)[number]["value"];
 
@@ -1135,6 +1432,111 @@ export interface ManualIncome {
    * balance mismatch, none of which is about a particular receipt.
    */
   orderId?: string;
+  /**
+   * The supplier return this is the refund of — a `ReturnRec.id`
+   * (`ManualIncome.unitReturnId`, owner 2026-10-26). Reason REFUND.
+   */
+  returnId?: string;
+  /**
+   * When it was typed — `ManualIncome.createdAt`, stamped by the till that
+   * wrote it. It orders a day's typed rows on Income & Expense, which share a
+   * date and no time (2026-10-24); absent, such a row sorts first in its day.
+   */
+  createdAt?: string;
+}
+
+/**
+ * The money row a reconciliation names — exactly one of the four (2026-10-27).
+ * A sale payment, a refund, a customer's old-debt payment and a supplier
+ * payment are all `Payment` rows on the server, so all four are `paymentId`.
+ */
+export interface MoneyRef {
+  paymentId?: string;
+  expenseId?: string;
+  incomeId?: string;
+  depositId?: string;
+}
+
+/** One correction a reconciliation made, or one transaction it added. */
+export interface ReconciliationEdit extends MoneyRef {
+  id: string;
+  action: "EDITED" | "ADDED";
+  /** What the record said before; absent for an ADDED one. */
+  before?: number;
+  after: number;
+  staff: string;
+  at: string;
+}
+
+/**
+ * A count of one pot on one day, or the bank against its e-statement for one
+ * month (owner ask 2026-10-27; `Reconciliation`). See `lib/reconciliation.ts`.
+ */
+export interface Reconciliation {
+  id: string;
+  kind: "DAILY" | "MONTHLY";
+  pot: "BANK" | "CASH";
+  /** YYYY-MM-DD — the day, or the month's first day. */
+  periodStart: string;
+  /** YYYY-MM-DD — the same day, or the month's last day. */
+  periodEnd: string;
+  /** The POS balance when it was saved, after any correction it made. */
+  posBalance: number;
+  /** What was counted, or what the bank says. */
+  actualBalance: number;
+  statementOpening?: number;
+  statementClosing?: number;
+  /** The uploaded file's name. */
+  statementFile?: string;
+  status: "OPEN" | "MATCHED" | "ADJUSTED" | "RECONCILED";
+  note?: string;
+  staff: string;
+  createdAt: string;
+  updatedAt: string;
+  edits: ReconciliationEdit[];
+  /**
+   * POS bank movements the statement never shows, explained instead of
+   * paired (MONTHLY only; owner-approved 2026-10-27). Withdrawn, never
+   * removed — except with the adjustment it names (`forgetRecord`), or with
+   * the whole reconciliation (`deleteReconciliation`, 2026-10-27).
+   */
+  asides: ReconciliationAside[];
+}
+
+/**
+ * A POS movement set aside with a note on a month's reconciliation
+ * (`ReconciliationAside`). Active until `withdrawnAt` is stamped — by Undo, or
+ * by the movement being paired after all.
+ */
+export interface ReconciliationAside extends MoneyRef {
+  id: string;
+  note: string;
+  staff: string;
+  at: string;
+  withdrawnAt?: string;
+}
+
+/** A statement line's pairing with one POS movement. */
+export interface StatementMatch extends MoneyRef {
+  id: string;
+  /** EXACT, DATE_SHIFT, TYPO, DEDUCTION, SPLIT, MERGE, ADDED, MANUAL. */
+  reason: string;
+}
+
+/** One movement off the bank's e-statement (`BankStatementLine`). */
+export interface StatementLineRec {
+  id: string;
+  /** A MONTHLY reconciliation. */
+  reconciliationId: string;
+  lineNo: number;
+  date: string;
+  description: string;
+  /** Signed whole rupiah: a debit is negative. */
+  amount: number;
+  balance?: number;
+  status: "UNMATCHED" | "MATCHED" | "SUGGESTED" | "IGNORED";
+  note?: string;
+  matches: StatementMatch[];
 }
 
 export interface Expense {
@@ -1169,6 +1571,21 @@ export interface Expense {
    * compensation, a refund to a customer (owner ask 2026-09-23).
    */
   orderId?: string;
+  /**
+   * The service charge this paid — a `ServiceFee.id` inside a `ServiceRec`
+   * (`Expense.serviceFeeId`, owner 2026-10-26). Kind UNIT; one expense per
+   * charge at most. The CHARGE owns it: removing the charge, or correcting
+   * its amount, takes the expense with it on the server (a browser without
+   * finance access is sent no expenses and could not do it itself), and a
+   * finance account's browser does the same in its own copy.
+   */
+  serviceFeeId?: string;
+  /** The transfer's reference number (2026-10-31) — a trade-in's payout. */
+  ref?: string;
+  /** The purchase from a customer this paid for (2026-10-31). */
+  customerPurchaseId?: string;
+  /** When it was typed — see `ManualIncome.createdAt`. */
+  createdAt?: string;
 }
 export interface ChatMsg {
   id: string;
@@ -1421,15 +1838,29 @@ export interface AppSettings {
   /** When the opening balances were entered, so the card can say so. */
   openingBalanceAt?: string;
   /**
-   * The book is closed up to here — every sale dated on or before this
-   * instant is read-only and takes no further money (owner ask 2026-09-24:
-   * *"add a close book button to close and lock all the transaction"*).
-   *
-   * `lib/bookClose.ts` is the rule. Absent or blank means the book is open,
-   * which is what it is until somebody closes it. Mirrors an `AppSetting`
-   * row (`finance.booksClosedAt`), so it needs no column of its own.
+   * Where the book was closed up to (owner ask 2026-09-24). ⚠️ IGNORED since
+   * 2026-10-27: the book close is retired (`lib/bookClose.ts` has why), and
+   * this is kept only so a shop that closed a month still loads. Mirrors an
+   * `AppSetting` row (`finance.booksClosedAt`).
    */
   booksClosedAt?: string;
+  /**
+   * From when a released marketplace payment sits in that channel's seller
+   * balance instead of the bank (owner 2026-11-13) — `AppSetting`
+   * `finance.marketplacePotFrom`, written once by the migration that brought
+   * the rule. A payment settled before it stays bank money, as it always was;
+   * absent, the rule applies to every payment (`lib/marketplacePot.ts`).
+   */
+  marketplacePotFrom?: string;
+  /**
+   * The Shopee seller balance as Shopee's own report stated it at
+   * `shopeeBalanceBaseAt` (owner 2026-11-15) — `AppSetting`
+   * `finance.shopeeBalanceBase` / `…BaseAt`, written once by migration
+   * 20261115090000. Payouts released and withdrawals made after the instant
+   * move it; everything before is inside the figure (`marketplacePots`).
+   */
+  shopeeBalanceBase?: number;
+  shopeeBalanceBaseAt?: string;
   /**
    * Who the shop is, as printed at the top of every faktur.
    *
@@ -1452,6 +1883,23 @@ export interface AppSettings {
   shopTagline?: string;
   shopAddress?: string;
   shopContact?: string;
+  /**
+   * The DP rule (owner, 2026-10-27): what a DP is and how many days it holds
+   * a unit. `AppSetting` `sales.dpAmount` / `sales.dpDays`; absent reads as
+   * Rp500.000 for 7 days (`dpRuleOf`, packages/domain).
+   */
+  dpAmount?: number;
+  dpDays?: number;
+  /** The story image's default words (2026-11-18) — `AppSetting` `story.*`. */
+  storyPromo?: string;
+  storyTitleTop?: string;
+  storyTitleBottom?: string;
+  storySubtitle?: string;
+  storyChips?: string;
+  storyListTitle?: string;
+  storyInstagram?: string;
+  storyWhatsapp?: string;
+  storyLocation?: string;
 }
 
 /**
@@ -1526,6 +1974,8 @@ export interface MockDb {
   events: UnitEvent[];
   /** Notes and their photographs, keyed to a serial. See `UnitNote`. */
   unitNotes: UnitNote[];
+  /** A unit's value written down while held. See `WriteDown`. */
+  writeDowns: WriteDown[];
   pos: Po[];
   /** The counted products' ledger. See `StockMove`. */
   stockMoves: StockMove[];
@@ -1534,6 +1984,8 @@ export interface MockDb {
   orders: Order[];
   returns: ReturnRec[];
   reservations: Reservation[];
+  /** The bot's reservation requests (2026-10-27). Read-only. */
+  reservationRequests: ReservationRequest[];
   discounts: Discount[];
   expenses: Expense[];
   /** Money in, entered by hand. See `ManualIncome`. ⚠️ Mock-only. */
@@ -1560,6 +2012,13 @@ export interface MockDb {
   /** Every change to a settlement. *"It is editable and logged."* ⚠️ Mock-only. */
   settlementLog: SettlementLogEntry[];
   /**
+   * Daily counts of the bank and the drawer, and monthly matches of the bank
+   * against its e-statement (owner ask 2026-10-27). See `lib/reconciliation.ts`.
+   */
+  reconciliations: Reconciliation[];
+  /** The e-statements' lines, per MONTHLY reconciliation. */
+  statementLines: StatementLineRec[];
+  /**
    * Machines at the repairer, and what each visit cost (owner ask
    * 2026-09-08). See `lib/service.ts`.
    *
@@ -1576,6 +2035,8 @@ export interface MockDb {
    * to, and nothing records an allocation.
    */
   deposits: SupplierDeposit[];
+  /** Units bought from a customer with no sale (2026-10-31). */
+  customerPurchases: CustomerPurchaseRec[];
   chats: ChatThread[];
   knowledge: Knowledge[];
   corrections: Correction[];
@@ -1612,6 +2073,7 @@ export function buildSeed(): MockDb {
   const shop = buildShop();
   const warehouses: Warehouse[] = shop.locations.map((l) => ({
     id: l.id,
+    code: l.code,
     name: l.name,
     active: true,
     kind: l.kind,
@@ -1693,6 +2155,8 @@ export function buildSeed(): MockDb {
       activity: "ADJUSTMENT",
       label: "Selisih Stock Opname",
       active: true,
+      // A machine that was not on the rack is gone: a real loss.
+      countsAsLoss: true,
     },
     {
       id: "rsn-cus-return",
@@ -2198,6 +2662,52 @@ export function buildSeed(): MockDb {
       active: true,
     },
     {
+      /*
+       * A supplier return's credit against the unit's invoice (owner
+       * 2026-10-26). It settles part of the invoice and moved no money, so
+       * `lib/accounts.ts` gives it no pot BY NAME and `isPickableMethod`
+       * keeps it out of every payment picker — the supplier-return dialog is
+       * the only thing that writes it.
+       */
+      id: "pm_retur_supplier",
+      code: "RETUR_SUPPLIER",
+      label: "Supplier return credit",
+      builtIn: true,
+      forPo: true,
+      forSale: false,
+      active: true,
+    },
+    {
+      /*
+       * What a trade-in paid of a bill (owner 2026-10-31): a sale with a
+       * trade-in is recorded GROSS, and this is the part the customer's unit
+       * covered. No money moved, so no pot BY NAME (`lib/accounts.ts`), and
+       * no picker offers it — the till writes it.
+       */
+      id: "pm_tukar_tambah",
+      code: "TUKAR_TAMBAH",
+      label: "Trade-in",
+      builtIn: true,
+      forPo: false,
+      forSale: false,
+      active: true,
+    },
+    {
+      /*
+       * Out of (or into) the Shopee seller balance (owner 2026-11-23): an ad
+       * top-up. In Shopee's pot, never cash or bank (`lib/accounts.ts`,
+       * `lib/marketplacePot.ts`). Migration
+       * `20261123120000_shopee_balance_method_and_base` inserts the same row.
+       */
+      id: "pm_saldo_shopee",
+      code: "SALDO_SHOPEE",
+      label: "Shopee balance",
+      builtIn: true,
+      forPo: false,
+      forSale: false,
+      active: true,
+    },
+    {
       // `forPo` since 2026-09-09: the owner's three for money going out are
       // cash, transfer and card, and a supplier deposit is a transfer nine
       // times in ten. The deposit dialog defaulted to TRANSFER while this said
@@ -2396,6 +2906,7 @@ export function buildSeed(): MockDb {
       reason: "SALES",
       amount: 4_250_000,
       date: iso(6).slice(0, 10),
+      createdAt: iso(6),
       method: "TUNAI",
       note: "Walk-in paid cash while the till was down",
     },
@@ -2404,6 +2915,7 @@ export function buildSeed(): MockDb {
       reason: "TRANSFER",
       amount: 15_000_000,
       date: iso(11).slice(0, 10),
+      createdAt: iso(11),
       method: "TRANSFER",
       note: "Topped up the shop float from the owner's account",
     },
@@ -2417,6 +2929,7 @@ export function buildSeed(): MockDb {
       kind: "RENT",
       amount: 7_500_000,
       date: iso(14).slice(0, 10),
+      createdAt: iso(14),
     },
     {
       id: "e-2",
@@ -2425,6 +2938,7 @@ export function buildSeed(): MockDb {
       kind: "OPERATIONAL",
       amount: 240_000,
       date: iso(0).slice(0, 10),
+      createdAt: iso(0),
     },
     {
       id: "e-3",
@@ -2433,6 +2947,7 @@ export function buildSeed(): MockDb {
       kind: "MARKETING",
       amount: 2_400_000,
       date: iso(12).slice(0, 10),
+      createdAt: iso(12),
       referralSourceId: "ref_instagram_ads",
     },
     {
@@ -2442,6 +2957,7 @@ export function buildSeed(): MockDb {
       kind: "MARKETING",
       amount: 1_100_000,
       date: iso(10).slice(0, 10),
+      createdAt: iso(10),
       referralSourceId: "ref_shopee_ads",
     },
     {
@@ -2451,6 +2967,7 @@ export function buildSeed(): MockDb {
       kind: "MARKETING",
       amount: 900_000,
       date: iso(4).slice(0, 10),
+      createdAt: iso(4),
       referralSourceId: "ref_tiktok_ads",
     },
     {
@@ -2460,6 +2977,7 @@ export function buildSeed(): MockDb {
       kind: "PAYROLL",
       amount: 12_000_000,
       date: iso(8).slice(0, 10),
+      createdAt: iso(8),
     },
     {
       id: "e-7",
@@ -2468,6 +2986,7 @@ export function buildSeed(): MockDb {
       kind: "OPERATIONAL",
       amount: 1_500_000,
       date: iso(7).slice(0, 10),
+      createdAt: iso(7),
     },
     {
       id: "e-8",
@@ -2476,6 +2995,7 @@ export function buildSeed(): MockDb {
       kind: "OPERATIONAL",
       amount: 650_000,
       date: iso(2).slice(0, 10),
+      createdAt: iso(2),
     },
   ];
   const chats: ChatThread[] = [
@@ -2686,6 +3206,7 @@ export function buildSeed(): MockDb {
     // Nothing seeded: a photograph is something a person took, and inventing
     // one would put a picture of nothing beside a real serial.
     unitNotes: [],
+    writeDowns: [],
     pos,
     stockMoves,
     stockIns,
@@ -2693,14 +3214,19 @@ export function buildSeed(): MockDb {
     orders,
     returns,
     reservations,
+    // The bot files these from a chat; the demo shop has none waiting.
+    reservationRequests: [],
     discounts,
     expenses,
     incomes,
     paymentLog: [],
     settlements: [],
     settlementLog: [],
+    reconciliations: [],
+    statementLines: [],
     services: [],
     deposits,
+    customerPurchases: [],
     chats,
     knowledge,
     corrections,

@@ -13,11 +13,14 @@
  * permits exactly that one edit — the denormalised serial, on rows that still
  * belong to the same unit — and refuses every other change to a ledger row.
  */
+import { useOpenedWith } from "../../hooks/useUnchanged";
 import { useEffect, useState } from "react";
-import { App, Flex, Form, Input, Modal, Select } from "antd";
+import { NeverServicedField } from "../../components/NeverServicedField";
+import { App, Flex, Form, Input, Modal, Select, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import { BatteryFields } from "../../components/BatteryFields";
-import { MoneyInput } from "../../components/MoneyInput";
+import { fmtNone, fmtRp } from "../../lib/format.js";
+import { costIndex } from "../../lib/service.js";
 import {
   batteryModeOfUnit,
   batteryDraftOf,
@@ -25,9 +28,11 @@ import {
 } from "../../lib/battery.js";
 import { NEW_GRADE } from "../../lib/condition.js";
 import { readSerialInput, serialConditionOf } from "../../lib/serialInput.js";
+import { renameUnitSerial } from "../../lib/unitRename.js";
 import { appendEvent, mutate, useDb } from "../../mock/store.js";
 import type { Unit } from "../../mock/seed.js";
 import { FORM_CENTRE, SPACE } from "../../theme/tokens";
+import { warehouseLabel } from "../../lib/warehouses.js";
 
 export interface UnitEditModalProps {
   readonly open: boolean;
@@ -46,7 +51,9 @@ export function UnitEditModal({ open, unit, onClose }: UnitEditModalProps) {
   const [locationId, setLocationId] = useState("");
   const [rackId, setRackId] = useState<string | undefined>(undefined);
   const [description, setDescription] = useState("");
-  const [buy, setBuy] = useState<number>(0);
+  const [neverServiced, setNeverServiced] = useState<boolean | undefined>(
+    undefined,
+  );
 
   useEffect(() => {
     if (!open || unit === null) return;
@@ -56,8 +63,21 @@ export function UnitEditModal({ open, unit, onClose }: UnitEditModalProps) {
     setLocationId(unit.locationId);
     setRackId(unit.rackId);
     setDescription(unit.description ?? "");
-    setBuy(unit.buy ?? 0);
+    setNeverServiced(unit.neverServiced);
   }, [open, unit?.serial]);
+  /** Grey until something changes (2026-11-04). */
+  const unchanged = useOpenedWith(
+    {
+      serial,
+      grade,
+      battery,
+      locationId,
+      rackId,
+      description,
+      neverServiced,
+    },
+    open ? (unit?.serial ?? null) : null,
+  );
 
   const mode =
     unit === null
@@ -83,23 +103,15 @@ export function UnitEditModal({ open, unit, onClose }: UnitEditModalProps) {
     mutate((d) => {
       const u = d.units.find((x) => x.serial === unit.serial);
       if (!u) return;
-      if (next !== u.serial) {
-        // Everything that names a unit by its serial moves with it.
-        for (const e of d.events) if (e.serial === u.serial) e.serial = next;
-        for (const n of d.unitNotes) if (n.serial === u.serial) n.serial = next;
-        for (const po of d.pos) {
-          for (const item of po.items) {
-            if (item.serial === u.serial) item.serial = next;
-          }
-        }
-        u.serial = next;
-      }
+      // Everything that names a unit by its serial moves with it.
+      renameUnitSerial(d, u.serial, next);
       u.grade = grade as Unit["grade"];
       u.batteryHealth = battery.health ?? undefined;
       u.cycleCount = battery.cycleCount ?? undefined;
       u.fcc = battery.fcc ?? undefined;
       u.description = description.trim();
-      u.buy = buy;
+      if (neverServiced === undefined) delete u.neverServiced;
+      else u.neverServiced = neverServiced;
       u.rackId = rackId;
       if (where !== "" && where !== u.locationId) {
         // A unit that moves shelf says so in its own timeline — the rule every
@@ -129,6 +141,7 @@ export function UnitEditModal({ open, unit, onClose }: UnitEditModalProps) {
       zIndex={1100}
       title={t("unitEdit.title", "Edit unit")}
       okText={t("unitEdit.save", "Save")}
+      okButtonProps={{ disabled: unchanged }}
       onOk={save}
       destroyOnHidden
     >
@@ -191,7 +204,7 @@ export function UnitEditModal({ open, unit, onClose }: UnitEditModalProps) {
               onChange={setLocationId}
               options={db.warehouses.map((w) => ({
                 value: w.id,
-                label: w.name,
+                label: warehouseLabel(w),
               }))}
             />
           </Form.Item>
@@ -218,12 +231,29 @@ export function UnitEditModal({ open, unit, onClose }: UnitEditModalProps) {
           />
         </Form.Item>
 
-        <Form.Item label={t("unitEdit.unitPrice", "Unit price")}>
-          <MoneyInput
-            style={{ width: "100%" }}
-            value={buy}
-            onChange={(v) => setBuy(v ?? 0)}
+        <Form.Item label={t("qc.neverServiced", "Never serviced / opened")}>
+          <NeverServicedField
+            value={neverServiced}
+            onChange={setNeverServiced}
           />
+        </Form.Item>
+
+        {/*
+         * Read-only (owner, 2026-11-05): the COGS comes from the unit's
+         * invoice and its service or other fees, never from a box here —
+         * editing it by hand broke the COGS breakdown. Correct the invoice
+         * while it is open, or add a charge on the Service page.
+         */}
+        <Form.Item
+          label={t("unitEdit.cogs", "COGS")}
+          extra={t(
+            "unitEdit.cogsHint",
+            "Comes from the invoice and the service or other fees.",
+          )}
+        >
+          <Typography.Text strong>
+            {unit === null ? fmtNone() : fmtRp(costIndex(db)(unit).total)}
+          </Typography.Text>
         </Form.Item>
       </Form>
     </Modal>

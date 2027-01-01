@@ -45,12 +45,18 @@ import {
   WalletOutlined,
 } from "@ant-design/icons";
 import { PageContainer } from "../../components/PageContainer";
+import { DeleteAction } from "../../components/DeleteAction";
+import { customerInUse } from "../../lib/partyLinks.js";
 import { DataTable } from "../../components/DataTable";
 import { FilterBar } from "../../components/FilterBar";
 import { useLayoutMode } from "../../layouts/useLayoutMode";
 import { PaymentsModal } from "../../components/PaymentsModal";
 import { fmtRp, fmtDate, fmtDateTime, fmtNone } from "../../lib/format.js";
-import { customerLabel, hasContact } from "../../lib/customers.js";
+import {
+  customerLabel,
+  customerWithPhone,
+  hasContact,
+} from "../../lib/customers.js";
 import {
   billAfterReturns,
   customerBalance,
@@ -61,7 +67,7 @@ import {
   type SalePayment,
 } from "../../lib/salePayments.js";
 import { diffPayments } from "../../lib/paymentEdits.js";
-import { isBookClosed } from "../../lib/bookClose.js";
+import { isSaleLocked } from "../../lib/bookClose.js";
 import { TYPE } from "../../theme/tokens";
 import { RP_SYMBOL, moneyFormatter, moneyParser } from "../../components/money";
 import { useDb, mutate, nextId, currentStaffName } from "../../mock/store.js";
@@ -250,7 +256,9 @@ export function CustomersPage() {
               width: 190,
               render: (_, c) => {
                 const b = balanceOf(c);
-                if (b.owed === 0 && b.pending === 0) {
+                // Money in a Shopee or Tokopedia balance is the shop's, not a
+                // debt (2026-11-13), so it is not shown here at all.
+                if (b.owed === 0) {
                   return (
                     <Typography.Text type="secondary">
                       {fmtRp(0)}
@@ -262,20 +270,6 @@ export function CustomersPage() {
                     {b.owed > 0 && (
                       <Typography.Text type="danger" strong>
                         {fmtRp(b.owed)}
-                      </Typography.Text>
-                    )}
-                    {b.pending > 0 && (
-                      <Typography.Text
-                        type="warning"
-                        style={{ fontSize: TYPE.sm }}
-                      >
-                        {t(
-                          "customers.pendingWith",
-                          "{{amount}} at a marketplace",
-                          {
-                            amount: fmtRp(b.pending),
-                          },
-                        )}
                       </Typography.Text>
                     )}
                     {b.nextDueAt && (
@@ -298,7 +292,7 @@ export function CustomersPage() {
               // words over and over; the tooltip and the `aria-label` say more
               // than the text did, because they name the customer.
               title: "",
-              width: 96,
+              width: 136,
               render: (_, c) => (
                 <Flex gap={4} justify="end">
                   <Tooltip title={t("customers.history", "History")}>
@@ -328,6 +322,23 @@ export function CustomersPage() {
                       }}
                     />
                   </Tooltip>
+                  <DeleteAction
+                    size="small"
+                    entityLabel={customerLabel(c)}
+                    blockedReason={
+                      customerInUse(db, c.id)
+                        ? t(
+                            "customers.deleteBlocked",
+                            "This customer has transactions and cannot be deleted.",
+                          )
+                        : undefined
+                    }
+                    onConfirm={async () => {
+                      mutate((d) => {
+                        d.customers = d.customers.filter((x) => x.id !== c.id);
+                      });
+                    }}
+                  />
                 </Flex>
               ),
             },
@@ -420,7 +431,9 @@ export function CustomersPage() {
                   title: t("customers.money", "Money"),
                   render: (_, o) => {
                     const b = orderBalance(o);
-                    if (b.fullySettled) {
+                    // A sale paid into a Shopee or Tokopedia balance is paid
+                    // (2026-11-13): only a debt is anything else.
+                    if (b.fullySettled || b.customerOwes === 0) {
                       return (
                         <Tag color="green">
                           {t("customers.moneySettled", "Settled")}
@@ -434,17 +447,6 @@ export function CustomersPage() {
                             {t("customers.moneyOwed", "Owes {{amount}}", {
                               amount: fmtRp(b.customerOwes),
                             })}
-                          </Tag>
-                        )}
-                        {b.pending > 0 && (
-                          <Tag color="orange">
-                            {t(
-                              "customers.moneyPending",
-                              "{{amount}} at a marketplace",
-                              {
-                                amount: fmtRp(b.pending),
-                              },
-                            )}
                           </Tag>
                         )}
                         {/*
@@ -506,7 +508,7 @@ export function CustomersPage() {
 
       <PaymentsModal
         open={paying !== null}
-        locked={isBookClosed(paying?.ts, db.settings)}
+        locked={isSaleLocked(paying ?? undefined, db)}
         orderId={paying?.id ?? ""}
         code={paying?.code ?? ""}
         total={paying ? billAfterReturns(paying) : 0}
@@ -563,6 +565,39 @@ export function CustomersPage() {
           <Form.Item
             name="phone"
             label={t("customers.phoneNumber", "Phone number")}
+            rules={[
+              {
+                // One number, one customer (owner report 2026-12-01):
+                // PostgreSQL refuses a second record under a number, and
+                // the toast it raised named a column, not the customer. A
+                // number left as it was is not re-judged, so a record saved
+                // before this rule can still have its name corrected.
+                validator: (_, value: string | undefined) => {
+                  const self = editing === "new" ? undefined : editing;
+                  if (
+                    self &&
+                    (value ?? "").trim() === (self.phone ?? "").trim()
+                  )
+                    return Promise.resolve();
+                  const other = customerWithPhone(
+                    db.customers,
+                    value,
+                    self?.id,
+                  );
+                  return other
+                    ? Promise.reject(
+                        new Error(
+                          t(
+                            "customers.phoneTaken",
+                            "This number is already saved as {{name}}.",
+                            { name: customerLabel(other) },
+                          ),
+                        ),
+                      )
+                    : Promise.resolve();
+                },
+              },
+            ]}
           >
             <Input placeholder="+62…" />
           </Form.Item>

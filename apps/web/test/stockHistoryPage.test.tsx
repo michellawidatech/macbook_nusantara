@@ -30,6 +30,9 @@ import { fmtRp } from "../src/lib/format.js";
 import { latestEvents } from "../src/lib/serialTracker.js";
 import type { MockDb, Unit } from "../src/mock/seed.js";
 
+/** The demo shop's floor, as every screen prints a warehouse since 2026-10-08. */
+const SHOP_FLOOR = "01 · Toko Kelapa Gading";
+
 vi.setConfig({ testTimeout: 60_000 });
 
 /** The store, read through the one door it has. */
@@ -178,7 +181,7 @@ describe("a unit the shop has just accepted", () => {
     // The description is on the card AND on the QC row of the timeline, and
     // the warehouse is on the card and on the timeline.
     expect(visible("Mulus, Fullset dus").length).toBeGreaterThan(0);
-    expect(visible("Toko Kelapa Gading").length).toBeGreaterThan(0);
+    expect(visible(SHOP_FLOOR).length).toBeGreaterThan(0);
   });
 });
 
@@ -191,7 +194,7 @@ describe("the unit card", () => {
     await settle();
 
     expect(visible(new RegExp(`${SERIAL} — ${sku.name}`)).length).toBe(1);
-    expect(visible("Toko Kelapa Gading").length).toBeGreaterThan(0);
+    expect(visible(SHOP_FLOOR).length).toBeGreaterThan(0);
     // The rack, which the API-backed page could only ever render as "—".
     expect(visible("Rack 2")).toHaveLength(1);
     // The invoice is on the card and again on the arrival row.
@@ -307,8 +310,7 @@ describe("the timeline's context", () => {
     const lifecycle = screen.getByText("Lifecycle").closest(".ant-card");
     expect(lifecycle).not.toBeNull();
     expect(
-      within(lifecycle as HTMLElement).getAllByText("Toko Kelapa Gading")
-        .length,
+      within(lifecycle as HTMLElement).getAllByText(SHOP_FLOOR).length,
     ).toBeGreaterThan(0);
   });
 });
@@ -456,5 +458,37 @@ describe("a unit's QC photographs (owner ask 2026-09-29)", () => {
     renderPage(null);
     await settle();
     expect(screen.getAllByAltText(`Photo of ${SERIAL}`)).toHaveLength(1);
+  });
+});
+
+/**
+ * Owner ask 2026-11-05: the list shows the COGS / harga modal and the sell
+ * price / harga jual once a unit is in inventory, and neither while in QC.
+ */
+describe("the S/N list's prices", () => {
+  const historyButtons = () =>
+    screen.getAllByRole("button", { name: /^Check history of / });
+
+  it("shows a unit in stock's COGS and sell price", async () => {
+    // On no invoice, so its COGS is its price alone.
+    addUnit(SERIAL, { buy: 9_400_000, price: 12_750_000, poId: null });
+    renderPage(null);
+    await settle();
+    await userEvent.type(screen.getByLabelText(SEARCH), SERIAL);
+    await settle();
+    expect(historyButtons()).toHaveLength(1);
+    expect(screen.getByText(fmtRp(9_400_000))).toBeInTheDocument();
+    expect(screen.getByText(fmtRp(12_750_000))).toBeInTheDocument();
+  });
+
+  it("shows neither while the unit is still in QC", async () => {
+    addUnit(SERIAL, { status: "QC", buy: 9_400_000, price: 12_750_000 });
+    renderPage(null);
+    await settle();
+    await userEvent.type(screen.getByLabelText(SEARCH), SERIAL);
+    await settle();
+    expect(historyButtons()).toHaveLength(1);
+    expect(screen.queryByText(fmtRp(9_400_000))).toBeNull();
+    expect(screen.queryByText(fmtRp(12_750_000))).toBeNull();
   });
 });

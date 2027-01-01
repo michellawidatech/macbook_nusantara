@@ -32,6 +32,7 @@ import {
 import { RESERVATION_STATUSES } from "@nusantara/domain";
 import { currentRequestId } from "@nusantara/logging";
 import { ApiError, unauthenticated } from "../errors.js";
+import { storeOfRequest } from "../auth/middleware.js";
 
 /** A comma-separated multi-select, as it appears in the URL. */
 const csv = z
@@ -135,7 +136,7 @@ export function reservationsRouter(db: PrismaClient): Router {
           throw badRequest("status", "Status reservasi tidak dikenal.");
       }
 
-      const result = await listHolds(db, {
+      const result = await listHolds(db, storeOfRequest(req), {
         q,
         status: status as never,
         customerId,
@@ -155,7 +156,9 @@ export function reservationsRouter(db: PrismaClient): Router {
     try {
       const id = idParam.safeParse(req.params["id"]);
       if (!id.success) throw badRequest("id", "Nomor reservasi tidak valid.");
-      res.json({ reservation: toJson(await getHold(db, id.data)) });
+      res.json({
+        reservation: toJson(await getHold(db, storeOfRequest(req), id.data)),
+      });
     } catch (err) {
       next(err);
     }
@@ -187,6 +190,7 @@ export function reservationsRouter(db: PrismaClient): Router {
       const hold = await db.$transaction(
         (tx) =>
           createHold(tx, {
+            store: storeOfRequest(req),
             serials: rest.serials,
             scheduledFor: rest.scheduledFor ?? null,
             note: rest.note ?? null,
@@ -205,7 +209,9 @@ export function reservationsRouter(db: PrismaClient): Router {
         TXN_TIMEOUTS,
       );
 
-      res.status(201).json({ reservation: toJson(await getHold(db, hold.id)) });
+      res.status(201).json({
+        reservation: toJson(await getHold(db, storeOfRequest(req), hold.id)),
+      });
     } catch (err) {
       next(err);
     }
@@ -225,6 +231,7 @@ export function reservationsRouter(db: PrismaClient): Router {
       await db.$transaction(
         (tx) =>
           releaseHold(tx, {
+            store: storeOfRequest(req),
             target: { reservationId: id.data },
             serials: parsed.data.serials,
             staffId: staff.id,
@@ -234,7 +241,9 @@ export function reservationsRouter(db: PrismaClient): Router {
         TXN_TIMEOUTS,
       );
 
-      res.json({ reservation: toJson(await getHold(db, id.data)) });
+      res.json({
+        reservation: toJson(await getHold(db, storeOfRequest(req), id.data)),
+      });
     } catch (err) {
       next(err);
     }
@@ -254,6 +263,7 @@ export function reservationsRouter(db: PrismaClient): Router {
       await db.$transaction(
         (tx) =>
           releaseHold(tx, {
+            store: storeOfRequest(req),
             target: { reservationId: id.data },
             staffId: staff.id,
             requestId: currentRequestId() ?? null,
@@ -262,7 +272,9 @@ export function reservationsRouter(db: PrismaClient): Router {
         TXN_TIMEOUTS,
       );
 
-      res.json({ reservation: toJson(await getHold(db, id.data)) });
+      res.json({
+        reservation: toJson(await getHold(db, storeOfRequest(req), id.data)),
+      });
     } catch (err) {
       next(err);
     }

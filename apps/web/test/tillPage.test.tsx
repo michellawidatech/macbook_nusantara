@@ -11,7 +11,14 @@
  * answers, 2026-08-27).
  */
 import { App as AntdApp } from "antd";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,8 +89,25 @@ async function chooseOption(control: HTMLElement, option: string) {
   fireEvent.click(item);
 }
 
-/** The variant this file stocks, as the trade-in's product list names it. */
-const TILL_PRODUCT = "Till Test Air 8GB / 256GB";
+/**
+ * The variant this file stocks, as the trade-in's product list names it: by
+ * its shop code, the way Inbound picks a product (owner ask 2026-10-08).
+ */
+const TILL_PRODUCT = "TILL-1";
+
+/** A customer with a number, for sales that are about something else. */
+const BUYER = { id: "c-till-buyer", name: "Till Buyer", phone: "+62812000111" };
+
+/**
+ * Name the buyer, if the sale names nobody yet: every sale outside the
+ * marketplaces carries a phone number.
+ */
+async function pickBuyer() {
+  const card = document.getElementById("till-customer");
+  if (!card || !within(card).queryByText(/^(Not recorded|Needed — )/)) return;
+  const box = within(card).getByRole("combobox");
+  await chooseOption(box, `${BUYER.name} · ${BUYER.phone}`);
+}
 
 beforeEach(() => {
   /*
@@ -147,6 +171,9 @@ beforeEach(() => {
       });
     }
     d.orders = [];
+    if (!d.customers.some((c) => c.id === BUYER.id)) {
+      d.customers.push({ ...BUYER, createdAt: new Date().toISOString() });
+    }
     // Counted products live on the stock ledger (2026-09-19); an empty one
     // keeps the catalogue to the one variant this file makes.
     d.stockMoves = [];
@@ -196,6 +223,20 @@ async function openCatalogue() {
   if (add) await userEvent.click(add);
 }
 
+/** The catalogue row of Till Test Air in one grade. */
+function tillAirRow(grade: string): RegExp {
+  return new RegExp(`Choose a Till Test Air.*grade ${grade}$`);
+}
+
+/** Make the B unit an A too, so the A row has a real choice. */
+function bothGradeA() {
+  act(() => {
+    mutate((d) => {
+      d.units.find((u) => u.serial === "TILLBBB00002")!.grade = "A";
+    });
+  });
+}
+
 /**
  * Put the shop's only variant in the basket, through the chooser when there
  * is one.
@@ -209,8 +250,11 @@ async function openCatalogue() {
  */
 async function pickFirstMachine(serial = "TILLAAA00001") {
   await openCatalogue();
+  // A row is a variant in ONE grade (owner ask 2026-10-08), so the unit is
+  // found on its own grade's row.
+  const grade = snapshot().units.find((u) => u.serial === serial)?.grade;
   await userEvent.click(
-    screen.getByRole("button", { name: /Choose a Till Test Air/ }),
+    screen.getByRole("button", { name: tillAirRow(grade ?? "") }),
   );
   // By the button's own `aria-label`, which names the machine — walking the
   // DOM for the row would be a test that breaks on a layout change rather
@@ -275,11 +319,27 @@ describe("selling a counted product", () => {
 });
 
 describe("picking a machine", () => {
-  it("lists variants with a count, not one row per serial", async () => {
+  it("lists one row per variant and grade, with a count (owner ask 2026-10-08)", async () => {
     renderTill();
     await openCatalogue();
-    // Two machines, one row. The rebuild's whole premise: a customer points at
-    // a model, and forty rows of C02XY… is not an answer to that.
+    // An A and a B are two rows — "per row is per unit with same grade and
+    // same spec" — best grade first.
+    const rows = screen.getAllByRole("button", {
+      name: /Choose a Till Test Air/,
+    });
+    expect(rows.map((r) => r.getAttribute("aria-label"))).toEqual([
+      "Choose a Till Test Air 8GB / 256GB, grade A",
+      "Choose a Till Test Air 8GB / 256GB, grade B",
+    ]);
+    expect(screen.getAllByText("1 left")).toHaveLength(2);
+  });
+
+  it("lists units of one grade on one row, not one row per serial", async () => {
+    bothGradeA();
+    renderTill();
+    await openCatalogue();
+    // The rebuild's whole premise: a customer points at a model, and forty
+    // rows of C02XY… is not an answer to that.
     expect(
       screen.getAllByRole("button", { name: /Choose a Till Test Air/ }),
     ).toHaveLength(1);
@@ -306,19 +366,47 @@ describe("picking a machine", () => {
   });
 
   it("asks which one when there is a choice, and says what tells them apart", async () => {
+    bothGradeA();
     renderTill();
     await openCatalogue();
     await userEvent.click(
-      screen.getByRole("button", { name: /Choose a Till Test Air/ }),
+      screen.getByRole("button", { name: tillAirRow("A") }),
     );
 
-    // The owner's answer of 2026-08-27. Both machines are offered, and the
-    // grade is why you would choose between them.
+    // The owner's answer of 2026-08-27. Both machines are offered, each with
+    // the QC note that is why you would choose between them.
     const d = await dialog();
     expect(d.getByText("TILLAAA00001")).toBeTruthy();
     expect(d.getByText("TILLBBB00002")).toBeTruthy();
     expect(d.getByLabelText("Pick TILLAAA00001")).toBeTruthy();
     expect(d.getByLabelText("Pick TILLBBB00002")).toBeTruthy();
+  });
+
+  it("narrows the chooser by serial, and Enter takes the one left (owner ask 2026-10-08)", async () => {
+    bothGradeA();
+    renderTill();
+    await openCatalogue();
+    await userEvent.click(
+      screen.getByRole("button", { name: tillAirRow("A") }),
+    );
+    const d = await dialog();
+    const search = d.getByRole("searchbox", { name: "Search the serial" });
+    // The caret is in it, so the serial can be typed straight away.
+    await waitFor(() => expect(search).toHaveFocus());
+
+    await userEvent.type(search, "bbb");
+    expect(d.queryByLabelText("Pick TILLAAA00001")).toBeNull();
+    expect(d.getByLabelText("Pick TILLBBB00002")).toBeTruthy();
+
+    await userEvent.type(search, "{Enter}");
+    // On the sale, and the box is empty for the next one.
+    expect(search).toHaveValue("");
+    expect(d.getByText("1 on this sale: TILLBBB00002")).toBeTruthy();
+    expect(d.getByLabelText("Pick TILLAAA00001")).toBeTruthy();
+    expect(d.queryByLabelText("Pick TILLBBB00002")).toBeNull();
+
+    await userEvent.type(search, "zzz");
+    expect(d.getByText("No unit here has a serial like that.")).toBeTruthy();
   });
 
   it("puts a unit in the basket the moment its serial is typed (owner ask 2026-09-21)", async () => {
@@ -351,6 +439,7 @@ describe("picking a machine", () => {
   });
 
   it("counts the picked machine off the row without hiding it", async () => {
+    bothGradeA();
     renderTill();
     await pickFirstMachine();
 
@@ -389,6 +478,7 @@ async function goToPayment() {
 async function payAndFinish() {
   const cont = screen.queryByRole("button", { name: /^Continue$/ });
   if (cont) await userEvent.click(cont);
+  await pickBuyer();
   await userEvent.click(screen.getByRole("button", { name: /^Pay & finish$/ }));
   // The dialog holding the confirmation, not merely the last one mounted: the
   // catalogue's chooser stays in the DOM behind it on the phone layout, which
@@ -403,19 +493,32 @@ async function payAndFinish() {
 }
 
 describe("a walk-in paying cash", () => {
-  it("is recorded without answering anything about the people", async () => {
+  it("is refused off the marketplaces until it names a phone number", async () => {
+    renderTill();
+    await pickFirstMachine();
+    await goToPayment();
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Pay & finish$/ }),
+    );
+    expect(
+      await screen.findAllByText(/Add the customer's phone number/),
+    ).not.toHaveLength(0);
+    expect(screen.getByText("Needed — phone number")).toBeInTheDocument();
+    expect(snapshot().orders).toHaveLength(0);
+  });
+
+  it("asks nothing more than who, by number", async () => {
     renderTill();
     await pickFirstMachine();
 
-    // Nothing about the people is answered, and nothing is going to be — but
-    // step two is now walked through rather than skipped, because that is
-    // where the channel and the payment method are.
+    // Only the buyer is named; step two is walked through rather than skipped,
+    // because that is where the channel and the payment method are.
     await payAndFinish();
 
     const db = snapshot();
     expect(db.orders).toHaveLength(1);
     expect(db.orders[0]!.serials).toEqual(["TILLAAA00001"]);
-    expect(db.orders[0]!.customerId).toBeNull();
+    expect(db.orders[0]!.customerId).toBe(BUYER.id);
     // The salesperson stopped being required on 2026-08-27. An empty one is an
     // honest record of a sale nobody claimed; a blocking dialog on a queue got
     // whichever name was first in the list, which is worse because it looks
@@ -553,7 +656,7 @@ describe("paying a bill in more than one way", () => {
       screen.getByRole("button", { name: /^Pay & finish$/ }),
     );
     expect(
-      await screen.findAllByText(/add the customer's name or phone number/),
+      await screen.findAllByText(/Add the customer's phone number/),
     ).not.toHaveLength(0);
     expect(snapshot().orders).toHaveLength(0);
 
@@ -577,6 +680,105 @@ describe("paying a bill in more than one way", () => {
     expect(order.settled).toBe(false);
     const debtor = db.customers.find((c) => c.id === order.customerId);
     expect(debtor).toMatchObject({ name: "", phone: "+62811000999" });
+  });
+
+  it("takes the missing phone of a name-only customer at the counter, and finishes", async () => {
+    mutate((d) => {
+      d.customers = d.customers.filter((c) => c.id !== "c-nameonly");
+      d.customers.push({
+        id: "c-nameonly",
+        name: "Nama Saja",
+        phone: "",
+        createdAt: new Date().toISOString(),
+      });
+    });
+    renderTill();
+    await pickFirstMachine();
+    await goToPayment();
+    const card = within(document.getElementById("till-customer")!);
+    await chooseOption(card.getByRole("combobox"), "Nama Saja");
+    const box = card.getByLabelText("Their phone number");
+    const saveNumber = card.getByRole("button", { name: "Save number" });
+    const phoneOf = () =>
+      snapshot().customers.find((c) => c.id === "c-nameonly")!.phone;
+
+    await userEvent.type(box, "0812");
+    await userEvent.click(saveNumber);
+    expect(card.getByText(/at least 9 digits/)).toBeInTheDocument();
+    expect(phoneOf()).toBe("");
+
+    // Somebody else's number, typed the other way: refused, and named.
+    await userEvent.clear(box);
+    await userEvent.type(box, "0812-000-111");
+    await userEvent.click(saveNumber);
+    expect(
+      card.getByText("This number is already saved as Till Buyer."),
+    ).toBeInTheDocument();
+    expect(phoneOf()).toBe("");
+
+    await userEvent.clear(box);
+    await userEvent.type(box, "0813-9999-0001");
+    await userEvent.click(saveNumber);
+    expect(phoneOf()).toBe("0813-9999-0001");
+    expect(card.queryByLabelText("Their phone number")).toBeNull();
+
+    await payAndFinish();
+    expect(snapshot().orders[0]!.customerId).toBe("c-nameonly");
+  });
+
+  it("picks the customer a number is already saved under instead of filing a second one (owner report 2026-12-01)", async () => {
+    // PostgreSQL holds one customer per number. A second record was refused
+    // on the server, and the sale naming it was refused after it.
+    mutate((d) => {
+      d.customers.push({
+        id: "c-ardi",
+        name: "Ardi",
+        phone: "+6285272344555",
+        createdAt: new Date().toISOString(),
+      });
+    });
+    const before = snapshot().customers.length;
+    renderTill();
+    await pickFirstMachine();
+    await goToPayment();
+
+    await userEvent.click(screen.getByRole("button", { name: /Add customer/ }));
+    const d = await dialog();
+    await userEvent.type(d.getByLabelText("Name"), "ARDI");
+    // Typed at the counter the Indonesian way; saved by the chatbot as +62.
+    await userEvent.type(d.getByLabelText("Phone number"), "0852-7234-4555");
+    await userEvent.click(d.getByRole("button", { name: /^OK$/ }));
+    expect(
+      await screen.findByText(/already saved as Ardi — picked them/),
+    ).toBeInTheDocument();
+    expect(snapshot().customers).toHaveLength(before);
+
+    await payAndFinish();
+    expect(snapshot().orders[0]!.customerId).toBe("c-ardi");
+  });
+
+  it("lets go of a customer that is no longer in the store, so the sale is not refused with it", async () => {
+    renderTill();
+    await pickFirstMachine();
+    await goToPayment();
+
+    await userEvent.click(screen.getByRole("button", { name: /Add customer/ }));
+    const d = await dialog();
+    await userEvent.type(d.getByLabelText("Name"), "Angel");
+    await userEvent.click(d.getByRole("button", { name: /^OK$/ }));
+    await screen.findByText(/Angel added\./);
+    const id = snapshot().customers.find((c) => c.name === "Angel")!.id;
+
+    // What the store does when the server refuses the insert: takes it back.
+    await act(async () => {
+      mutate((db) => {
+        db.customers = db.customers.filter((c) => c.id !== id);
+      });
+    });
+
+    await payAndFinish();
+    // Gone from the sale, so the till asked again and got the buyer.
+    expect(snapshot().orders[0]!.customerId).toBe(BUYER.id);
   });
 
   it("will not record a marketplace part without its own order number", async () => {
@@ -721,42 +923,212 @@ describe("taking a machine in part-exchange", () => {
   const TRADED_BARCODE = "SC02TRADE001";
   const TRADED = "C02TRADE001";
 
-  it("credits the bill and books the machine into QC", async () => {
+  type Dialog = Awaited<ReturnType<typeof dialog>>;
+
+  /** One phrase into the description's tag box, as a person adds it. */
+  async function describeUnit(d: Dialog, phrase: string) {
+    await userEvent.type(d.getByLabelText(/Description/), `${phrase}{enter}`);
+  }
+
+  /**
+   * The dialog's QC, as the bench fills it (owner ask 2026-10-31: the same
+   * questions Inbound's unit popup asks). The product is the caller's.
+   */
+  async function fillTradeIn(
+    d: Dialog,
+    f: {
+      serial?: string;
+      price: string;
+      grade?: string;
+      description?: string;
+      sell?: string;
+    },
+  ) {
+    await chooseOption(d.getByLabelText("Grade"), f.grade ?? "New");
+    if (f.serial !== undefined)
+      await userEvent.type(d.getByLabelText(/Serial/), f.serial);
+    if (f.description !== undefined) await describeUnit(d, f.description);
+    await userEvent.click(d.getByLabelText(/Price/));
+    await userEvent.paste(f.price);
+    if (f.sell !== undefined) {
+      await userEvent.click(d.getByLabelText("Sell price"));
+      await userEvent.paste(f.sell);
+    }
+  }
+
+  async function openTradeIn() {
+    await userEvent.click(screen.getByRole("button", { name: /Trade-in/ }));
+    return dialog();
+  }
+
+  it("credits the bill and puts the unit on the shelf — QC taken in the dialog", async () => {
     renderTill();
     await pickFirstMachine();
 
     await goToPayment();
-    await userEvent.click(screen.getByRole("button", { name: /Trade-in/ }));
-    const d = await dialog();
+    const d = await openTradeIn();
     await chooseOption(d.getByLabelText(/^Product/), TILL_PRODUCT);
-    await userEvent.type(d.getByLabelText(/Description/), "Air 2017");
-    await userEvent.type(d.getByLabelText(/Serial/), TRADED_BARCODE);
-    await userEvent.click(d.getByLabelText(/Price/));
-    await userEvent.paste("2000000");
-    // New, so no grading checklist is owed — `lib/condition.ts` is explicit
-    // that there is nothing to inspect in a sealed box, and the dialog draws
-    // no star on the grade for one.
-    // antd's Segmented puts `pointer-events: none` on the radio itself and
-    // takes the click on the label wrapping it.
-    await userEvent.click(d.getByText("New"));
+    await fillTradeIn(d, {
+      serial: TRADED_BARCODE,
+      price: "2000000",
+      sell: "3500000",
+    });
     await userEvent.click(d.getByRole("button", { name: "Add it" }));
 
     await payAndFinish();
 
     const db = snapshot();
     const order = db.orders[0]!;
-    expect(order.total).toBe(8_000_000);
+    // Recorded gross (2026-10-31): the sale is its whole bill, the trade-in
+    // paid 2jt of it and the customer the other 8jt.
+    expect(order.total).toBe(10_000_000);
+    expect(order.tradeInGross).toBe(true);
+    expect(order.settled).toBe(true);
+    expect(
+      order.payments!.map((p) => [p.method, p.amount, p.inBalance]),
+    ).toEqual([
+      ["TUKAR_TAMBAH", 2_000_000, false],
+      ["TUNAI", 8_000_000, undefined],
+    ]);
     expect(order.tradeIns).toHaveLength(1);
+    // The QC is the unit's, not the order's: the TradeIn row has no column.
+    expect(order.tradeIns![0]).not.toHaveProperty("qc");
 
-    // The shop has BOUGHT the machine, so it enters exactly as a machine off a
-    // purchase order does — at QC, with the price as its cost, and an arrival
-    // on its timeline.
+    // Bought, and QC'd at the till: on the shelf at once, with the price as
+    // its cost and what it asks, never in Waiting for QC (owner ask
+    // 2026-10-31: "they will only do 1 QC").
     const taken = db.units.find((u) => u.serial === TRADED)!;
-    expect(taken.status).toBe("QC");
+    expect(taken.status).toBe("TERSEDIA");
     expect(taken.buy).toBe(2_000_000);
+    expect(taken.price).toBe(3_500_000);
+    expect(taken.grade).toBe("NEW");
     expect(
       db.events.filter((e) => e.serial === TRADED).map((e) => e.type),
-    ).toEqual(["DITERIMA"]);
+    ).toEqual(["DITERIMA", "QC_SELESAI"]);
+  });
+
+  it("asks a second-hand unit for its description, as Inbound does", async () => {
+    renderTill();
+    await pickFirstMachine();
+    await goToPayment();
+    const d = await openTradeIn();
+    await chooseOption(d.getByLabelText(/^Product/), TILL_PRODUCT);
+    await fillTradeIn(d, {
+      serial: "STRADEIN0002",
+      price: "2000000",
+      grade: "B",
+    });
+    await userEvent.click(d.getByRole("button", { name: "Add it" }));
+    expect(
+      await d.findByText(/Describe the unit — its marks and its age/),
+    ).toBeInTheDocument();
+
+    await describeUnit(d, "Lecet pemakaian");
+    await userEvent.click(d.getByRole("button", { name: "Add it" }));
+    await payAndFinish();
+
+    const taken = snapshot().units.find((u) => u.serial === "STRADEIN0002")!;
+    expect(taken.skuId).toBe(SKU);
+    expect(taken.grade).toBe("B");
+    expect(taken.description).toBe("Lecet pemakaian");
+    expect(taken.status).toBe("TERSEDIA");
+  });
+
+  it("buys a trade-in worth more than the bill, and pays the customer the rest", async () => {
+    // Owner ask 2026-10-31: the sale is income at its full bill, the trade-in
+    // a purchase, and the difference leaves the drawer.
+    renderTill();
+    await pickFirstMachine();
+
+    await goToPayment();
+    const d = await openTradeIn();
+    await chooseOption(d.getByLabelText(/^Product/), TILL_PRODUCT);
+    await fillTradeIn(d, { serial: "SC02TRADE002", price: "27000000" });
+    await userEvent.click(d.getByRole("button", { name: "Add it" }));
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Pay the customer by Transfer",
+      }),
+    );
+    await userEvent.type(
+      screen.getByLabelText("Paid to"),
+      "BCA 0671705342 · Abdul Basid",
+    );
+    await userEvent.type(
+      screen.getByLabelText("Transfer reference"),
+      "TRF-778812",
+    );
+
+    await payAndFinish();
+
+    const db = snapshot();
+    const order = db.orders[0]!;
+    // The whole bill is income, paid by the trade-in…
+    expect(order.total).toBe(10_000_000);
+    expect(order.settled).toBe(true);
+    expect(order.payments!.map((p) => [p.method, p.amount, p.state])).toEqual([
+      ["TUKAR_TAMBAH", 10_000_000, "SETTLED"],
+    ]);
+    // …and the 17jt handed back is a real expense, with where it went.
+    expect(
+      db.expenses
+        .filter((e) => e.orderId === order.id)
+        .map((e) => [e.kind, e.amount, e.method, e.note, e.ref]),
+    ).toEqual([
+      [
+        "TUKAR_TAMBAH",
+        17_000_000,
+        "TRANSFER",
+        "BCA 0671705342 · Abdul Basid",
+        "TRF-778812",
+      ],
+    ]);
+    expect(snapshot().units.find((u) => u.serial === "C02TRADE002")!.buy).toBe(
+      27_000_000,
+    );
+  });
+
+  it("corrects a trade-in already on the sale, in place", async () => {
+    // Owner ask 2026-10-02: a trade-in could only be deleted and typed again.
+    // Its own serial: the test above already stocked TRADED.
+    const barcode = "SC02TRADE009";
+    const filed = "C02TRADE009";
+    renderTill();
+    await pickFirstMachine();
+
+    await goToPayment();
+    let d = await openTradeIn();
+    await chooseOption(d.getByLabelText(/^Product/), TILL_PRODUCT);
+    await fillTradeIn(d, {
+      serial: barcode,
+      price: "2000000",
+      description: "Fullset",
+    });
+    await userEvent.click(d.getByRole("button", { name: "Add it" }));
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /^Edit trade-in / }),
+    );
+    d = await dialog();
+    // It opens on what it said.
+    expect(d.getByText("Fullset")).toBeInTheDocument();
+    const price = d.getByLabelText(/Price/);
+    await userEvent.clear(price);
+    await userEvent.click(price);
+    await userEvent.paste("1500000");
+    await userEvent.click(d.getByRole("button", { name: "Save" }));
+
+    await payAndFinish();
+
+    const order = snapshot().orders[0]!;
+    // Replaced, not added beside the old one.
+    expect(order.tradeIns).toHaveLength(1);
+    expect(order.tradeIns![0]!.value).toBe(1_500_000);
+    expect(order.total).toBe(10_000_000);
+    const taken = snapshot().units.find((u) => u.serial === filed)!;
+    expect(taken.buy).toBe(1_500_000);
+    expect(taken.description).toBe("Fullset");
   });
 
   it("will not take a trade-in whose serial is not a real barcode", async () => {
@@ -767,19 +1139,12 @@ describe("taking a machine in part-exchange", () => {
     await pickFirstMachine();
 
     await goToPayment();
-    await userEvent.click(screen.getByRole("button", { name: /Trade-in/ }));
-    const d = await dialog();
+    const d = await openTradeIn();
     await chooseOption(d.getByLabelText(/^Product/), TILL_PRODUCT);
-    await userEvent.type(d.getByLabelText(/Description/), "Air 2017");
     // Fourteen characters: too long for the app to put a marker in front of
     // (10–12 is a bare serial), and carrying none of its own. Neither form,
     // so nothing rescues it.
-    await userEvent.type(d.getByLabelText(/Serial/), "TRADEIN0000123");
-    await userEvent.click(d.getByLabelText(/Price/));
-    await userEvent.paste("2000000");
-    // antd's Segmented puts `pointer-events: none` on the radio itself and
-    // takes the click on the label wrapping it.
-    await userEvent.click(d.getByText("New"));
+    await fillTradeIn(d, { serial: "TRADEIN0000123", price: "2000000" });
     await userEvent.click(d.getByRole("button", { name: "Add it" }));
 
     // Refused, and the dialog stays open with the reason on it.
@@ -805,17 +1170,11 @@ describe("taking a machine in part-exchange", () => {
     await pickFirstMachine();
 
     await goToPayment();
-    await userEvent.click(screen.getByRole("button", { name: /Trade-in/ }));
-    const d = await dialog();
+    const d = await openTradeIn();
     await chooseOption(d.getByLabelText(/^Product/), TILL_PRODUCT);
-    await userEvent.type(d.getByLabelText(/Description/), "Air 2017");
-    await userEvent.type(d.getByLabelText(/Serial/), "c02dqxfpxwck");
-    await userEvent.click(d.getByLabelText(/Price/));
-    await userEvent.paste("2000000");
-    await userEvent.click(d.getByText("New"));
+    await fillTradeIn(d, { serial: "c02dqxfpxwck", price: "2000000" });
     await userEvent.click(d.getByRole("button", { name: "Add it" }));
 
-    // The machine is minted with the sale, exactly as the test above shows.
     await payAndFinish();
 
     // Filed as it is on the case, upper-cased on the way.
@@ -828,15 +1187,13 @@ describe("taking a machine in part-exchange", () => {
   });
 
   /*
-   * Owner revision 2026-09-19: "Trade-Ins", one star, nothing drawn for a
-   * sealed machine, no price cards — and no field waits for another.
+   * Owner revision 2026-09-19: "Trade-Ins", one star, no price cards.
    */
   it("is titled Trade-Ins and adds no star of its own", async () => {
     renderTill();
     await pickFirstMachine();
     await goToPayment();
-    await userEvent.click(screen.getByRole("button", { name: /Trade-in/ }));
-    const d = await dialog();
+    const d = await openTradeIn();
 
     expect(d.getByText("Trade-Ins")).toBeInTheDocument();
     // The star is the app-wide required mark's (theme/requiredMark.tsx — not
@@ -847,46 +1204,6 @@ describe("taking a machine in part-exchange", () => {
     );
     expect(d.queryByText(/We list it at/)).toBeNull();
     expect(d.queryByText(/We have paid/)).toBeNull();
-  });
-
-  it("draws nothing to grade on a new machine", async () => {
-    renderTill();
-    await pickFirstMachine();
-    await goToPayment();
-    await userEvent.click(screen.getByRole("button", { name: /Trade-in/ }));
-    const d = await dialog();
-
-    expect(d.getByLabelText("Grade")).toBeInTheDocument();
-    await userEvent.click(d.getByText("New"));
-    expect(d.queryByLabelText("Grade")).toBeNull();
-  });
-
-  it("grades a unit before its product is found", async () => {
-    // The category is its own box, and the product can be found afterwards.
-    renderTill();
-    await pickFirstMachine();
-    await goToPayment();
-    await userEvent.click(screen.getByRole("button", { name: /Trade-in/ }));
-    const d = await dialog();
-
-    const category = snapshot().models.find(
-      (m) => m.id === snapshot().skus.find((s) => s.id === SKU)!.modelId,
-    )!.category;
-    await chooseOption(d.getByLabelText(/^Category/), category);
-    await chooseOption(d.getByLabelText("Grade"), "B");
-
-    // …and the product last, which keeps the category it agrees with.
-    await chooseOption(d.getByLabelText(/^Product/), TILL_PRODUCT);
-    await userEvent.type(d.getByLabelText(/Description/), "Air 2017");
-    await userEvent.type(d.getByLabelText(/Serial/), "STRADEIN0002");
-    await userEvent.click(d.getByLabelText(/Price/));
-    await userEvent.paste("2000000");
-    await userEvent.click(d.getByRole("button", { name: "Add it" }));
-    await payAndFinish();
-
-    const taken = snapshot().units.find((u) => u.serial === "STRADEIN0002")!;
-    expect(taken.skuId).toBe(SKU);
-    expect(taken.grade).toBe("B");
   });
 
   it("takes an accessory in without a serial, as a quantity", async () => {
@@ -901,18 +1218,11 @@ describe("taking a machine in part-exchange", () => {
     renderTill();
     await pickFirstMachine();
     await goToPayment();
-    await userEvent.click(screen.getByRole("button", { name: /Trade-in/ }));
-    const d = await dialog();
-    await chooseOption(
-      d.getByLabelText(/^Product/),
-      `${sleeve.name} ${sleeve.variantLabel}`,
-    );
+    const d = await openTradeIn();
+    await chooseOption(d.getByLabelText(/^Product/), sleeve.code);
     // No box for a number nobody reads off an accessory.
     await vi.waitFor(() => expect(d.queryByLabelText(/Serial/)).toBeNull());
-    await userEvent.type(d.getByLabelText(/Description/), "Sleeve bekas");
-    await userEvent.click(d.getByLabelText(/Price/));
-    await userEvent.paste("100000");
-    await userEvent.click(d.getByText("New"));
+    await fillTradeIn(d, { price: "100000" });
     await userEvent.click(d.getByRole("button", { name: "Add it" }));
     await payAndFinish();
 
@@ -933,14 +1243,9 @@ describe("taking a machine in part-exchange", () => {
     renderTill();
     await pickFirstMachine();
     await goToPayment();
-    await userEvent.click(screen.getByRole("button", { name: /Trade-in/ }));
-    const d = await dialog();
+    const d = await openTradeIn();
 
-    await userEvent.type(d.getByLabelText(/Description/), "Air 2017");
-    await userEvent.type(d.getByLabelText(/Serial/), "STRADEIN0003");
-    await userEvent.click(d.getByLabelText(/Price/));
-    await userEvent.paste("2000000");
-    await userEvent.click(d.getByText("New"));
+    await fillTradeIn(d, { serial: "STRADEIN0003", price: "2000000" });
     await userEvent.click(d.getByRole("button", { name: "Add it" }));
 
     expect(await d.findByText(/Pick the product/)).toBeInTheDocument();
@@ -1015,10 +1320,11 @@ describe("the price a machine actually goes out at", () => {
 
 describe("buying two of the same variant", () => {
   it("leaves the chooser open until every machine is taken", async () => {
+    bothGradeA();
     renderTill();
     await openCatalogue();
     await userEvent.click(
-      screen.getByRole("button", { name: /Choose a Till Test Air/ }),
+      screen.getByRole("button", { name: tillAirRow("A") }),
     );
 
     // First of two. The dialog stays: the owner's ask is that a customer
@@ -1068,16 +1374,14 @@ describe("phone and desktop", () => {
     // clickable by clicking it through `pickFirstMachine`.
     await openCatalogue();
     expect(
-      screen.getByRole("button", { name: /Choose a Till Test Air/ }),
+      screen.getByRole("button", { name: tillAirRow("A") }),
     ).toBeInTheDocument();
   });
 
   it("puts it in a column on a desktop, with no Add product button", () => {
     useDesktopViewport();
     renderTill();
-    expect(
-      screen.getByRole("button", { name: /Choose a Till Test Air/ }),
-    ).toBeVisible();
+    expect(screen.getByRole("button", { name: tillAirRow("A") })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Add product/ })).toBeNull();
   });
 
@@ -1170,6 +1474,7 @@ describe("a machine's share of its invoice's shipping and tax", () => {
     await userEvent.tripleClick(price);
     await userEvent.paste("8100000");
     await userEvent.click(screen.getByRole("button", { name: /^Continue$/ }));
+    await pickBuyer();
     await userEvent.click(
       screen.getByRole("button", { name: /^Pay & finish$/ }),
     );
@@ -1183,5 +1488,185 @@ describe("a machine's share of its invoice's shipping and tax", () => {
     expect(
       d.getByText("1 line(s) priced below what the shop paid."),
     ).toBeTruthy();
+  });
+});
+
+describe("a visit the bot booked (2026-10-27)", () => {
+  const VISIT = "rsv-till-visit";
+  it("is offered among the reservations and loads only the customer", async () => {
+    mutate((d) => {
+      d.reservations = d.reservations.filter((r) => r.id !== VISIT);
+      d.reservations.push({
+        id: VISIT,
+        code: "RV-2026/10-000991",
+        customerId: d.customers[0]!.id,
+        when: "2026-10-31T07:00:00.000Z",
+        note: "",
+        items: [],
+        status: "ACTIVE",
+      });
+    });
+    try {
+      renderTill();
+      const before = screen.getAllByRole("button", {
+        name: /Reservations \(\d+\)/,
+      })[0]!;
+      await userEvent.click(before);
+      const picker = await dialog();
+      const row = (await picker.findByText("Visit")).closest(
+        "tr",
+      ) as HTMLElement;
+      await userEvent.click(
+        within(row).getByRole("button", { name: "Use this" }),
+      );
+      expect(
+        await screen.findByText(/from the visit RV-2026\/10-000991/),
+      ).toBeInTheDocument();
+      // No unit came with it: nothing was held.
+      expect(screen.queryByText(/Loaded \d+ unit/)).toBeNull();
+    } finally {
+      mutate((d) => {
+        d.reservations = d.reservations.filter((r) => r.id !== VISIT);
+      });
+    }
+  });
+});
+
+describe("holds and DPs at the till (2026-10-27)", () => {
+  const RV = "rsv-till-dp";
+  const RV_CODE = "RV-2026/10-000992";
+  const clean = () =>
+    mutate((d) => {
+      d.reservations = d.reservations.filter((r) => r.id !== RV);
+      d.events = d.events.filter((e) => e.refCode !== RV_CODE);
+    });
+
+  /** The confirmation dialog, by the button that records. */
+  async function confirmDialog(name: RegExp) {
+    const dialogs = await screen.findAllByRole("dialog");
+    return within(
+      dialogs.find((d) => within(d).queryByRole("button", { name }))!,
+    );
+  }
+
+  it("takes the DP toward the bill, asks only for the rest, and puts the SAME payment on the sale", async () => {
+    mutate((d) => {
+      const u = d.units.find((x) => x.serial === "TILLAAA00001")!;
+      u.status = "DIRESERVASI";
+      d.events.push({
+        id: "till-dp-ev",
+        serial: u.serial,
+        seq: 1,
+        type: "DIRESERVASI",
+        at: "2026-10-27T03:00:00.000Z",
+        fromStatus: "TERSEDIA",
+        toStatus: "DIRESERVASI",
+        locationId: u.locationId,
+        refCode: RV_CODE,
+        staff: "Michella",
+      });
+      d.reservations = d.reservations.filter((r) => r.id !== RV);
+      d.reservations.push({
+        id: RV,
+        code: RV_CODE,
+        customerId: d.customers[0]!.id,
+        when: "2026-10-30T07:00:00.000Z",
+        note: "",
+        items: [{ id: "rvi-till-dp", serial: u.serial }],
+        status: "ACTIVE",
+        heldUntil: "2099-11-03T03:00:00.000Z",
+        dp: {
+          id: "pay-till-dp",
+          method: "TRANSFER",
+          amount: 500_000,
+          at: "2026-10-27T03:00:00.000Z",
+        },
+      });
+    });
+    try {
+      renderTill();
+      await userEvent.click(
+        screen.getAllByRole("button", { name: /Reservations \(\d+\)/ })[0]!,
+      );
+      const picker = await dialog();
+      const row = (await picker.findByText("Rp 500.000 paid")).closest(
+        "tr",
+      ) as HTMLElement;
+      await userEvent.click(
+        within(row).getByRole("button", { name: "Use this" }),
+      );
+      expect(
+        await screen.findByText(`DP already paid (${RV_CODE})`),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Rp 9.500.000")).toBeInTheDocument();
+
+      await payAndFinish();
+      const order = snapshot().orders[0]!;
+      expect(order.total).toBe(10_000_000);
+      expect(order.settled).toBe(true);
+      // The DP first, as the reservation's own row; only the rest collected.
+      expect(
+        order.payments!.map((p) => [p.id, p.method, p.amount, p.reservationId]),
+      ).toEqual([
+        ["pay-till-dp", "TRANSFER", 500_000, RV],
+        [expect.any(String), "TUNAI", 9_500_000, undefined],
+      ]);
+      const hold = snapshot().reservations.find((r) => r.id === RV)!;
+      expect(hold.dp!.orderId).toBe(order.id);
+      expect(hold.status).toBe("DONE");
+    } finally {
+      clean();
+    }
+  });
+
+  it("asks before selling a unit reserved unpaid for somebody else, then takes it off their hold", async () => {
+    mutate((d) => {
+      d.reservations = d.reservations.filter((r) => r.id !== RV);
+      d.reservations.push({
+        id: RV,
+        code: RV_CODE,
+        customerId: d.customers[0]!.id,
+        when: "2026-10-30T07:00:00.000Z",
+        note: "",
+        items: [{ id: "rvi-till-soft", serial: "TILLAAA00001" }],
+        status: "ACTIVE",
+      });
+    });
+    const name = (() => {
+      const c = snapshot().customers[0]!;
+      return c.name || c.phone;
+    })();
+    try {
+      renderTill();
+      await pickFirstMachine();
+      // On sale all along, and tagged for whom it is reserved.
+      expect(
+        screen.getAllByText(`Reserved for ${name}, not paid`).length,
+      ).toBeGreaterThan(0);
+      await userEvent.click(screen.getByRole("button", { name: /^Continue$/ }));
+      await pickBuyer();
+      await userEvent.click(
+        screen.getByRole("button", { name: /^Pay & finish$/ }),
+      );
+      const confirm = await confirmDialog(/Sell anyway/);
+      expect(
+        confirm.getByText(
+          `TILLAAA00001 is held for ${name}, not paid. Sell anyway?`,
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        confirm.getByRole("button", { name: /Sell anyway/ }),
+      );
+
+      expect(snapshot().orders).toHaveLength(1);
+      const hold = snapshot().reservations.find((r) => r.id === RV)!;
+      expect(hold.items).toEqual([]);
+      expect(hold.status).toBe("CANCELLED");
+      expect(hold.note).toMatch(
+        /TILLAAA00001 was sold to another buyer on SI-/,
+      );
+    } finally {
+      clean();
+    }
   });
 });

@@ -23,12 +23,15 @@ import express, { type Express, type Request } from "express";
 import type { PrismaClient } from "@nusantara/db";
 import { type Logger, requestLogger } from "@nusantara/logging";
 import type { WebhookConfig } from "./config.js";
-import { verifySignature, tokenMatches } from "./signature.js";
 import {
-  persistInbound,
-  persistInboundIg,
-  type WebhookPayload,
-} from "./persist.js";
+  verifyChakraSignature,
+  verifySignature,
+  tokenMatches,
+} from "./signature.js";
+import { extractEchoes, recordPhoneEcho } from "./echoes.js";
+import { persistInbound, type WebhookPayload } from "./persist.js";
+import { persistInboundIg, type IgPayload } from "./instagram.js";
+import { mediaHandler } from "./media.js";
 
 /** Express does not type the buffer we stash, so we do. */
 type RawRequest = Request & { rawBody?: Buffer };
@@ -92,6 +95,10 @@ export function createApp(deps: CreateAppDeps): Express {
     res.json({ status: "ok" });
   });
 
+  // A picture Instagram is fetching (2026-11-16, media.ts). Under /webhook
+  // because that is the one path the funnel publishes.
+  app.get("/webhook/media/:outboxId/:token", mediaHandler({ db, logger }));
+
   // --- GET /webhook — the one-time verification handshake -------------------
   app.get("/webhook", (req, res) => {
     const mode = req.query["hub.mode"];
@@ -135,22 +142,52 @@ export function createApp(deps: CreateAppDeps): Express {
     const raw = (req as RawRequest).rawBody ?? Buffer.alloc(0);
     const signature = req.headers["x-hub-signature-256"];
 
-    if (!config.appSecret) {
+    if (!config.appSecret && !config.chakraSecret) {
       logger.error(
         { evt: "webhook.inbound.unconfigured" },
-        "APP_SECRET is not set — rejecting inbound event",
+        "neither APP_SECRET nor CHAKRA_WEBHOOK_SECRET is set — rejecting inbound event",
       );
       res.status(503).type("text/plain").send("app secret not configured");
       return;
     }
 
-    if (
-      !verifySignature(
+    const header = typeof signature === "string" ? signature : undefined;
+    const byAppSecret = verifySignature(raw, header, config.appSecret);
+    // The Instagram app secret is a second key for Instagram bodies ONLY
+    // (config.ts): it can never let a WhatsApp event in.
+    const byIgSecret =
+      !byAppSecret &&
+      config.igAppSecret !== "" &&
+      verifySignature(raw, header, config.igAppSecret) &&
+      (req.body as { object?: unknown } | undefined)?.object === "instagram";
+    if ((req.body as { object?: unknown } | undefined)?.object === "instagram")
+      logger.info(
+        {
+          evt: "webhook.ig.signed_with",
+          ctx: {
+            key: byAppSecret
+              ? "APP_SECRET"
+              : byIgSecret
+                ? "IG_APP_SECRET"
+                : "none",
+          },
+        },
+        "which secret signed an Instagram delivery",
+      );
+    // Chakra's pass-through (2026-11-30): its own header and its own key.
+    // A WhatsApp event only — Instagram does not come through Chakra.
+    const chakraHeader = req.headers["x-chakra-signature-256"];
+    const byChakra =
+      !byAppSecret &&
+      !byIgSecret &&
+      config.chakraSecret !== "" &&
+      verifyChakraSignature(
         raw,
-        typeof signature === "string" ? signature : undefined,
-        config.appSecret,
-      )
-    ) {
+        typeof chakraHeader === "string" ? chakraHeader : undefined,
+        config.chakraSecret,
+      ) &&
+      (req.body as { object?: unknown } | undefined)?.object !== "instagram";
+    if (!byAppSecret && !byIgSecret && !byChakra) {
       // Worth an alert in production (05 §9): a burst of these is either a
       // rotated secret or somebody probing the endpoint.
       logger.warn(
@@ -196,11 +233,16 @@ export async function handleInbound(
   const { db, logger, onInbound } = deps;
   try {
     if (payload.object === "instagram") {
-      const comments = await persistInboundIg(db, payload);
+      const ig = await persistInboundIg(db, payload as IgPayload);
       logger.info(
-        { evt: "webhook.ig.received", ctx: { comments } },
-        "stored an Instagram event (raw only — comment ingest is not built yet)",
+        {
+          evt: "webhook.ig.received",
+          ctx: { messages: ig.messages.length, comments: ig.comments },
+        },
+        "stored an Instagram delivery",
       );
+      if (ig.messages.length > 0)
+        onInbound?.(ig.messages.map((m) => ({ from: m.from, text: m.text })));
       return;
     }
 
@@ -214,6 +256,18 @@ export async function handleInbound(
     if (created.length > 0) {
       onInbound?.(created.map((m) => ({ from: m.from, text: m.text })));
     }
+
+    // Replies staff typed on the shop's phone (coexistence, echoes.ts) —
+    // after the raw event is on disk, so a failure here can be replayed.
+    let echoed = 0;
+    for (const echo of extractEchoes(payload)) {
+      if (await recordPhoneEcho(db, echo)) echoed += 1;
+    }
+    if (echoed > 0)
+      logger.info(
+        { evt: "webhook.wa.phone_echo", ctx: { echoed } },
+        `recorded ${echoed} reply(ies) sent from the shop's phone`,
+      );
   } catch (err) {
     logger.error(
       {

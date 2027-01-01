@@ -48,6 +48,36 @@ export interface ApiConfig {
    * does not answer with the version it just installed. Null outside a release.
    */
   readonly release: string | null;
+  /**
+   * Shared with the worker only (chatbot v2 step 3): it signs the per-turn
+   * tokens `/api/agent/v1` accepts. Unset, that route answers 503 and the
+   * worker keeps running its tools locally.
+   */
+  readonly agentApiSecret: string | null;
+  /** The Staff row a bot booking is attributed to — the worker's default. */
+  readonly agentStaffId: string;
+  /**
+   * The WhatsApp gateway (apps/wa-gateway, 2026-10-22): `WA_GATEWAY_URL` +
+   * `WA_GATEWAY_SECRET`, both or neither. Null, `/api/whatsapp/connection`
+   * answers "not configured" — the Cloud API shop has no gateway at all.
+   */
+  readonly waGateway: { readonly url: string; readonly secret: string } | null;
+  /**
+   * Chakra (2026-11-30, docs/whatsapp-chakra.md): `CHAKRA_API_KEY` in api.env
+   * lets /chat show a picture a CUSTOMER sent, fetched live and never stored
+   * (`routes/inboxMedia.ts`). `GRAPH_API_VERSION` names Chakra's media path,
+   * v24.0 unless set. Null without the key.
+   */
+  readonly chakra: {
+    readonly apiKey: string;
+    readonly graphVersion: string;
+  } | null;
+  /**
+   * Meta approved this app's Instagram Human Agent feature (`IG_HUMAN_AGENT=1`,
+   * 2026-11-16): a staff reply to an Instagram DM may then go between 24 hours
+   * and 7 days after the customer's last message, tagged. Off, it stops at 24.
+   */
+  readonly igHumanAgent: boolean;
 }
 
 const TWELVE_HOURS = 12 * 60 * 60 * 1000;
@@ -89,5 +119,21 @@ export function loadConfig(env: Record<string, string | undefined>): ApiConfig {
     trustProxy: trustProxy(env["TRUST_PROXY"]),
     bodyLimit: env["BODY_LIMIT"] ?? "1mb",
     release: env["NUSANTARA_RELEASE"] || null,
+    agentApiSecret: env["AGENT_API_SECRET"]?.trim() || null,
+    agentStaffId: env["WORKER_AGENT_STAFF_ID"]?.trim() || "staff_agent",
+    waGateway:
+      env["WA_GATEWAY_URL"]?.trim() && env["WA_GATEWAY_SECRET"]?.trim()
+        ? {
+            url: env["WA_GATEWAY_URL"].trim().replace(/\/+$/, ""),
+            secret: env["WA_GATEWAY_SECRET"].trim(),
+          }
+        : null,
+    igHumanAgent: env["IG_HUMAN_AGENT"]?.trim() === "1",
+    chakra: env["CHAKRA_API_KEY"]?.trim()
+      ? {
+          apiKey: env["CHAKRA_API_KEY"].trim(),
+          graphVersion: env["GRAPH_API_VERSION"]?.trim() || "v24.0",
+        }
+      : null,
   };
 }

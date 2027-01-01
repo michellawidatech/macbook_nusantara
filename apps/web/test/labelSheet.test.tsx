@@ -1,220 +1,177 @@
 import { App as AntdApp } from "antd";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { LabelSheet, PrintLabelsModal } from "../src/components/LabelSheet";
 import {
-  DEFAULT_SETUP,
-  tiling,
-  type LabelSetup,
-} from "../src/lib/labelPaper.js";
-import type { LabelDatum } from "../src/lib/labels.js";
+  LABEL_HEIGHT_MM,
+  LABEL_LEFT_MM,
+  LABEL_WIDTH_MM,
+  LabelSheet,
+  PrintLabelsModal,
+  QR_MM,
+} from "../src/components/LabelSheet";
+import { labelFor, type LabelDatum } from "../src/lib/labels.js";
+import type { CatalogModel, Sku, Unit } from "../src/mock/seed.js";
 
-/**
- * A sticker for a serial.
- *
- * `barcode` defaults to the serial itself — what a real sticker carries since
- * the owner retired the supplier-code "store barcode" on 2026-09-21.
- */
+/** A sticker for a serial. */
 const label = (serial: string, barcode = serial): LabelDatum => ({
   serial,
   barcode,
-  line1: 'PRO 13" 2017',
-  line2: "i5 8/128 NTB",
+  name: 'MacBook Air 13" 2020',
+  code: 'AIR 13" 2020 I5 8/256',
 });
 
-/** The sheet renders `.label-cell` per sticker and `.label-page` per sheet. */
-const cells = (c: HTMLElement) => c.querySelectorAll(".label-cell");
-const pages = (c: HTMLElement) => c.querySelectorAll(".label-page");
-/** The one `<style>` the sheet injects is its `@page` rule. */
+const cells = (c: HTMLElement) =>
+  c.querySelectorAll<HTMLElement>(".label-cell");
+/** The one `<style>` the sheet injects holds its `@page` rule. */
 const pageCss = (c: HTMLElement) => c.querySelector("style")?.textContent ?? "";
 
-const withSetup = (patch: Partial<LabelSetup>): LabelSetup => ({
-  ...DEFAULT_SETUP,
-  ...patch,
-});
-
+/**
+ * The owner's sticker (2026-10-22, serial back under the QR 2026-11-03):
+ * always 50 × 30 mm, a square QR on the left with the serial under it, the
+ * product name and the SKU code on the right.
+ */
 describe("LabelSheet", () => {
-  it("prints the serial as text as well as encoding it", () => {
-    // The sticker's text and its symbol have to be the same string, or nobody
-    // can check one against the other by eye. Both are the serial as stored —
-    // nothing in front of it since 2026-09-21.
-    render(<LabelSheet labels={[label("C02740137JKM")]} />);
-    expect(screen.getByText("C02740137JKM")).toBeInTheDocument();
-    expect(screen.getByText('PRO 13" 2017')).toBeInTheDocument();
-    expect(screen.getByText("i5 8/128 NTB")).toBeInTheDocument();
-  });
-
-  it("encodes a square QR for every serial by default", async () => {
-    // The owner's decision (2026-08-28): the sticker is read by the shop's own
-    // phones, and a QR survives a creased, half-covered label in a way a row
-    // of bars cannot. Generation is async, so the SVGs arrive after the first
-    // paint.
+  it("prints a 50 × 30 mm page with the serial under the QR and the name and SKU code beside it", async () => {
     const { container } = render(
-      <LabelSheet labels={[label("SB1234567890"), label("SB1234567891")]} />,
+      <LabelSheet labels={[label("C02740137JKM")]} />,
     );
+    // An UNNAMED page rule: the sheet prints in a frame of its own, so the
+    // browser sizes its paper from it (2026-11-03: it printed on A4).
+    expect(pageCss(container)).toMatch(
+      /@page \{ size: 50mm 30mm; margin: 0; \}/,
+    );
+    const [cell] = cells(container);
+    expect(cell!.style.width).toBe("50mm");
+    expect(cell!.style.height).toBe("30mm");
+    expect(cell!.querySelector(".label-serial")?.textContent).toBe(
+      "C02740137JKM",
+    );
+    expect(cell!.textContent).toBe(
+      'C02740137JKMMacBook Air 13" 2020AIR 13" 2020 I5 8/256',
+    );
+    // The serial is in the QR, which arrives asynchronously.
     await waitFor(() => {
-      expect(container.querySelectorAll("svg").length).toBe(2);
+      expect(cell!.querySelector(".label-qr svg")).not.toBeNull();
     });
-    // Square, and sized off the label height rather than stretched to the
-    // width the bars used to want.
-    for (const box of container.querySelectorAll<HTMLElement>(
-      "[aria-hidden='true']",
-    )) {
-      if (box.style.width === "") continue;
-      expect(box.style.width).toBe(box.style.height);
-    }
   });
 
-  it("keeps the QR big enough to read on the smallest thermal label", async () => {
-    // `labelHeightMm - 10` asks for a 5mm square at LABEL_MIN_MM, which is
-    // under one dot per module on a 203dpi head — a grey smudge, not a code.
+  it("never clips a serial: a twelve-character one is squeezed to the line, not cut (2026-11-19)", () => {
     const { container } = render(
-      <LabelSheet
-        labels={[label("ASBJ347203KLM")]}
-        setup={withSetup({ mode: "ROLL", labelWidthMm: 40, labelHeightMm: 15 })}
-      />,
+      <LabelSheet labels={[label("C02XC2F8JG5M"), label("SB12")]} />,
     );
-    await waitFor(() => {
-      expect(container.querySelectorAll("svg").length).toBe(1);
-    });
-    const box = container.querySelector<HTMLElement>("[aria-hidden='true']")!;
-    expect(box.style.width).toBe("8mm");
-    expect(box.style.height).toBe("8mm");
+    const [long, short] = [...cells(container)];
+    const box = long!.querySelector<HTMLElement>(".label-serial")!;
+    const text = long!.querySelector(".label-serial text")!;
+    // Every character is in the drawn text, and the text is told to fit
+    // the line exactly rather than run off it.
+    expect(text.textContent).toBe("C02XC2F8JG5M");
+    expect(text.getAttribute("lengthAdjust")).toBe("spacingAndGlyphs");
+    expect(`${text.getAttribute("textLength")}mm`).toBe(box.style.width);
+    // The line is wider than the QR, and still ends before the text block.
+    expect(parseFloat(box.style.width)).toBeGreaterThan(QR_MM);
+    const textBlock =
+      long!.querySelector<HTMLElement>(".label-name")!.parentElement!;
+    expect(
+      parseFloat(box.style.left) + parseFloat(box.style.width),
+    ).toBeLessThan(parseFloat(textBlock.style.left));
+    // A short serial is drawn as set, centred.
+    const shortText = short!.querySelector(".label-serial text")!;
+    expect(shortText.getAttribute("textLength")).toBeNull();
+    expect(shortText.getAttribute("text-anchor")).toBe("middle");
   });
 
-  it("draws a Code 128 for the desk that still has a 1-D handheld", () => {
+  it("keeps the serial's first character 4 mm in from the left edge (2026-11-25)", () => {
+    // The shop's thermal printer lands ~2 mm left of the page: a line that
+    // started 1 mm in lost its first one or two characters off the sticker.
     const { container } = render(
-      <LabelSheet
-        labels={[label("ASB1234567890")]}
-        setup={withSetup({ symbology: "CODE128" })}
-      />,
+      <LabelSheet labels={[label("FVFZLA1HLYWJ")]} />,
     );
-    // Bars, not one empty box. A 13-character serial is 16 symbols — start,
-    // 13 data, checksum, stop — at 3 bars each, plus the stop's trailing bar:
-    // 49. `test/code128.test.ts` owns the encoding; this only checks that
-    // choosing Code 128 actually draws one. Unlike the QR it is synchronous.
-    // One rect per module of the Code 128, so the count moves with the
-    // encoded string's length.
-    expect(container.querySelectorAll("svg rect").length).toBe(49);
+    const box = container.querySelector<HTMLElement>(".label-serial")!;
+    const qr = container.querySelector<HTMLElement>(".label-qr")!;
+    expect(parseFloat(box.style.left)).toBeGreaterThanOrEqual(4);
+    expect(parseFloat(qr.style.left)).toBeGreaterThanOrEqual(4);
+    // Nothing runs off the right edge either.
+    const textBlock =
+      container.querySelector<HTMLElement>(".label-name")!.parentElement!;
+    expect(parseFloat(textBlock.style.right)).toBeGreaterThanOrEqual(1);
   });
 
-  it("omits the second line rather than printing an empty one", () => {
+  it("puts a square QR on the left, filling the height less a margin", () => {
+    const { container } = render(
+      <LabelSheet labels={[label("SB1234567890")]} />,
+    );
+    const qr = container.querySelector<HTMLElement>(".label-qr")!;
+    expect(qr.style.width).toBe(`${QR_MM}mm`);
+    expect(qr.style.height).toBe(`${QR_MM}mm`);
+    expect(parseFloat(qr.style.left)).toBeGreaterThanOrEqual(LABEL_LEFT_MM);
+    expect(QR_MM).toBeLessThan(LABEL_HEIGHT_MM);
+    expect(QR_MM).toBeGreaterThanOrEqual(20);
+    expect(LABEL_WIDTH_MM).toBe(50);
+  });
+
+  it("clamps a long product name instead of spilling onto the next sticker", () => {
     const { container } = render(
       <LabelSheet
         labels={[
           {
-            serial: "SB1234567890",
-            barcode: "SB1234567890",
-            line1: "Magic Mouse",
-            line2: "",
+            ...label("SB1234567890"),
+            name: "MacBook Pro 16-inch with an unusually long product name 2023",
           },
         ]}
       />,
     );
     const cell = cells(container)[0]!;
-    // The QR block's serial and one code line, and no stray blank element.
-    expect(cell.textContent).toBe("SB1234567890Magic Mouse");
+    expect(cell.style.overflow).toBe("hidden");
+    const name = cell.querySelector<HTMLElement>(".label-name")!;
+    expect(name.style.overflow).toBe("hidden");
+    expect(name.style.webkitLineClamp).toBe("3");
   });
 
-  describe("pagination", () => {
-    const full = tiling(DEFAULT_SETUP).perPage;
-
-    it("fits a full sheet on one page", () => {
-      const { container } = render(
-        <LabelSheet
-          labels={Array.from({ length: full }, (_, i) => label(`S${i}`))}
-        />,
-      );
-      expect(pages(container).length).toBe(1);
-      expect(cells(container).length).toBe(full);
-    });
-
-    it("spills one past a full sheet onto a second page", () => {
-      const { container } = render(
-        <LabelSheet
-          labels={Array.from({ length: full + 1 }, (_, i) => label(`S${i}`))}
-        />,
-      );
-      expect(pages(container).length).toBe(2);
-      expect(cells(container).length).toBe(full + 1);
-    });
-
-    it("honours a different sticker stock", () => {
-      const stock = withSetup({ labelWidthMm: 70, labelHeightMm: 40 });
-      // A4 less a 5mm margin each side leaves 200 × 287, which takes 2 across
-      // and 7 down at 70 × 40. Derived rather than declared — that is the
-      // point of `tiling`: four numbers that can disagree became two that
-      // cannot.
-      expect(tiling(stock).columns).toBe(2);
-      expect(tiling(stock).rows).toBe(7);
-      const { container } = render(
-        <LabelSheet
-          labels={Array.from({ length: 15 }, (_, i) => label(`S${i}`))}
-          setup={stock}
-        />,
-      );
-      expect(pages(container).length).toBe(2);
-    });
-
-    it("keeps the sheet the shop already prints", () => {
-      // 50 × 30 on A4 is 4 across and 9 down — exactly what the old
-      // hard-coded DEFAULT_GEOMETRY declared, now computed from the paper and
-      // the sticker instead.
-      const t = tiling(DEFAULT_SETUP);
-      expect([t.columns, t.rows, t.perPage]).toEqual([4, 9, 36]);
-    });
-
-    it("puts one label on each page of a thermal roll", () => {
-      // The owner's second printer (2026-08-28). The label IS the page, so
-      // three stickers are three pages — a 210mm page with a 50mm sticker in
-      // the corner would feed 210mm of stock per machine.
-      const { container } = render(
-        <LabelSheet
-          labels={Array.from({ length: 3 }, (_, i) => label(`S${i}`))}
-          setup={withSetup({
-            mode: "ROLL",
-            labelWidthMm: 50,
-            labelHeightMm: 25,
-          })}
-        />,
-      );
-      expect(pages(container).length).toBe(3);
-      expect(cells(container).length).toBe(3);
-    });
+  it("is one sticker per page, with no blank page after the last", () => {
+    const { container } = render(
+      <LabelSheet
+        labels={Array.from({ length: 3 }, (_, i) => label(`SB12345678${i}0`))}
+      />,
+    );
+    const all = [...cells(container)];
+    expect(all).toHaveLength(3);
+    expect(all.map((c) => c.style.breakAfter)).toEqual([
+      "page",
+      "page",
+      "auto",
+    ]);
   });
 
-  describe("the page rule", () => {
-    it("sizes the named page to the chosen paper", () => {
-      const { container } = render(
-        <LabelSheet
-          labels={[label("S1")]}
-          setup={withSetup({ paperId: "F4" })}
-        />,
-      );
-      // F4 is 215 × 330 and no browser knows the name, which is exactly why
-      // the rule is emitted in millimetres.
-      expect(pageCss(container)).toContain("215mm 330mm");
-    });
-
-    it("sizes it to the sticker on a roll", () => {
-      const { container } = render(
-        <LabelSheet
-          labels={[label("S1")]}
-          setup={withSetup({
-            mode: "ROLL",
-            labelWidthMm: 50,
-            labelHeightMm: 25,
-          })}
-        />,
-      );
-      expect(pageCss(container)).toContain("50mm 25mm");
-    });
+  it("omits the code line rather than printing an empty one", () => {
+    const { container } = render(
+      <LabelSheet labels={[{ ...label("SB1234567890"), code: "" }]} />,
+    );
+    expect(container.querySelector(".label-code")).toBeNull();
   });
 
-  it("renders nothing but the root when there is nothing to print", () => {
+  it("renders no sticker when there is nothing to print", () => {
     const { container } = render(<LabelSheet labels={[]} />);
-    expect(pages(container).length).toBe(0);
     expect(cells(container).length).toBe(0);
+  });
+});
+
+describe("labelFor", () => {
+  it("carries the product name and the SKU code, and encodes the serial", () => {
+    const sku = {
+      id: "s1",
+      modelId: "m1",
+      code: 'AIR 13" 2020 I5 8/256',
+      name: 'MacBook Air 13" 2020',
+      variantLabel: "i5 · 8GB · 256GB",
+      price: 0,
+    } as Sku;
+    const unit = { serial: "C02740137JKM", skuId: "s1" } as Unit;
+    expect(labelFor(unit, sku, { name: "x" } as CatalogModel)).toEqual({
+      serial: "C02740137JKM",
+      barcode: "C02740137JKM",
+      name: 'MacBook Air 13" 2020',
+      code: 'AIR 13" 2020 I5 8/256',
+    });
   });
 });
 
@@ -256,7 +213,7 @@ describe("PrintLabelsModal validation", () => {
     // for is discovered by somebody hunting a shelf for the missing one.
     open([
       label("SBJ347203KLM"),
-      { serial: "", barcode: "", line1: "Mac", line2: "" },
+      { serial: "", barcode: "", name: "Mac", code: "" },
     ]);
     expect(await printButton()).toBeDisabled();
     expect(screen.getByText(/cannot be printed/)).toBeInTheDocument();
@@ -265,8 +222,6 @@ describe("PrintLabelsModal validation", () => {
   it("names the offending serial rather than only counting it", async () => {
     open([label("SBJ34I203KLM")]);
     await printButton();
-    // Scoped to the alert: the serial is also printed on the sticker in the
-    // preview below, which is not what this is asking about.
     const alert = within(screen.getByRole("alert"));
     // The SERIAL, not the sticker: what is in doubt is the machine's own
     // number, and that is what somebody has to go and check.
@@ -287,7 +242,7 @@ describe("PrintLabelsModal validation", () => {
     // used to take every QR on the page with it — thirty-six blank squares
     // because of one bad row.
     open([
-      { serial: "", barcode: "", line1: "Mac", line2: "" },
+      { serial: "", barcode: "", name: "Mac", code: "" },
       label("ASBJ347203KLM"),
       label("ASBJ347203KLN"),
     ]);
@@ -298,5 +253,15 @@ describe("PrintLabelsModal validation", () => {
         0,
       );
     });
+  });
+});
+
+describe("labelPrintDocument", () => {
+  it("is a page of its own sized to the sticker, holding only the stickers", async () => {
+    const { labelPrintDocument } = await import("../src/lib/labelPrint.js");
+    const html = labelPrintDocument('<div class="label-cell">x</div>');
+    expect(html).toMatch(/@page \{ size: 50mm 30mm; margin: 0; \}/);
+    expect(html).not.toMatch(/label-sheet/);
+    expect(html).toContain('<div class="label-cell">x</div>');
   });
 });

@@ -18,31 +18,153 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import { api, ApiRequestError, onApiRefusal } from "./api.js";
+import {
+  api,
+  ApiRequestError,
+  onApiRefusal,
+  activeStoreKey,
+  setActiveStore,
+} from "./api.js";
 
 export interface Staff {
   readonly id: string;
   readonly username: string;
   readonly name: string;
-  readonly role: "OWNER" | "STAFF";
+  /**
+   * The role in the CURRENT store (2026-12-04, one database, two stores): a
+   * SUPERADMIN has every store, the Master settings and every account; an
+   * ADMIN runs their store. Ask `isSuperadmin`, not the string.
+   */
+  readonly role: "SUPERADMIN" | "ADMIN";
+  /** Per store, per person, like Finance — this store's switch. */
   readonly canApprove: boolean;
+  /**
+   * May open Financial & Report (owner ask 2026-10-16: "only Ersen and
+   * Dina"). The menu and the route read it; the API is what enforces it.
+   */
+  readonly canViewFinance: boolean;
+  /**
+   * May open the chatbot audit (/audit, 2026-11-18 — Widatech only). Absent
+   * from an older API's answer, which reads as no.
+   */
+  readonly canViewAudit?: boolean;
   /** On a password somebody else chose: may do nothing but choose a new one. */
   readonly mustChangePassword: boolean;
+  /**
+   * Whether the CURRENT STORE has a chatbot (2026-12-04): Gading Serpong does,
+   * Pagedangan does not, and every chatbot screen, tab, bell and notice is
+   * hidden there. Absent from an older API's answer, which reads as on.
+   */
+  readonly chatbot?: boolean;
+  /** The store this session is in — its location, shown under the brand. */
+  readonly store?: StoreRef;
+  /** Every store this account may open here. More than one: a dropdown. */
+  readonly stores?: readonly StoreRef[];
+  /** Client-side only: this tab was loaded for another store than the session is on now. */
+  readonly storeMoved?: boolean;
+}
+
+/**
+ * Master settings, account management, the chatbot's settings and clearing
+ * Activity are a superadmin's (2026-12-04). The API checks again on every
+ * write; this only decides what is drawn.
+ */
+export function isSuperadmin(
+  staff: Pick<Staff, "role"> | null | undefined,
+): boolean {
+  return staff?.role === "SUPERADMIN";
+}
+
+export interface StoreRef {
+  readonly key: string;
+  readonly name: string;
+}
+
+/**
+ * Remember which store this tab belongs to; every request then says so. A
+ * tab keeps the store it was loaded for: when the session has since moved to
+ * another (a switch in another tab), the answer says `storeMoved` and the app
+ * asks for a reload instead of quietly carrying on in the other store.
+ */
+function adopt(staff: Staff | null): Staff | null {
+  const mine = activeStoreKey();
+  const theirs = staff?.store?.key;
+  if (
+    staff !== null &&
+    mine !== undefined &&
+    theirs !== undefined &&
+    mine !== theirs
+  ) {
+    return { ...staff, storeMoved: true };
+  }
+  setActiveStore(theirs);
+  return staff;
+}
+
+/**
+ * Switch the session to another store, then load the page afresh: the
+ * snapshot, open tabs and every cache in memory belong to the old store —
+ * the same reason signing out reloads.
+ */
+export function useSwitchStore() {
+  return useMutation({
+    mutationFn: (store: string) =>
+      api<{ staff: Staff }>("/api/auth/store", {
+        method: "POST",
+        body: { store },
+      }),
+    onSuccess: () => {
+      window.location.assign("/");
+    },
+  });
+}
+
+/** Whether this install has a chatbot at all. Absent means on. */
+export function hasChatbot(staff: { readonly chatbot?: boolean }): boolean {
+  return staff.chatbot !== false;
 }
 
 export const sessionKey = ["auth", "me"] as const;
 
+/**
+ * What the gate shows when the session check is the request that hears the
+ * store moved and nothing is known about the account yet: enough of a `Staff`
+ * for the other-store screen, which needs none of it.
+ */
+const MOVED_UNKNOWN: Staff = {
+  id: "",
+  username: "",
+  name: "",
+  role: "ADMIN",
+  canApprove: false,
+  canViewFinance: false,
+  mustChangePassword: false,
+  storeMoved: true,
+};
+
 export function useSession() {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: sessionKey,
     queryFn: async () => {
       try {
         const { staff } = await api<{ staff: Staff }>("/api/auth/me");
-        return staff;
+        return adopt(staff);
       } catch (e) {
         // Not signed in is an answer, not a failure: it must not retry or
         // surface as an error screen.
         if (e instanceof ApiRequestError && e.status === 401) return null;
+        // The store this session was in is gone or another tab moved it
+        // (409 TOKO_BERUBAH, 2026-12-04): the other-store screen, which
+        // reloads — not an error, and not the sign-in form.
+        if (
+          e instanceof ApiRequestError &&
+          e.status === 409 &&
+          e.code === "TOKO_BERUBAH"
+        ) {
+          const known = qc.getQueryData<Staff | null>(sessionKey);
+          return { ...(known ?? MOVED_UNKNOWN), storeMoved: true };
+        }
         throw e;
       }
     },
@@ -64,6 +186,10 @@ export function useSession() {
 export function watchSession(qc: QueryClient): () => void {
   return onApiRefusal((status, code) => {
     if (status === 401) qc.setQueryData(sessionKey, null);
+    else if (code === "TOKO_BERUBAH")
+      qc.setQueryData<Staff | null>(sessionKey, (s) =>
+        s ? { ...s, storeMoved: true } : s,
+      );
     else if (code === "GANTI_SANDI")
       qc.setQueryData<Staff | null>(sessionKey, (s) =>
         s ? { ...s, mustChangePassword: true } : s,
@@ -78,7 +204,7 @@ export function useLogin() {
       api<{ staff: Staff }>("/api/auth/login", { method: "POST", body: input }),
     onSuccess: ({ staff }) => {
       // Seed the cache so the shell renders without a second round trip.
-      qc.setQueryData(sessionKey, staff);
+      qc.setQueryData(sessionKey, adopt(staff));
     },
   });
 }
@@ -96,7 +222,7 @@ export function useChangePassword() {
         body: input,
       }),
     onSuccess: ({ staff }) => {
-      qc.setQueryData(sessionKey, staff);
+      qc.setQueryData(sessionKey, adopt(staff));
     },
   });
 }

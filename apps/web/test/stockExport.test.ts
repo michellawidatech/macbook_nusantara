@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildSeed, type Unit } from "../src/mock/seed.js";
 import { HELD_STATUSES, isSellable } from "../src/lib/inventory.js";
 import { priceOf } from "../src/lib/unitPrice.js";
+import { warehouseLabelOf } from "../src/lib/warehouses.js";
 import {
   DEFAULT_STOCK_EXPORT_COLUMNS,
   EVERYTHING,
@@ -17,6 +18,7 @@ import {
   stockReport,
   stockReportFor,
   stockReportSheet,
+  stockPriceListText,
   type StockExportColumn,
 } from "../src/lib/stockExport.js";
 import {
@@ -120,9 +122,7 @@ describe("stockReport — which units, and how they are grouped", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(r.groups.length).toBeGreaterThan(1);
     for (const g of r.groups) {
-      expect(g.warehouse).toBe(
-        db.warehouses.find((w) => w.id === g.locationId)!.name,
-      );
+      expect(g.warehouse).toBe(warehouseLabelOf(db.warehouses, g.locationId));
       expect(g.qty).toBe(g.lines.reduce((n, l) => n + l.qty, 0));
     }
   });
@@ -154,6 +154,28 @@ describe("stockReport — which units, and how they are grouped", () => {
         ).length,
       );
     }
+  });
+
+  it("prints one row per serial when the Serial column is on (owner ask 2026-10-29)", () => {
+    const columns: StockExportColumn[] = ["unit", "serial", "qty", "warehouse"];
+    const r = stockReportFor(db, EVERYTHING, columns);
+    const lines = r.groups.flatMap((g) => g.lines);
+    expect(r.lineCount).toBe(held.length);
+    expect(r.qty).toBe(held.length);
+    expect(lines.every((l) => l.qty === 1)).toBe(true);
+    expect(new Set(lines.map((l) => l.serial)).size).toBe(held.length);
+    const sheet = stockReportSheet(r, { columns, warehouseNames: [], now });
+    const header = sheet.rows[sheet.freezeRows! - 1]!;
+    const h = STOCK_REPORT_TEXT.heading;
+    expect(texts(header)).toEqual([h.unit, h.serial, h.qty, h.warehouse]);
+    const first = r.groups[0]!;
+    const row = sheet.rows[sheet.freezeRows! + 1]!;
+    expect(texts(row)).toEqual([
+      first.lines[0]!.unit,
+      first.lines[0]!.serial,
+      1,
+      first.warehouse,
+    ]);
   });
 
   it("names a row by product and variant, and prices it from its own units", () => {
@@ -289,6 +311,7 @@ describe("stockReportSheet — the B2Soft layout", () => {
     expect(texts(head)).toEqual([
       h.sku,
       h.unit,
+      h.serial,
       h.grade,
       h.qty,
       h.unitPriceMin,
@@ -300,18 +323,21 @@ describe("stockReportSheet — the B2Soft layout", () => {
     expect(s.columnWidths).toHaveLength(head.length);
     const line = r.groups[0]!.lines[0]!;
     const row = s.rows[s.freezeRows! + 1]!;
-    expect(valueOf(row[4]!)).toBe(line.unitPrice.min);
-    expect(valueOf(row[5]!)).toBe(line.unitPrice.max);
-    expect(styleOf(row[4]!)).toBe("num");
+    expect(valueOf(row[5]!)).toBe(line.unitPrice.min);
+    expect(valueOf(row[6]!)).toBe(line.unitPrice.max);
+    expect(styleOf(row[5]!)).toBe("num");
     // A row with nothing sellable has no sell price — empty, not zero.
     const qcOnly = r.groups
       .flatMap((g) => g.lines)
       .find((l) => l.sellPrice.count === 0);
     expect(qcOnly, "the seed should hold a unit in QC").toBeDefined();
     const qcRow = s.rows.find(
-      (x) => valueOf(x[1]!) === qcOnly!.unit && valueOf(x[0]!) === qcOnly!.code,
+      (x) =>
+        valueOf(x[1]!) === qcOnly!.unit &&
+        valueOf(x[0]!) === qcOnly!.code &&
+        valueOf(x[2]!) === qcOnly!.serial,
     )!;
-    expect(valueOf(qcRow[6]!)).toBeUndefined();
+    expect(valueOf(qcRow[7]!)).toBeUndefined();
   });
 
   it("keeps Unit even when it is left out — a row is a product", () => {
@@ -364,5 +390,43 @@ describe("dates", () => {
     expect(fmtReportDateTime(new Date(2026, 0, 5, 9, 3))).toBe(
       "05/01/2026 09:03",
     );
+  });
+});
+
+describe("stockPriceListText — the list to paste into a chat (2026-11-10)", () => {
+  it("lists each variant on sale once, lowest – highest of its units' own prices", () => {
+    const text = stockPriceListText(db, EVERYTHING, {
+      shopName: "Macbook Nusantara",
+      now,
+    });
+    expect(text.split("\n")[0]).toBe(
+      "Pricelist Macbook Nusantara · 19/09/2026",
+    );
+    const sellable = db.units.filter(
+      (u) => isSellable(u) && (u.price ?? 0) > 0,
+    );
+    expect(sellable.length).toBeGreaterThan(0);
+    const sku = db.skus.find((k) => k.id === sellable[0]!.skuId)!;
+    const prices = sellable
+      .filter((u) => u.skuId === sku.id)
+      .map((u) => u.price!);
+    const fmt = (n: number) => `Rp\u00a0${n.toLocaleString("de-DE")}`;
+    const min = Math.min(...prices);
+    const max = Math.max(...prices);
+    const expected = min === max ? fmt(min) : `${fmt(min)} – ${fmt(max)}`;
+    expect(text).toContain(`*${sku.name}*`);
+    expect(text).toContain(
+      sku.variantLabel ? `• ${sku.variantLabel}: ${expected}` : `• ${expected}`,
+    );
+  });
+
+  it("follows the filters, and is empty when nothing on sale matches", () => {
+    expect(
+      stockPriceListText(
+        db,
+        { ...EVERYTHING, warehouseIds: ["no-such-warehouse"] },
+        { shopName: "X", now },
+      ),
+    ).toBe("");
   });
 });

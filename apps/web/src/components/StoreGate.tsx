@@ -12,6 +12,11 @@
  * store lives outside React and a toast must not be raised from outside a
  * component (CLAUDE.md): a commit the server refused, and a connection that
  * dropped with changes still waiting.
+ *
+ * And it asks before the page is left while a change is still on its way
+ * (client report 2026-10-21: a photo uploaded and then refreshed was gone).
+ * Every change is on screen before the server has it, and the queue lives in
+ * this page's memory — a refresh or a closed tab in that window drops it.
  */
 import { useEffect, type ReactNode } from "react";
 import { Alert, App, Button, Flex, Result, Spin, Typography } from "antd";
@@ -22,6 +27,8 @@ import {
   setStoreStaff,
   useStoreStatus,
 } from "../mock/store.js";
+import { fmtDate } from "../lib/format.js";
+import { FROZEN_PREFIX } from "../lib/reconFreeze.js";
 
 export function StoreGate({
   staffName,
@@ -42,9 +49,31 @@ export function StoreGate({
     void loadStore();
   }, []);
 
+  const unsent = status.pending > 0;
+  useEffect(() => {
+    if (!unsent) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      // Chrome before 119 asks only when this is set as well.
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsent]);
+
   useEffect(
     () =>
       onStoreError((reason) => {
+        if (reason.startsWith(FROZEN_PREFIX)) {
+          message.error(
+            t(
+              "store.frozenDay",
+              "Not saved — {{day}} is reconciled and frozen. Ask an owner to reopen the day in Reconciliation.",
+              { day: fmtDate(reason.slice(FROZEN_PREFIX.length)) },
+            ),
+          );
+          return;
+        }
         message.error(
           t("store.notSaved", "Not saved — {{reason}}", { reason }),
         );

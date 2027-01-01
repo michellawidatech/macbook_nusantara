@@ -57,3 +57,43 @@ export function customerLine(c: CustomerContact): string {
   if (name === "" || name === phone) return phone || name;
   return phone === "" ? name : `${name} · ${phone}`;
 }
+
+/**
+ * One telephone number however it was typed: digits only, and a leading
+ * `0` read as Indonesia's `62` — `0812-1029-7405`, `+62 812 1029 7405` and
+ * `6281210297405` are the same person. Empty when there are no digits.
+ */
+export function phoneKey(phone: string | null | undefined): string {
+  const d = clean(phone).replace(/\D/g, "");
+  return d.startsWith("0") ? `62${d.slice(1)}` : d;
+}
+
+/**
+ * The customer already saved under this number, if any — `exceptId` leaves
+ * out the record being edited.
+ *
+ * ## Why (owner report 2026-12-01)
+ *
+ * `Customer.phone` is UNIQUE in PostgreSQL, and the till's *Add customer*
+ * created a second record for a number the shop already had. The server
+ * refused it, the store took it back off the screen — and the sale, still
+ * naming the customer that never existed, was refused after it
+ * (`Order_customerId_fkey`), twice, with nothing on screen saying why. An
+ * exact match is what the database refuses; the same number spelt another
+ * way (`08…` at the counter, `+62…` from the chatbot) is the same person, so
+ * it is found too rather than filed twice.
+ */
+export function customerWithPhone<C extends CustomerContact & { id: string }>(
+  customers: readonly C[],
+  phone: string | null | undefined,
+  exceptId?: string,
+): C | undefined {
+  const exact = clean(phone);
+  if (exact === "") return undefined;
+  const key = phoneKey(exact);
+  return customers.find(
+    (c) =>
+      c.id !== exceptId &&
+      (clean(c.phone) === exact || (key !== "" && phoneKey(c.phone) === key)),
+  );
+}

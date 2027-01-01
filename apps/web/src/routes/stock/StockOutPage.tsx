@@ -41,6 +41,8 @@
  * the snapshot both figures are derived from, and Settings → Salespeople reads
  * the upsell half.
  */
+import { ScanButton } from "../../components/ScanButton";
+import { GradeTile } from "../../components/GradeTile";
 import { useEffect, useMemo, useRef, useState } from "react";
 import dayjs from "dayjs";
 import { useSearchParams } from "react-router-dom";
@@ -65,6 +67,7 @@ import {
   Tooltip,
   Typography,
 } from "antd";
+import type { InputRef } from "antd";
 import {
   ArrowLeftOutlined,
   ArrowUpOutlined,
@@ -72,6 +75,7 @@ import {
   PlusOutlined,
   ClockCircleOutlined,
   DeleteOutlined,
+  EditOutlined,
   EyeOutlined,
   GiftOutlined,
   ShoppingCartOutlined,
@@ -120,8 +124,14 @@ import {
 import {
   activeHolds,
   heldItems,
+  isVisit,
+  openVisits,
+  productItems,
   reprojectHolds,
+  softHolds,
 } from "../../lib/reservations.js";
+import { dpHeldSerials, dpToApply, recordDpBlock } from "../../lib/dp.js";
+import { RecordDpModal } from "../../components/RecordDpModal";
 import {
   ADDRESS_FIELDS,
   composeAddress,
@@ -136,28 +146,41 @@ import {
   currentStaffName,
   docCode,
   appendEvent,
+  ensureQcDescription,
   purgeQcPhotos,
 } from "../../mock/store.js";
+import {
+  bookTradeIn,
+  newTradeInPayment,
+  TRADE_IN_EXPENSE,
+  TRADE_IN_METHOD,
+  tradeInSplit,
+} from "../../lib/tradeIn.js";
 import {
   SALE_CHANNELS,
   channelOf,
   type SaleSource,
 } from "../../lib/channels.js";
-import { gradeForCondition } from "../../lib/condition.js";
-import { resolveSerialQuery, serialNamedBy } from "../../lib/serialInput.js";
+import { gradeText } from "../../lib/condition.js";
+import {
+  resolveSerialQuery,
+  serialMatchesQuery,
+  serialNamedBy,
+} from "../../lib/serialInput.js";
 import { EnumTag } from "../../components/EnumTag";
 import { UNIT_STATUS } from "../../i18n/enumLabels.js";
-import { skuTracksSerial } from "../../lib/serialTracking.js";
 import { averageCost, onHand, takeFrom } from "../../lib/stock.js";
 import { priceOf as unitListPrice } from "../../lib/unitPrice.js";
 import { isSettled } from "../../lib/salePayments.js";
 import {
   customerLabel,
   customerLine,
+  customerWithPhone,
   hasContact,
 } from "../../lib/customers.js";
 import {
   TILL_METHODS,
+  canPayInPart,
   isMarketplaceMethod,
   partsForChannel,
   refMissing,
@@ -165,6 +188,8 @@ import {
   tillMethod,
   tillPayments,
   tillProblems,
+  phoneExempt,
+  phoneOk,
   tillRows,
   toggleTillMethod,
   type TillMethod,
@@ -559,6 +584,22 @@ export function StockOutPage() {
     "",
     asString,
   );
+  /**
+   * Where the money a trade-in worth more than the bill went (owner ask
+   * 2026-10-31: *"0671705342 BCA // ABDUL BASID"*) — written on the sale's
+   * payment, and read by the Trade-in purchase row on Income & Expense.
+   */
+  const [payoutTo, setPayoutTo] = usePersistentState<string>(
+    TILL_DRAFT("payoutTo"),
+    "",
+    asString,
+  );
+  /** The payout transfer's reference number (owner 2026-10-31). */
+  const [payoutRef, setPayoutRef] = usePersistentState<string>(
+    TILL_DRAFT("payoutRef"),
+    "",
+    asString,
+  );
   /** When the customer promised to pay what they still owe, if they said. */
   const [payDueAt, setPayDueAt] = usePersistentState<string | undefined>(
     TILL_DRAFT("payDueAt"),
@@ -630,15 +671,32 @@ export function StockOutPage() {
     asString,
   );
   /**
-   * Which variant's serials are being chosen between.
+   * Which catalogue row's serials are being chosen between — a variant in one
+   * grade, by `ShelfRow.key`.
    *
    * The chooser opens whenever there is a CHOICE (owner answer 2026-08-27) —
-   * grade, battery and shelf are worth reading before a particular second-hand
-   * laptop goes out of the door. When one machine is all that is left of a
-   * variant there is nothing to choose, so tapping the row puts that machine
-   * straight in the basket (owner revision 2026-08-27) — see `pickFromRow`.
+   * battery, shelf and the QC note are worth reading before a particular
+   * second-hand laptop goes out of the door. When one machine is all that is
+   * left of a row there is nothing to choose, so tapping the row puts that
+   * machine straight in the basket (owner revision 2026-08-27) — see
+   * `pickFromRow`.
    */
-  const [pickingSku, setPickingSku] = useState<string>();
+  const [pickingRow, setPickingRow] = useState<string>();
+  /** The chooser's serial search (owner ask 2026-10-08). */
+  const [chooserQuery, setChooserQuery] = useState("");
+  /**
+   * Its box, focused when the dialog opens and again after each pick.
+   * `autoFocus` loses: the Modal's focus trap moves the caret to its first
+   * button as it opens, so the box takes it back a tick later. Not on
+   * `afterOpenChange`, which waits for the open animation — a frame that a
+   * background tab never draws.
+   */
+  const chooserSearch = useRef<InputRef>(null);
+  useEffect(() => {
+    if (pickingRow === undefined) return;
+    const id = window.setTimeout(() => chooserSearch.current?.focus(), 0);
+    return () => window.clearTimeout(id);
+  }, [pickingRow]);
   /**
    * The charges the shop is adding on top (owner ask 2026-09-01: *"additional
    * fee could be more than 1"*).
@@ -669,6 +727,8 @@ export function StockOutPage() {
     asListOf(isTradeIn),
   );
   const [tradeOpen, setTradeOpen] = useState(false);
+  /** The trade-in line being corrected, when the dialog is editing one. */
+  const [tradeEditing, setTradeEditing] = useState<TradeInLine | null>(null);
   const [discountOpen, setDiscountOpen] = useState(false);
   /** The basket line whose price breakdown is open — the eye button. */
   const [inspecting, setInspecting] = useState<number | null>(null);
@@ -701,6 +761,8 @@ export function StockOutPage() {
   const [invoiceFor, setInvoiceFor] = useState<Order | null>(null);
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   const [reservationPickerOpen, setReservationPickerOpen] = useState(false);
+  /** The reservation a DP is being recorded on, from the picker (2026-10-27). */
+  const [dpFor, setDpFor] = useState<string | null>(null);
   /**
    * The catalogue as a dialog, on a phone (owner ask 2026-09-01).
    *
@@ -716,20 +778,59 @@ export function StockOutPage() {
   );
   const [ncForm] = Form.useForm<{ name: string; phone: string }>();
 
-  const sellable = useMemo(
-    () =>
-      db.units.filter(
-        (u) => u.status === "TERSEDIA" || u.status === "DIRESERVASI",
+  /**
+   * What this till can sell. A unit a paid DP holds is off sale for anyone
+   * else (owner, 2026-10-27) — it stays only for the sale loaded FROM its
+   * own reservation. A hold without a DP never reaches DIRESERVASI.
+   */
+  const sellable = useMemo(() => {
+    const dpHeld = dpHeldSerials(db);
+    return db.units.filter((u) => {
+      if (u.status !== "TERSEDIA" && u.status !== "DIRESERVASI") return false;
+      const holder = dpHeld.get(u.serial);
+      return holder === undefined || fromReservations.includes(holder);
+    });
+  }, [db, fromReservations]);
+  // Holds with a unit still waiting, then the bot's open visits (2026-10-27):
+  // a visit holds nothing, but the customer standing at the counter is the
+  // one the bot booked, and picking it loads them into the sale.
+  const activeReservations = useMemo(
+    () => [
+      ...activeHolds(db),
+      ...openVisits(db),
+      // A DP whose hold ran out (2026-10-27): nothing is held, but the
+      // customer may still come and the DP still counts toward their sale.
+      ...db.reservations.filter(
+        (r) =>
+          r.status === "ACTIVE" &&
+          dpToApply(r) !== undefined &&
+          heldItems(db, r).length === 0,
       ),
-    [db.units],
+    ],
+    [db],
   );
-  const activeReservations = useMemo(() => activeHolds(db), [db]);
 
   const skuOf = (serial?: string) =>
     db.skus.find(
       (s) => s.id === db.units.find((u) => u.serial === serial)?.skuId,
     );
   const customer = db.customers.find((c) => c.id === customerId);
+  // A customer the server refused (owner report 2026-12-01: a number already
+  // saved) is taken back off the screen by the store, but the till — and the
+  // draft it keeps on this device — still named it, so every sale after it
+  // was refused too (`Order_customerId_fkey`). The pages render only once the
+  // store is loaded, so an id that is not in it is gone for good.
+  useEffect(() => {
+    if (customerId !== undefined && customer === undefined) {
+      setCustomerId(undefined);
+      setSavedAddressId(undefined);
+    }
+  }, [customerId, customer, setCustomerId, setSavedAddressId]);
+  /** A reserved product's name (2026-11-13: a reservation can name one). */
+  const productLine = (skuId: string | undefined) => {
+    const sku = db.skus.find((s) => s.id === skuId);
+    return sku ? `${sku.name} ${sku.variantLabel}`.trim() : fmtNone();
+  };
 
   /**
    * Fill the form from one or more reservations: the units become the lines,
@@ -744,6 +845,71 @@ export function StockOutPage() {
   const applyReservations = (ids: string[], only?: readonly string[]) => {
     const picked = db.reservations.filter((r) => ids.includes(r.id));
     if (!picked.length) return;
+    // A visit brings the customer and the channel, and no unit: nothing was
+    // held, so what they buy is picked off the shelf like any other sale. So
+    // does a DP whose hold ran out (2026-10-27): the units went back on sale,
+    // but the customer came after all and the DP still counts toward it.
+    const wantedSerials = only ? new Set(only) : null;
+    const stillWanted = picked.flatMap((r) =>
+      heldItems(db, r).filter(
+        (i) => !wantedSerials || wantedSerials.has(i.serial),
+      ),
+    );
+    if (
+      picked.every(isVisit) ||
+      (stillWanted.length === 0 && picked.some((r) => dpToApply(r)))
+    ) {
+      const visit = picked.find((r) => dpToApply(r)) ?? picked[0]!;
+      setCustomerId((prev) => prev ?? visit.customerId);
+      const channel = db.reservationSources.find(
+        (s) => s.id === visit.sourceId,
+      )?.name;
+      const mapped = channel ? SOURCE_BY_RESERVATION[channel] : undefined;
+      if (mapped && source === "OFFLINE") pickChannel(mapped);
+      setFromReservations((prev) => [...new Set([...prev, visit.id])]);
+      setReservationPickerOpen(false);
+      const who = db.customers.find((c) => c.id === visit.customerId);
+      const dp = dpToApply(visit);
+      const wantedProducts = productItems(visit).map((i) =>
+        productLine(i.skuId),
+      );
+      message.success(
+        wantedProducts.length > 0
+          ? t(
+              "pos.loadedProducts",
+              "Loaded {{name}} from {{code}} — reserved {{products}}{{dp}}. Pick the unit off the shelf.",
+              {
+                name: who ? customerLabel(who) : fmtNone(),
+                code: visit.code,
+                products: wantedProducts.join(", "),
+                dp: dp
+                  ? t("pos.loadedProductsDp", ", DP {{amount}}", {
+                      amount: fmtRp(dp.amount),
+                    })
+                  : "",
+              },
+            )
+          : dp
+            ? t(
+                "pos.loadedDp",
+                "Loaded {{name}} and the DP of {{amount}} from {{code}} — pick the unit(s) off the shelf.",
+                {
+                  name: who ? customerLabel(who) : fmtNone(),
+                  amount: fmtRp(dp.amount),
+                  code: visit.code,
+                },
+              )
+            : t(
+                "pos.loadedFromVisit",
+                "Loaded {{name}} from the visit {{code}}.",
+                {
+                  name: who ? customerLabel(who) : fmtNone(),
+                  code: visit.code,
+                },
+              ),
+      );
+      return;
+    }
     // A hold can be collected in pieces (owner decision 2026-08-26), so the
     // caller may name which machines are being taken. Naming none takes
     // everything still on hold, which is what "sell this reservation" means.
@@ -996,6 +1162,64 @@ export function StockOutPage() {
   const total = totals.total;
 
   /**
+   * A reservation's DP this sale takes (owner, 2026-10-27): it came in on its
+   * own day, so it counts toward the bill automatically and the chips below
+   * ask only for the rest. It goes on the order as the SAME payment
+   * (`SalePayment.reservationId`), never a copy — see lib/dp.ts.
+   */
+  const dpPaid = useMemo(
+    () =>
+      fromReservations.flatMap((id) => {
+        const r = db.reservations.find((x) => x.id === id);
+        const dp = r ? dpToApply(r) : undefined;
+        return dp && r ? [{ payment: dp, code: r.code }] : [];
+      }),
+    [fromReservations, db.reservations],
+  );
+  const dpTotal = dpPaid.reduce((n, d) => n + d.payment.amount, 0);
+  /**
+   * Every trade-in recorded the same way (owner 2026-10-31, `lib/tradeIn.ts`):
+   * the sale is its whole bill, the trade-in pays as much of it as it covers,
+   * the customer hands over the rest — and a trade-in worth more leaves the
+   * shop paying the customer the difference (`payout`), in cash or by
+   * transfer.
+   */
+  /** The part of the bill not already covered by a DP. */
+  const billLeft = Math.max(0, totals.order.total - dpTotal);
+  const split = tradeInSplit({ billLeft, credit: totals.tradeCredit });
+  const tradeOver = split.payout > 0;
+  /** What the shop hands the customer: the trade-in less what they owed. */
+  const payout = split.payout;
+  /** How the payout leaves the shop — cash or a transfer, nothing else. */
+  const payoutMethod: TillMethod =
+    payParts[0] !== undefined && canPayInPart(payParts[0].method)
+      ? payParts[0].method
+      : "TUNAI";
+  /** What the sale is recorded at — `Order.total`: the whole bill. */
+  const recordedTotal = totals.order.total;
+  /** What is still to collect at the counter, after any DP and trade-in. */
+  const collect = split.collect;
+  /**
+   * Units on this sale reserved for SOMEBODY ELSE who paid no DP (2026-10-27)
+   * — on sale all along, so sellable; the confirmation names them, and
+   * recording the sale takes each off its hold and leaves a task to tell
+   * that customer.
+   */
+  const softHeld = useMemo(() => softHolds(db), [db]);
+  /** Who a softly reserved unit is reserved for, as the tags say it. */
+  const reservedFor = (serial: string): string => {
+    const r = softHeld.get(serial);
+    const c = db.customers.find((x) => x.id === r?.customerId);
+    return c ? customerLabel(c) : (r?.code ?? fmtNone());
+  };
+  const soldOver = lines.flatMap((l) => {
+    const r = l.serial ? softHeld.get(l.serial) : undefined;
+    return r && l.serial && !fromReservations.includes(r.id)
+      ? [{ serial: l.serial, reservation: r }]
+      : [];
+  });
+
+  /**
    * The payment chips with their arithmetic done — each part's split, what
    * was paid on it and what is still owed (`lib/tillPayments.ts`).
    *
@@ -1004,7 +1228,7 @@ export function StockOutPage() {
    * the bill before the trade-in, so a Rp10jt sale with a Rp2jt trade-in put
    * Rp10jt of cash in a drawer that had received eight.
    */
-  const payRows = tillRows(total, payParts);
+  const payRows = tillRows(collect, payParts);
   /** Change one payment row — what was typed against one chip. */
   const setPart = (i: number, patch: Partial<TillPart>) =>
     setPayParts((parts) =>
@@ -1014,15 +1238,64 @@ export function StockOutPage() {
   const saleRefShown = saleRefNeeded(source, payParts);
   const saleRef = saleRefShown ? payRef : "";
   const payProblems = tillProblems({
-    total,
+    total: collect,
     source,
     parts: payParts,
     ref: saleRef,
     // A debt needs somebody to collect it from (owner ask 2026-09-24).
     debtor: customer ?? null,
+    phone: customer?.phone ?? null,
   });
-  /** Something is owed and nobody is named — the customer box goes red. */
-  const debtorMissing = payChecked && payProblems.includes("NO_DEBTOR");
+  /**
+   * What the customer card still owes an answer to: a phone number (every sale
+   * outside the marketplaces) or a debtor. One sentence, the stricter first.
+   */
+  const customerProblem = payProblems.find(
+    (p) => p === "NO_PHONE" || p === "NO_DEBTOR",
+  );
+  /** …and the customer box goes red once *Pay & finish* has asked. */
+  const customerMissing = payChecked && customerProblem !== undefined;
+  /**
+   * A picked customer with no usable number, off the marketplaces: the card
+   * takes it there, at the counter, rather than sending staff to Customers.
+   */
+  const phoneWanted =
+    customer !== undefined && !phoneExempt(source) && !phoneOk(customer.phone);
+  /** What is typed into that box, and why it was refused. Per customer. */
+  const [phoneEntry, setPhoneEntry] = useState<{
+    id?: string;
+    value: string;
+    error?: string;
+  }>({ value: "" });
+  const phoneBox =
+    phoneEntry.id === customer?.id
+      ? phoneEntry
+      : { value: "", error: undefined };
+  const savePhone = () => {
+    if (!customer) return;
+    const value = phoneBox.value.trim();
+    // One number, one customer: PostgreSQL refuses the second.
+    const other = customerWithPhone(db.customers, value, customer.id);
+    const error = !phoneOk(value)
+      ? t("till.phoneShort", "Type the whole number — at least 9 digits.")
+      : other
+        ? t(
+            "customers.phoneTaken",
+            "This number is already saved as {{name}}.",
+            {
+              name: customerLabel(other),
+            },
+          )
+        : undefined;
+    if (error) {
+      setPhoneEntry({ id: customer.id, value: phoneBox.value, error });
+      return;
+    }
+    mutate((d) => {
+      const c = d.customers.find((x) => x.id === customer.id);
+      if (c) c.phone = value;
+    });
+  };
   /** A method, spelled for a person. Shopee and Tokopedia are names. */
   const methodLabel = (m: TillMethod): string =>
     m === "TRANSFER"
@@ -1052,6 +1325,11 @@ export function StockOutPage() {
         return t(
           "pos.payNeedsRefs",
           "Type the marketplace's order number for every Shopee or Tokopedia payment.",
+        );
+      case "NO_PHONE":
+        return t(
+          "till.noPhone",
+          "Add the customer's phone number — every sale outside Shopee, Tokopedia and TikTok needs one.",
         );
       case "NO_DEBTOR":
         return t(
@@ -1225,14 +1503,27 @@ export function StockOutPage() {
       listPrices[l.serial!] = listed;
     }
     // What the chips say, as the payment list every finance screen reads.
-    const parts = tillPayments({
-      total,
-      parts: payParts,
-      at: new Date().toISOString(),
-      ...(payDueAt ? { dueAt: payDueAt } : {}),
-      ...(saleRef.trim() ? { ref: saleRef } : {}),
-      newId: () => nextId("pay"),
-    });
+    const parts = [
+      // The DP first: it was paid first, and it is the reservation's own row.
+      ...dpPaid.map((d) => d.payment),
+      // What the trade-in paid of the bill: not money, not in the balance.
+      ...(split.paid > 0
+        ? [
+            {
+              ...newTradeInPayment(nextId("pay"), new Date().toISOString()),
+              amount: split.paid,
+            },
+          ]
+        : []),
+      ...tillPayments({
+        total: collect,
+        parts: payParts,
+        at: new Date().toISOString(),
+        ...(payDueAt ? { dueAt: payDueAt } : {}),
+        ...(saleRef.trim() ? { ref: saleRef } : {}),
+        newId: () => nextId("pay"),
+      }),
+    ];
     const order: Order = {
       id: nextId("o"),
       code,
@@ -1261,14 +1552,19 @@ export function StockOutPage() {
       shippingAddress: shipped ? composeAddress(address) : undefined,
       // The headline method: the first one picked. Each part carries its
       // own on `payments`; a marketplace is the MARKETPLACE code.
-      payMethod: tillMethod(payParts[0]?.method ?? "TUNAI").code,
+      payMethod:
+        collect === 0 && !tradeOver && split.paid > 0
+          ? TRADE_IN_METHOD
+          : tillMethod(
+              tradeOver ? payoutMethod : (payParts[0]?.method ?? "TUNAI"),
+            ).code,
       /*
        * The bill in parts, and `settled` as a projection over them (owner ask
        * 2026-09-08). A trade-in that covers the whole bill leaves nothing to
        * pay, which is settled rather than forever "unpaid".
        */
       payments: parts,
-      settled: total === 0 || isSettled(total, parts),
+      settled: recordedTotal === 0 || isSettled(recordedTotal, parts),
       extra: totals.extra || undefined,
       /*
        * `extra` above is the TOTAL and this is its label; `fees` below is the
@@ -1294,10 +1590,15 @@ export function StockOutPage() {
                 : t("pos.extra", "Extra")
           : undefined,
       fees: namedFees.length > 0 ? namedFees.map((f) => ({ ...f })) : undefined,
+      // The QC taken in the dialog goes onto the unit below; the order's
+      // `TradeIn` row has no column for it.
       tradeIns:
-        tradeIns.length > 0 ? tradeIns.map((x) => ({ ...x })) : undefined,
-      total,
+        tradeIns.length > 0
+          ? tradeIns.map(({ qc: _qc, ...x }) => ({ ...x }))
+          : undefined,
+      total: recordedTotal,
       reservationId: fromReservations[0],
+      ...(tradeIns.length > 0 ? { tradeInGross: true } : {}),
     };
 
     let closed = 0;
@@ -1356,6 +1657,9 @@ export function StockOutPage() {
            */
           appendEvent(d, l.serial!, {
             type: "DICATAT",
+            // Names the sale, so deleting it or swapping this unit off it
+            // takes the note too (owner report 2026-11-05).
+            refCode: code,
             note:
               price < asking
                 ? t(
@@ -1394,6 +1698,28 @@ export function StockOutPage() {
         const r = d.discounts.find((x) => x.id === rule.id);
         if (r) r.used += 1;
       }
+      // The DP this sale took (2026-10-27): the reservation's own payment is
+      // the sale's now too — before the projection, so a hold whose DP is on
+      // a sale can close as collected.
+      for (const dp of dpPaid) {
+        const r = d.reservations.find((x) => x.id === dp.payment.reservationId);
+        if (r?.dp) r.dp.orderId = order.id;
+      }
+      // Sold over a hold nobody paid for (2026-10-27): the unit leaves that
+      // hold, the hold says so in its note, and the server leaves a colleague
+      // the task of telling the customer.
+      for (const { serial, reservation } of soldOver) {
+        const r = d.reservations.find((x) => x.id === reservation.id);
+        if (!r) continue;
+        r.items = r.items.filter((i) => i.serial !== serial);
+        const line = t(
+          "pos.soldOverNote",
+          "{{serial}} was sold to another buyer on {{code}}.",
+          { serial, code },
+        );
+        r.note = r.note.trim() ? `${r.note.trim()}\n${line}` : line;
+        if (r.items.length === 0) r.status = "CANCELLED";
+      }
       // Header projections, in the same transaction as the sale that moved the
       // units. A hold whose last machine has just gone reads DONE; one with
       // machines left stays ACTIVE, which is what partial collection is.
@@ -1401,6 +1727,13 @@ export function StockOutPage() {
         d,
         chosen.map((l) => l.serial!),
       );
+      // A visit this sale came out of is done: the customer came and bought
+      // (2026-10-27). A visit holds no unit, so nothing above closes it.
+      for (const id of fromReservations) {
+        const visit = d.reservations.find((r) => r.id === id);
+        if (visit && isVisit(visit) && visit.status === "ACTIVE")
+          visit.status = "DONE";
+      }
       // CLAUDE.md's one sanctioned hard delete: the QC photographs of a
       // machine go, row and file, the moment it is sold. The `UnitEvent`
       // ledger above still records the sale, so the timeline is intact —
@@ -1429,52 +1762,40 @@ export function StockOutPage() {
        * confirming at the bench.
        */
       for (const x of tradeIns) {
-        const serial = (x.serial ?? "").trim().toUpperCase();
-        // An accessory is a quantity, not a unit (2026-09-19): the piece goes
-        // onto the stock ledger at what the shop allowed for it, and nothing
-        // is minted.
-        if (x.skuId && !skuTracksSerial(d, x.skuId)) {
-          d.stockMoves.push({
-            id: nextId("sm"),
-            skuId: x.skuId,
-            locationId: d.myWarehouseId,
-            qty: 1,
-            cost: x.value,
-            type: "TUKAR_TAMBAH",
-            at,
-            refCode: code,
-            orderId: order.id,
-            note: x.label,
-            staff: currentStaffName(),
-          });
-          continue;
-        }
-        if (serial === "") continue;
-        if (d.units.some((u) => u.serial === serial)) continue;
-        d.units.push({
-          serial,
-          // The variant when the dialog recognised one, and "" when it did
-          // not. An unrecognised machine is assigned its product at QC, which
-          // is what QC is for — inventing a SKU at the till to hold it would
-          // put a product in the catalogue nobody chose to sell.
-          skuId: x.skuId ?? "",
-          status: "QC",
-          locationId: d.myWarehouseId,
-          buy: x.value,
-          description: x.label,
-          poId: null,
-          ...(gradeForCondition(x.condition ?? "SECOND", x.grade)
-            ? { grade: gradeForCondition(x.condition ?? "SECOND", x.grade)! }
-            : {}),
-        });
-        appendEvent(d, serial, {
-          type: "DITERIMA",
-          toStatus: "QC",
-          refCode: code,
-          note: t("pos.ledgerTradeIn", "Trade-in on {{code}}: {{label}}", {
+        bookTradeIn(d, x, {
+          code,
+          orderId: order.id,
+          at,
+          staff: currentStaffName(),
+          nextId,
+          appendEvent,
+          ensureQcDescription,
+          receivedNote: t(
+            "pos.ledgerTradeIn",
+            "Trade-in on {{code}}: {{label}}",
+            { code, label: x.label },
+          ),
+          qcNote: t("pos.ledgerTradeInQc", "QC at the till on {{code}}", {
             code,
-            label: x.label,
           }),
+        });
+      }
+      /*
+       * The money handed back for a trade-in worth more than the bill — a
+       * real expense, reconciled against the bank like any other, carrying
+       * who it went to and the transfer's reference (owner 2026-10-31).
+       */
+      if (tradeOver) {
+        d.expenses.unshift({
+          id: nextId("e"),
+          kind: TRADE_IN_EXPENSE,
+          amount: payout,
+          date: dayjs(at).format("YYYY-MM-DD"),
+          method: tillMethod(payoutMethod).code,
+          orderId: order.id,
+          ...(payoutTo.trim() ? { note: payoutTo.trim() } : {}),
+          ...(payoutRef.trim() ? { ref: payoutRef.trim() } : {}),
+          createdAt: at,
         });
       }
 
@@ -1508,10 +1829,10 @@ export function StockOutPage() {
           t("pos.holdsCollected", "{{count}} held unit(s) collected.", {
             count: closed,
           }),
-        parts.some((p) => p.state === "PENDING") &&
+        parts.some((p) => p.channel !== undefined) &&
           t(
-            "pos.marketplacePendingToast",
-            "The marketplace has not paid this out yet — mark it received under Pending & Receivables once it lands.",
+            "pos.marketplaceBalanceToast",
+            "Its marketplace part is in that marketplace's balance until a withdrawal is recorded.",
           ),
       ]
         .filter(Boolean)
@@ -1542,6 +1863,8 @@ export function StockOutPage() {
     // sale starts on the first method alone, with nothing typed.
     setPayParts((parts) => [{ method: parts[0]?.method ?? "TUNAI" }]);
     setPayRef("");
+    setPayoutTo("");
+    setPayoutRef("");
     setPayDueAt(undefined);
     setPayChecked(false);
   };
@@ -1601,7 +1924,8 @@ export function StockOutPage() {
       addSuggestion(left[0]!.serial);
       return;
     }
-    setPickingSku(row.sku.id);
+    setChooserQuery("");
+    setPickingRow(row.key);
   };
 
   /**
@@ -1720,13 +2044,13 @@ export function StockOutPage() {
   })();
 
   /**
-   * The catalogue — one row per variant, with what is left of it.
+   * The catalogue — one row per variant and grade, with what is left of it.
    *
    * It listed every sellable SERIAL until 2026-08-27, one row each, and that
    * was honest and useless: a customer points at a machine and says "the Air,
    * the silver one", and the screen answered with forty rows of C02XY… that
    * all looked the same. A till lists models. WHICH machine goes out is a
-   * separate question, asked whenever there is a choice — `pickingSku` opens
+   * separate question, asked whenever there is a choice — `pickingRow` opens
    * the chooser where a serial's grade and battery are worth reading. A row
    * down to its last machine skips it (owner revision 2026-08-27); see
    * `pickFromRow`.
@@ -1780,18 +2104,27 @@ export function StockOutPage() {
         )
       }
     >
-      <Input.Search
-        allowClear
-        value={shelfQuery}
-        onChange={(e) => typeIntoShelf(e.target.value)}
-        onSearch={enterShelf}
-        placeholder={t(
-          "pos.searchOrScan",
-          "Search a product or variant — or type or scan a serial, which goes straight into the basket",
-        )}
-        aria-label={t("pos.searchShelf", "Search the stock")}
-        style={{ marginBottom: namedButNotSellable ? 4 : 12 }}
-      />
+      <Flex gap={8} style={{ marginBottom: namedButNotSellable ? 4 : 12 }}>
+        <Input.Search
+          allowClear
+          value={shelfQuery}
+          onChange={(e) => typeIntoShelf(e.target.value)}
+          onSearch={enterShelf}
+          placeholder={
+            compact
+              ? t("pos.searchShort", "Search product or serial")
+              : t(
+                  "pos.searchOrScan",
+                  "Search a product or variant — or type or scan a serial, which goes straight into the basket",
+                )
+          }
+          aria-label={t("pos.searchShelf", "Search the stock")}
+          style={{ flex: 1, minWidth: 0 }}
+        />
+        {/* Phone only (mockup e1): a read goes onto the sale exactly as a
+            handheld's scan does. */}
+        <ScanButton onScan={scanOntoSale} />
+      </Flex>
       {namedButNotSellable && (
         <Flex gap={6} align="center" wrap style={{ marginBottom: 12 }}>
           {namedButNotSellable.onSale ? (
@@ -1853,9 +2186,11 @@ export function StockOutPage() {
         <Flex vertical>
           {catalogue.map((row) => {
             const out = row.remaining === 0;
+            const product = `${row.sku.name} ${row.sku.variantLabel}`;
+            const grade = gradeText(row.grade, t("grade.new", "New"));
             return (
               <Flex
-                key={row.sku.id}
+                key={row.key}
                 align="center"
                 gap={12}
                 className="pos-shelf-row"
@@ -1866,9 +2201,17 @@ export function StockOutPage() {
                 role="button"
                 tabIndex={out ? -1 : 0}
                 aria-disabled={out || undefined}
-                aria-label={t("pos.pickFrom", "Choose a {{product}}", {
-                  product: `${row.sku.name} ${row.sku.variantLabel}`,
-                })}
+                // The grade is in the name: two rows of one variant differ by
+                // nothing else.
+                aria-label={
+                  grade === null
+                    ? t("pos.pickFrom", "Choose a {{product}}", { product })
+                    : t(
+                        "pos.pickFromGrade",
+                        "Choose a {{product}}, grade {{grade}}",
+                        { product, grade },
+                      )
+                }
                 style={{
                   padding: "10px 8px",
                   cursor: out ? "not-allowed" : "pointer",
@@ -1883,6 +2226,27 @@ export function StockOutPage() {
                   }
                 }}
               >
+                {/*
+                 * The grade first, beside the name (owner ask 2026-10-08): a
+                 * row is one variant in one grade, so the grade is half of
+                 * what the row IS. A slot of one width on every row, filled
+                 * or not, so the names line up down the list — a counted
+                 * product has no grade and still starts where the others do.
+                 * `plain`: a tooltip on a chip inside a row that is itself
+                 * one big button would fire on the way past.
+                 */}
+                {compact ? (
+                  // The grade tile on a phone (mockup e1).
+                  <GradeTile
+                    small
+                    grade={row.grade}
+                    counted={row.units.length === 0}
+                  />
+                ) : (
+                  <span className="pos-shelf-grade">
+                    {row.grade && <GradeTag grade={row.grade} plain />}
+                  </span>
+                )}
                 <Flex vertical style={{ flex: 1, minWidth: 0 }}>
                   <Typography.Text strong ellipsis>
                     {row.sku.name}
@@ -1896,20 +2260,6 @@ export function StockOutPage() {
                   </Typography.Text>
                 </Flex>
 
-                {/*
-                 * The grades present, not a price per grade. Two machines of
-                 * one variant in different condition ask the same money (owner
-                 * revision 2026-08-27) — the grade is recorded, shown, and
-                 * does not move the number.
-                 */}
-                <Flex gap={4}>
-                  {row.grades.map((g) => (
-                    // `plain`: a tooltip on every chip of a catalogue row that
-                    // is itself one big button would fire on the way past.
-                    <GradeTag key={g} grade={g} plain />
-                  ))}
-                </Flex>
-
                 <Typography.Text
                   type={out ? "danger" : "warning"}
                   style={{ fontSize: 12, whiteSpace: "nowrap" }}
@@ -1921,9 +2271,9 @@ export function StockOutPage() {
                       })}
                 </Typography.Text>
 
-                {/* A RANGE since 2026-09-08: the price is per serial, so a
-                    row holding an A and a C quotes two numbers. `single`
-                    collapses it where the machines agree. */}
+                {/* A RANGE since 2026-09-08: the price is per serial, so two
+                    machines of one grade can still ask two numbers — a tired
+                    battery. `single` collapses it where they agree. */}
                 <Typography.Text strong style={{ whiteSpace: "nowrap" }}>
                   {row.price.count === 0
                     ? fmtRp(row.sku.price)
@@ -1972,6 +2322,14 @@ export function StockOutPage() {
             >
               {l.serial ?? fmtNone()}
             </Typography.Text>
+            {/* Reserved for somebody else, unpaid (2026-10-27). */}
+            {soldOver.some((x) => x.serial === l.serial) && (
+              <Typography.Text type="warning" style={{ fontSize: 12 }}>
+                {t("pos.reservedNotPaid", "Reserved for {{name}}, not paid", {
+                  name: reservedFor(l.serial!),
+                })}
+              </Typography.Text>
+            )}
           </Flex>
           <Flex gap={0}>
             <Tooltip
@@ -2312,6 +2670,30 @@ export function StockOutPage() {
             {fmtRp(totals.total)}
           </Typography.Text>
         </Flex>
+        {tradeOver && (
+          <Flex justify="space-between">
+            <strong>{t("pos.payCustomer", "Pay the customer")}</strong>
+            <strong>{fmtRp(payout)}</strong>
+          </Flex>
+        )}
+        {/* The DP the reservation already took (2026-10-27): counted toward
+            the bill, so the payment below asks only for what is left. */}
+        {dpPaid.map((d) => (
+          <Flex key={d.payment.id} justify="space-between">
+            <span>
+              {t("pos.dpAlreadyPaid", "DP already paid ({{code}})", {
+                code: d.code,
+              })}
+            </span>
+            <span>−{fmtRp(d.payment.amount)}</span>
+          </Flex>
+        ))}
+        {dpTotal > 0 && (
+          <Flex justify="space-between">
+            <strong>{t("pos.leftToPay", "Left to pay")}</strong>
+            <strong>{fmtRp(collect)}</strong>
+          </Flex>
+        )}
         {belowCost.length > 0 && (
           <Typography.Text type="danger" style={{ fontSize: 12 }}>
             {t(
@@ -2388,7 +2770,7 @@ export function StockOutPage() {
                     // The customer's box is on its own card, below the
                     // payment's; scroll to the one the first problem is on.
                     const card = document.getElementById(
-                      payProblems[0] === "NO_DEBTOR"
+                      payProblems[0] === customerProblem
                         ? "till-customer"
                         : "till-payment",
                     );
@@ -2597,9 +2979,8 @@ export function StockOutPage() {
    * than by which control it happens to use: what comes off the bill, what
    * goes on it, how it is being paid, who is buying, and who gets the credit.
    *
-   * Nothing here is required except the channel, which has a default. The
-   * commonest sale in the shop — one machine, cash, walk-in, no receipt — is
-   * finished from the basket without this ever opening.
+   * Required here: the channel (it has a default), and outside the
+   * marketplaces a customer with a phone number.
    */
   /**
    * Everything that is not the basket — step two, all of it on one screen
@@ -2616,9 +2997,8 @@ export function StockOutPage() {
    * form should have to make — and the sections are short enough that the
    * whole of step two fits a scroll.
    *
-   * Nothing here is required except the channel, which has a default. The
-   * commonest sale in the shop — one machine, cash, walk-in, no receipt — is
-   * finished from step one and never sees this.
+   * Required here: the channel (it has a default), and outside the
+   * marketplaces a customer with a phone number.
    */
   const paymentDetail = (
     <Flex
@@ -2717,6 +3097,22 @@ export function StockOutPage() {
                 </Typography.Text>
                 <Flex align="center" gap={4}>
                   <Typography.Text>−{fmtRp(x.value)}</Typography.Text>
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label={t(
+                      "pos.editTradeIn",
+                      "Edit trade-in {{label}}",
+                      {
+                        label: x.label,
+                      },
+                    )}
+                    icon={<EditOutlined />}
+                    onClick={() => {
+                      setTradeEditing(x);
+                      setTradeOpen(true);
+                    }}
+                  />
                   <Button
                     type="text"
                     danger
@@ -2865,41 +3261,106 @@ export function StockOutPage() {
            * of them. One is the whole bill; several are a split, listed below
            * with the amounts. `lib/tillPayments.ts` has the arithmetic.
            */}
-          <Flex vertical gap={6}>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {t("pos.paymentUpper", "PAYMENT")}
-            </Typography.Text>
-            <Flex gap={6} wrap>
-              {TILL_METHODS.map((m) => {
-                const on = payParts.some((p) => p.method === m.key);
-                return (
+          {tradeOver ? (
+            /*
+             * The trade-in is worth more than the bill (owner ask 2026-10-31):
+             * the customer pays nothing and the shop hands them the rest, so
+             * the question is how that money leaves — cash or a transfer.
+             */
+            <Flex vertical gap={6}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t("pos.payoutUpper", "PAY THE CUSTOMER")}
+              </Typography.Text>
+              <Flex gap={6} wrap>
+                {TILL_METHODS.filter((m) => canPayInPart(m.key)).map((m) => (
                   <Button
                     key={m.key}
                     size="small"
                     shape="round"
-                    type={on ? "primary" : "default"}
-                    aria-pressed={on}
-                    // "Shopee" is a channel chip as well; this one is paying.
-                    aria-label={t("pos.payBy", "Pay by {{method}}", {
-                      method: methodLabel(m.key),
-                    })}
-                    onClick={() =>
-                      setPayParts((parts) =>
-                        toggleTillMethod(total, parts, m.key),
-                      )
-                    }
+                    type={payoutMethod === m.key ? "primary" : "default"}
+                    aria-pressed={payoutMethod === m.key}
+                    aria-label={t(
+                      "pos.payoutBy",
+                      "Pay the customer by {{method}}",
+                      {
+                        method: methodLabel(m.key),
+                      },
+                    )}
+                    onClick={() => setPayParts([{ method: m.key }])}
                   >
                     {methodLabel(m.key)}
                   </Button>
-                );
-              })}
-            </Flex>
-            {payChecked && payProblems.includes("NO_METHOD") && (
-              <Typography.Text type="danger" style={{ fontSize: 12 }}>
-                {payProblemText("NO_METHOD")}
+                ))}
+              </Flex>
+              <Typography.Text style={{ fontSize: 12 }}>
+                {t(
+                  "pos.payoutExplained",
+                  "The trade-in is worth more than the bill. The sale is recorded as {{bill}} income and the trade-in as a {{credit}} purchase; hand the customer {{payout}}.",
+                  {
+                    bill: fmtRp(totals.order.total),
+                    credit: fmtRp(totals.tradeCredit),
+                    payout: fmtRp(payout),
+                  },
+                )}
               </Typography.Text>
-            )}
-          </Flex>
+              <Input
+                value={payoutTo}
+                onChange={(e) => setPayoutTo(e.target.value)}
+                aria-label={t("pos.payoutTo", "Paid to")}
+                placeholder={t(
+                  "pos.payoutToPlaceholder",
+                  "Paid to — e.g. BCA 0671705342 · Abdul Basid",
+                )}
+              />
+              {payoutMethod === "TRANSFER" && (
+                <Input
+                  value={payoutRef}
+                  onChange={(e) => setPayoutRef(e.target.value)}
+                  aria-label={t("pos.payoutRef", "Transfer reference")}
+                  placeholder={t(
+                    "pos.payoutRefPlaceholder",
+                    "Transfer reference number",
+                  )}
+                />
+              )}
+            </Flex>
+          ) : (
+            <Flex vertical gap={6}>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t("pos.paymentUpper", "PAYMENT")}
+              </Typography.Text>
+              <Flex gap={6} wrap>
+                {TILL_METHODS.map((m) => {
+                  const on = payParts.some((p) => p.method === m.key);
+                  return (
+                    <Button
+                      key={m.key}
+                      size="small"
+                      shape="round"
+                      type={on ? "primary" : "default"}
+                      aria-pressed={on}
+                      // "Shopee" is a channel chip as well; this one is paying.
+                      aria-label={t("pos.payBy", "Pay by {{method}}", {
+                        method: methodLabel(m.key),
+                      })}
+                      onClick={() =>
+                        setPayParts((parts) =>
+                          toggleTillMethod(total, parts, m.key),
+                        )
+                      }
+                    >
+                      {methodLabel(m.key)}
+                    </Button>
+                  );
+                })}
+              </Flex>
+              {payChecked && payProblems.includes("NO_METHOD") && (
+                <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                  {payProblemText("NO_METHOD")}
+                </Typography.Text>
+              )}
+            </Flex>
+          )}
 
           {payRows.rows.length > 0 && total > 0 && (
             <Flex vertical gap={8}>
@@ -3153,8 +3614,8 @@ export function StockOutPage() {
           {payParts.some((p) => isMarketplaceMethod(p.method)) && (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {t(
-                "pos.marketplaceHoldsPart",
-                "The marketplace holds its part until it pays out — mark it received under Pending & Receivables.",
+                "pos.marketplaceBalancePart",
+                "A Shopee or Tokopedia part goes into that marketplace's balance. It reaches the bank when a withdrawal is recorded on Income & Expense.",
               )}
             </Typography.Text>
           )}
@@ -3165,32 +3626,37 @@ export function StockOutPage() {
         id="till-customer"
         title={t("pos.customerDetail", "Customer detail")}
         extra={
-          <Typography.Text type={debtorMissing ? "danger" : "secondary"}>
+          <Typography.Text type={customerMissing ? "danger" : "secondary"}>
             {customer
               ? customerLine(customer)
-              : debtorMissing
-                ? t("pos.customerNeeded", "Needed — something is owed")
-                : t("pos.noCustomer", "Not recorded")}
+              : !customerMissing
+                ? t("pos.noCustomer", "Not recorded")
+                : customerProblem === "NO_PHONE"
+                  ? t("pos.phoneNeeded", "Needed — phone number")
+                  : t("pos.customerNeeded", "Needed — something is owed")}
           </Typography.Text>
         }
       >
         <Form layout="vertical">
           <Flex gap={12} align="end" wrap>
-            {/* Required only while the sale leaves something owed (owner ask
-                2026-09-24): a debt needs somebody to collect it from, and a
-                sale paid in full still needs nobody. */}
+            {/* Required outside the marketplaces (the phone number), and on
+                any sale that leaves something owed (owner ask 2026-09-24). */}
             <Form.Item
               label={t("pos.customer", "Customer")}
-              required={payRows.owed > 0}
-              validateStatus={debtorMissing ? "error" : undefined}
-              help={debtorMissing ? payProblemText("NO_DEBTOR") : undefined}
+              required={payRows.owed > 0 || !phoneExempt(source)}
+              validateStatus={customerMissing ? "error" : undefined}
+              help={
+                customerMissing && customerProblem
+                  ? payProblemText(customerProblem)
+                  : undefined
+              }
               style={{ flex: "1 1 320px", marginBottom: 12 }}
             >
               <Select
                 showSearch
                 allowClear
                 value={customerId}
-                status={debtorMissing ? "error" : undefined}
+                status={customerMissing ? "error" : undefined}
                 optionFilterProp="label"
                 placeholder={t("pos.searchNameOrPhone", "Search name or phone")}
                 options={db.customers.map((c) => ({
@@ -3214,6 +3680,38 @@ export function StockOutPage() {
               </Button>
             </Form.Item>
           </Flex>
+
+          {phoneWanted && (
+            <Flex gap={12} align="end" wrap>
+              <Form.Item
+                label={t("till.theirPhone", "Their phone number")}
+                htmlFor="till-customer-phone"
+                required
+                validateStatus={phoneBox.error ? "error" : undefined}
+                help={phoneBox.error}
+                style={{ flex: "1 1 320px", marginBottom: 12 }}
+              >
+                <Input
+                  id="till-customer-phone"
+                  inputMode="tel"
+                  placeholder="+62…"
+                  value={phoneBox.value}
+                  onChange={(e) =>
+                    setPhoneEntry({ id: customer.id, value: e.target.value })
+                  }
+                  onPressEnter={(e) => {
+                    e.preventDefault();
+                    savePhone();
+                  }}
+                />
+              </Form.Item>
+              <Form.Item style={{ marginBottom: 12 }}>
+                <Button onClick={savePhone}>
+                  {t("till.savePhone", "Save number")}
+                </Button>
+              </Form.Item>
+            </Flex>
+          )}
 
           {customer && (
             <Descriptions
@@ -3585,7 +4083,7 @@ export function StockOutPage() {
             // off any other screen.
             const paid = unit
               ? costOf(unit)
-              : { buy: 0, shippingTax: 0, repair: 0, total: 0 };
+              : { buy: 0, shippingTax: 0, repair: 0, writeDown: 0, total: 0 };
             const cost = paid.total;
             const margin =
               charged > 0 ? ((charged - cost) / charged) * 100 : null;
@@ -3715,29 +4213,68 @@ export function StockOutPage() {
        * under them. Picked rows leave the list as they are taken, the count in
        * the title comes down, and *Done* closes it — or it closes itself when
        * there is nothing left to pick.
+       *
+       * One row is one variant in ONE grade since 2026-10-08, so every unit
+       * here shares the grade in the heading, and a search box over the
+       * serials sits on top (owner ask, same day): a row of nine units is
+       * found by the serial on the sticker faster than by reading nine notes.
+       * Enter takes the unit when the search has narrowed to one.
        */}
       <Modal
-        open={pickingSku !== undefined}
+        open={pickingRow !== undefined}
         title={t("pos.whichMachine", "Which unit?")}
         footer={
-          <Button type="primary" onClick={() => setPickingSku(undefined)}>
+          <Button type="primary" onClick={() => setPickingRow(undefined)}>
             {t("pos.done", "Done")}
           </Button>
         }
         width={720}
-        onCancel={() => setPickingSku(undefined)}
+        onCancel={() => setPickingRow(undefined)}
       >
         {(() => {
-          const row = catalogue.find((r) => r.sku.id === pickingSku);
+          const row = catalogue.find((r) => r.key === pickingRow);
           if (!row) return null;
           const taken = new Set(lines.map((l) => l.serial));
           const left = row.units.filter((u) => !taken.has(u.serial));
           const chosen = row.units.filter((u) => taken.has(u.serial));
+          const shown = left.filter((u) =>
+            serialMatchesQuery(chooserQuery, u.serial),
+          );
+          /** Put a unit on the sale; close once nothing is left to pick. */
+          const pick = (serial: string) => {
+            addSuggestion(serial);
+            setChooserQuery("");
+            if (left.length === 1) setPickingRow(undefined);
+            else chooserSearch.current?.focus();
+          };
           return (
             <Flex vertical gap={12}>
-              <Typography.Text type="secondary">
-                {row.sku.name} {row.sku.variantLabel}
-              </Typography.Text>
+              <Flex align="center" gap={8}>
+                {row.grade && <GradeTag grade={row.grade} />}
+                <Typography.Text type="secondary">
+                  {row.sku.name} {row.sku.variantLabel}
+                </Typography.Text>
+              </Flex>
+              {left.length > 0 && (
+                <Input.Search
+                  // A fresh box on every row opened: `pickFromRow` empties it.
+                  ref={chooserSearch}
+                  allowClear
+                  value={chooserQuery}
+                  onChange={(e) => setChooserQuery(e.target.value)}
+                  // Enter, never the clear button: antd reports both here, and
+                  // clearing a box narrowed to one unit must not sell it.
+                  onSearch={(value, _e, info) => {
+                    if (info?.source === "clear") return;
+                    const hits = left.filter((u) =>
+                      serialMatchesQuery(value, u.serial),
+                    );
+                    if (hits.length === 1) pick(hits[0]!.serial);
+                  }}
+                  placeholder={t("pos.searchSerial", "Search the serial")}
+                  aria-label={t("pos.searchSerial", "Search the serial")}
+                />
+              )}
               {/* What this dialog has already put on the sale, so somebody
                   taking three of a kind can see how many they have without
                   closing it to look at the basket. */}
@@ -3763,7 +4300,15 @@ export function StockOutPage() {
                   )}
                 </Typography.Text>
               )}
-              {left.map((u) => {
+              {left.length > 0 && shown.length === 0 && (
+                <Typography.Text type="secondary">
+                  {t(
+                    "pos.noSerialMatches",
+                    "No unit here has a serial like that.",
+                  )}
+                </Typography.Text>
+              )}
+              {shown.map((u) => {
                 // In whichever units this machine's era reports — a 2017
                 // body says "312 cycles", an M2 says "94%".
                 const battery = readUnitBattery(u, db, batterySettings);
@@ -3787,7 +4332,6 @@ export function StockOutPage() {
                         {u.description || t("pos.noNote", "No QC note")}
                       </Typography.Text>
                     </Flex>
-                    <GradeTag grade={u.grade} />
                     {battery.grade !== null && (
                       <Tag color={BATTERY_GRADE_COLOR[battery.grade]}>
                         {battery.text}
@@ -3810,6 +4354,15 @@ export function StockOutPage() {
                         <Tag color="orange">{t("pos.onHold", "On hold")}</Tag>
                       </Tooltip>
                     )}
+                    {softHeld.has(u.serial) && (
+                      <Tag color="gold">
+                        {t(
+                          "pos.reservedNotPaid",
+                          "Reserved for {{name}}, not paid",
+                          { name: reservedFor(u.serial) },
+                        )}
+                      </Tag>
+                    )}
                     <Button
                       type="primary"
                       size="small"
@@ -3820,12 +4373,9 @@ export function StockOutPage() {
                       aria-label={t("pos.pickAria", "Pick {{serial}}", {
                         serial: u.serial,
                       })}
-                      onClick={() => {
-                        addSuggestion(u.serial);
-                        // Closes only when this was the last one. Otherwise it
-                        // stays open for the next machine — see the docblock.
-                        if (left.length === 1) setPickingSku(undefined);
-                      }}
+                      // Closes only when this was the last one. Otherwise it
+                      // stays open for the next machine — see the docblock.
+                      onClick={() => pick(u.serial)}
                     >
                       {t("pos.pickThisOne", "Pick")}
                     </Button>
@@ -3840,10 +4390,23 @@ export function StockOutPage() {
       <TradeInDialog
         open={tradeOpen}
         db={db}
-        onCancel={() => setTradeOpen(false)}
-        onAdd={(draft) => {
-          setTradeIns((prev) => [...prev, { id: nextId("ti"), ...draft }]);
+        {...(tradeEditing ? { initial: tradeEditing } : {})}
+        onCancel={() => {
           setTradeOpen(false);
+          setTradeEditing(null);
+        }}
+        onAdd={(draft) => {
+          // An edit replaces the line where it stands, under its own id.
+          const editing = tradeEditing;
+          setTradeIns((prev) =>
+            editing
+              ? prev.map((y) =>
+                  y.id === editing.id ? { id: editing.id, ...draft } : y,
+                )
+              : [...prev, { id: nextId("ti"), ...draft }],
+          );
+          setTradeOpen(false);
+          setTradeEditing(null);
         }}
       />
 
@@ -3926,7 +4489,9 @@ export function StockOutPage() {
         okText={
           belowCost.length > 0
             ? t("pos.recordAtALoss", "Record at a loss")
-            : t("pos.confirmOk", "Record it")
+            : soldOver.length > 0
+              ? t("pos.sellAnyway", "Sell anyway")
+              : t("pos.confirmOk", "Record it")
         }
         okButtonProps={{ danger: belowCost.length > 0 }}
         cancelText={t("pos.confirmCancel", "Not yet")}
@@ -3958,11 +4523,37 @@ export function StockOutPage() {
                   </Typography.Text>
                 ),
               },
+              ...dpPaid.map((d) => ({
+                key: `dp-${d.payment.id}`,
+                label: t("pos.dpShort", "DP"),
+                children: t(
+                  "pos.dpConfirmLine",
+                  "{{amount}} already paid ({{code}})",
+                  { amount: fmtRp(d.payment.amount), code: d.code },
+                ),
+              })),
               {
                 key: "c",
                 label: t("pos.channel", "CHANNEL"),
                 children: channelOf(source)?.label ?? source,
               },
+              ...(tradeOver
+                ? [
+                    {
+                      key: "payout",
+                      label: t("pos.payCustomer", "Pay the customer"),
+                      children: (
+                        <Typography.Text strong>
+                          {methodLabel(payoutMethod)} · {fmtRp(payout)}
+                          {payoutTo.trim() ? ` · ${payoutTo.trim()}` : ""}
+                          {payoutRef.trim()
+                            ? ` · ${t("pos.refShort", "Ref {{ref}}", { ref: payoutRef.trim() })}`
+                            : ""}
+                        </Typography.Text>
+                      ),
+                    },
+                  ]
+                : []),
               {
                 key: "p",
                 label: t("pos.paymentUpper", "PAYMENT"),
@@ -4040,11 +4631,35 @@ export function StockOutPage() {
               )}
             />
           )}
+          {/* Reserved for somebody else who paid no DP (2026-10-27): on sale
+              all along, so this sale may take it — after asking. */}
+          {soldOver.map(({ serial, reservation }) => {
+            const who = db.customers.find(
+              (c) => c.id === reservation.customerId,
+            );
+            return (
+              <Alert
+                key={serial}
+                type="warning"
+                showIcon
+                title={t(
+                  "pos.soldOverAsk",
+                  "{{serial}} is held for {{name}}, not paid. Sell anyway?",
+                  { serial, name: who ? customerLabel(who) : reservation.code },
+                )}
+                description={t(
+                  "pos.soldOverBody",
+                  "Recording the sale takes it off {{code}}, and a colleague gets the task of telling them.",
+                  { code: reservation.code },
+                )}
+              />
+            );
+          })}
           {payParts.some((p) => isMarketplaceMethod(p.method)) && (
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {t(
-                "pos.marketplaceHoldsPart",
-                "The marketplace holds its part until it pays out — mark it received under Pending & Receivables.",
+                "pos.marketplaceBalancePart",
+                "A Shopee or Tokopedia part goes into that marketplace's balance. It reaches the bank when a withdrawal is recorded on Income & Expense.",
               )}
             </Typography.Text>
           )}
@@ -4126,8 +4741,8 @@ export function StockOutPage() {
       >
         <Typography.Paragraph type="secondary">
           {t(
-            "pos.reservationPickerHint",
-            "Picking one loads its unit and customer into the sale below. The hold is released when you record the sale, not now.",
+            "pos.reservationPickerHintDp",
+            "Picking one loads its units, its customer and any DP into the sale below. Only a reservation with a DP holds its units; without one they are still on sale.",
           )}
         </Typography.Paragraph>
         <ProTable
@@ -4157,25 +4772,44 @@ export function StockOutPage() {
               key: "units",
               searchable: true,
               searchValue: (r) =>
-                heldItems(db, r)
-                  .map(
+                [
+                  ...heldItems(db, r).map(
                     (i) =>
                       `${i.serial} ${skuOf(i.serial)?.name ?? ""} ${skuOf(i.serial)?.variantLabel ?? ""}`,
-                  )
-                  .join(" "),
-              render: (_, r) => (
-                <Flex vertical gap={2}>
-                  {heldItems(db, r).map((i) => (
-                    <span key={i.id}>
-                      {skuOf(i.serial)?.name ?? fmtNone()}{" "}
-                      {skuOf(i.serial)?.variantLabel ?? ""}{" "}
-                      <Typography.Text type="secondary">
-                        {i.serial}
-                      </Typography.Text>
-                    </span>
-                  ))}
-                </Flex>
-              ),
+                  ),
+                  ...productItems(r).map((i) => productLine(i.skuId)),
+                ].join(" "),
+              render: (_, r) =>
+                isVisit(r) && productItems(r).length > 0 ? (
+                  // A reservation of products (2026-11-13): which unit goes
+                  // out is picked off the shelf here.
+                  <Flex vertical gap={2}>
+                    {productItems(r).map((i) => (
+                      <span key={i.id}>
+                        {productLine(i.skuId)}{" "}
+                        <Typography.Text type="secondary">
+                          {t("reservations.anyUnit", "Any unit")}
+                        </Typography.Text>
+                      </span>
+                    ))}
+                  </Flex>
+                ) : isVisit(r) ? (
+                  <Tag color="cyan" style={{ marginInline: 0 }}>
+                    {t("pos.visit", "Visit")}
+                  </Tag>
+                ) : (
+                  <Flex vertical gap={2}>
+                    {heldItems(db, r).map((i) => (
+                      <span key={i.id}>
+                        {skuOf(i.serial)?.name ?? fmtNone()}{" "}
+                        {skuOf(i.serial)?.variantLabel ?? ""}{" "}
+                        <Typography.Text type="secondary">
+                          {i.serial}
+                        </Typography.Text>
+                      </span>
+                    ))}
+                  </Flex>
+                ),
             },
             {
               title: t("pos.cameFrom", "Came from"),
@@ -4192,9 +4826,29 @@ export function StockOutPage() {
               },
             },
             {
-              title: t("pos.holdUntil", "Hold until"),
+              title: t("pos.expectedOn", "Expected on"),
               dataIndex: "when",
               render: fmtDateTime,
+            },
+            {
+              // Only a DP holds (2026-10-27). A DP already paid counts toward
+              // the sale; none means the units were never off sale.
+              title: t("pos.dp", "DP"),
+              key: "dp",
+              render: (_, r) =>
+                isVisit(r) && !r.dp && productItems(r).length === 0 ? (
+                  fmtNone()
+                ) : r.dp ? (
+                  <Typography.Text>
+                    {t("pos.dpPaidShort", "{{amount}} paid", {
+                      amount: fmtRp(r.dp.amount),
+                    })}
+                  </Typography.Text>
+                ) : (
+                  <Tag color="gold" style={{ marginInline: 0 }}>
+                    {t("dp.notPaid", "Not paid")}
+                  </Tag>
+                ),
             },
             {
               title: t("pos.price", "Price"),
@@ -4219,18 +4873,37 @@ export function StockOutPage() {
               key: "actions",
               width: COLUMN.actionsPair,
               render: (_, r) => (
-                <Button
-                  type="primary"
-                  size="small"
-                  onClick={() => applyReservations([r.id])}
-                >
-                  {t("pos.useThis", "Use this")}
-                </Button>
+                <Flex gap={8} wrap>
+                  {recordDpBlock(db, r) === undefined && (
+                    <Button size="small" onClick={() => setDpFor(r.id)}>
+                      {t("dp.record", "Record DP")}
+                    </Button>
+                  )}
+                  <Button
+                    type="primary"
+                    size="small"
+                    onClick={() => applyReservations([r.id])}
+                  >
+                    {t("pos.useThis", "Use this")}
+                  </Button>
+                </Flex>
               ),
             },
           ]}
         />
       </Modal>
+
+      <RecordDpModal
+        reservation={
+          dpFor ? (db.reservations.find((r) => r.id === dpFor) ?? null) : null
+        }
+        customerName={(() => {
+          const r = db.reservations.find((x) => x.id === dpFor);
+          const c = db.customers.find((x) => x.id === r?.customerId);
+          return c ? customerLabel(c) : fmtNone();
+        })()}
+        onClose={() => setDpFor(null)}
+      />
 
       <Modal
         title={t("pos.addCustomer", "Add customer")}
@@ -4238,6 +4911,25 @@ export function StockOutPage() {
         onCancel={() => setNewCustomerOpen(false)}
         onOk={() =>
           ncForm.validateFields().then((v) => {
+            // The number is already a customer's (owner report 2026-12-01):
+            // pick them rather than file a second record, which PostgreSQL
+            // refuses — taking the sale down with it. The same rule as a
+            // reservation and a buy-back, which upsert on the number.
+            const existing = customerWithPhone(db.customers, v.phone);
+            if (existing) {
+              setCustomerId(existing.id);
+              setSavedAddressId(undefined);
+              setNewCustomerOpen(false);
+              ncForm.resetFields();
+              message.info(
+                t(
+                  "pos.customerExists",
+                  "This number is already saved as {{name}} — picked them.",
+                  { name: customerLabel(existing) },
+                ),
+              );
+              return;
+            }
             const id = nextId("c");
             const added = {
               id,

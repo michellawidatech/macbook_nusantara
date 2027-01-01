@@ -4,10 +4,14 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { Spin } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { AppLayout } from "./layouts/AppLayout.js";
-import { useSession, watchSession } from "./lib/session.js";
+import { hasChatbot, useSession, watchSession } from "./lib/session.js";
 import { LoginPage } from "./routes/LoginPage.js";
 import { ChangePasswordPage } from "./routes/ChangePasswordPage.js";
+import { StoreMovedPage } from "./routes/StoreMovedPage.js";
 import { PAGE_ROUTES } from "./pages.js";
+import { isChatbotPath, isFinancePath } from "./layouts/navigation.js";
+import { FinanceLocked } from "./routes/finance/FinanceLocked.js";
+import { AuditPage } from "./routes/audit/AuditPage.js";
 
 export function App() {
   const session = useSession();
@@ -34,16 +38,47 @@ export function App() {
   if (staff.mustChangePassword) {
     return <ChangePasswordPage staff={staff} />;
   }
+  // This tab was loaded for the other store (2026-12-04): nothing more is
+  // saved from it until it is loaded again.
+  if (staff.storeMoved === true) {
+    return <StoreMovedPage />;
+  }
   return (
     <Routes>
       <Route
         path="/login"
         element={<Navigate to="/stock/inventory" replace />}
       />
+      {/* The chatbot audit (2026-11-18): its own full-screen layout, for the
+          one account with the switch; the API refuses everybody else. */}
+      <Route
+        path="/audit"
+        element={
+          staff.canViewAudit && hasChatbot(staff) ? (
+            <AuditPage />
+          ) : (
+            <Navigate to="/stock/inventory" replace />
+          )
+        }
+      />
       <Route element={<AppLayout staff={staff} />}>
         {/* The pages come from `pages.tsx` — one table of every screen. */}
         {PAGE_ROUTES.map((r) => (
-          <Route key={r.path} path={r.path} element={r.element} />
+          <Route
+            key={r.path}
+            path={r.path}
+            element={
+              isFinancePath(r.path) && !staff.canViewFinance ? (
+                <FinanceLocked />
+              ) : isChatbotPath(r.path) && !hasChatbot(staff) ? (
+                // An install without a chatbot (2026-12-04): a bookmark
+                // to /chat lands on stock, like any unknown path.
+                <Navigate to="/stock/inventory" replace />
+              ) : (
+                r.element
+              )
+            }
+          />
         ))}
 
         {/* The shift opens on stock, which is the screen a shift opens on. */}
@@ -94,6 +129,12 @@ export function App() {
         <Route
           path="/finance/payable-receivable"
           element={<Navigate to="/finance/receivable" replace />}
+        />
+        {/* Pending Payment folded into Transaction History (owner ask
+            2026-10-22). */}
+        <Route
+          path="/finance/receivables"
+          element={<Navigate to="/finance/transactions" replace />}
         />
         {/* The inbox and the knowledge base are two tabs of one page since
             2026-08-26. The old leaf path still resolves. */}

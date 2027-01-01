@@ -20,3 +20,20 @@ export {
   windowClosesAt,
   windowRemainingMs,
 } from "./window.js";
+export {
+  GATEWAY_SECRET_HEADER,
+  gatewayFetch,
+  gatewayUrlFor,
+  type GatewayTarget,
+} from "./gateway.js";
+export {
+  CHAKRA_LINK_PREFIX,
+  CHAKRA_ORIGIN,
+  CHAKRA_UNCONFIRMED_PREFIX,
+  findMessageId,
+  chakraFetch,
+  chakraPublicLink,
+  chakraUrlFor,
+  type ChakraTarget,
+} from "./chakra.js";
+export { WHATSAPP_TEXT_LIMIT, splitForWhatsApp } from "./split.js";

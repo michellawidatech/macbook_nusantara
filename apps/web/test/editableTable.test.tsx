@@ -31,6 +31,10 @@ import { getDb } from "../src/mock/store.js";
 import type { MockDb } from "../src/mock/seed.js";
 import { pressPageAction } from "./pageActions.js";
 
+// Several tests here render a whole inbound page into jsdom; CI's 2-vCPU
+// runner timed one out at the 5s default on 2026-10-08 (run 37731013839).
+vi.setConfig({ testTimeout: 60_000 });
+
 /**
  * What `Grid.useBreakpoint` is told the window is.
  *
@@ -401,6 +405,8 @@ describe("a product label that will not fit on one line", () => {
     // Each the least its content needs since 2026-09-28, summing to the 1120
     // a 1440 screen leaves the card, with See all units at the end — bar
     // the Unit column, widened 2026-09-29 so the product code shows whole.
+    // The units button shrank to "Units n/n" on 2026-12-09 (120px) so the row
+    // fits a 1512px screen.
     expect(widths).toEqual([
       "32px",
       "248px",
@@ -410,7 +416,7 @@ describe("a product label that will not fit on one line", () => {
       "132px",
       "112px",
       "112px",
-      "184px",
+      "120px",
     ]);
   });
 

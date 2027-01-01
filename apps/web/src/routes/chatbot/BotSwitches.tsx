@@ -20,11 +20,13 @@ import { App, Card, Flex, Switch, Tooltip, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import {
   getCapabilities,
+  getInstagramBot,
   setCapabilities,
+  setInstagramBot,
   type BotCapabilities,
   type BotCapabilitiesState,
 } from "../../lib/chatApi.js";
-import { useSession } from "../../lib/session.js";
+import { isSuperadmin, useSession } from "../../lib/session.js";
 
 type Key = keyof BotCapabilities;
 
@@ -32,15 +34,35 @@ export function BotSwitches() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const session = useSession();
-  const isOwner = session.data?.role === "OWNER";
+  const isOwner = isSuperadmin(session.data);
   const [state, setState] = useState<BotCapabilitiesState | null>(null);
-  const [saving, setSaving] = useState<Key | null>(null);
+  const [saving, setSaving] = useState<Key | "instagram" | null>(null);
+  /** Whether the bot answers Instagram at all (owner, 2026-12-01). */
+  const [instagram, setInstagram] = useState<boolean | null>(null);
 
   useEffect(() => {
     getCapabilities()
       .then(setState)
       .catch(() => setState(null));
+    getInstagramBot()
+      .then((r) => setInstagram(r.on))
+      .catch(() => setInstagram(null));
   }, []);
+
+  const flipInstagram = async (value: boolean) => {
+    setSaving("instagram");
+    try {
+      setInstagram((await setInstagramBot(value)).on);
+    } catch (err) {
+      message.error(
+        err instanceof Error
+          ? err.message
+          : t("chatSwitch.saveFailed", "Could not change that switch."),
+      );
+    } finally {
+      setSaving(null);
+    }
+  };
 
   const switches: Array<{ key: Key; label: string; hint: string }> = [
     {
@@ -61,10 +83,11 @@ export function BotSwitches() {
     },
     {
       key: "reserve",
-      label: t("chatSwitch.reservations", "Reservations"),
+      // A bot booking is a visit and holds no unit (2026-10-27).
+      label: t("chatSwitch.reservations", "Visits"),
       hint: t(
         "chatSwitch.reservationsHint",
-        "Make, check, move and cancel the customer's own booking.",
+        "Book, check, move and cancel the customer's own visit. No unit is held.",
       ),
     },
     {
@@ -147,6 +170,46 @@ export function BotSwitches() {
             </Tooltip>
           );
         })}
+        {instagram !== null && (
+          <Tooltip
+            title={
+              <>
+                {instagram
+                  ? t(
+                      "chatSwitch.instagramOn",
+                      "On: the bot answers Instagram DMs.",
+                    )
+                  : t(
+                      "chatSwitch.instagramOff",
+                      "Off: Instagram DMs wait for you here. WhatsApp is not affected.",
+                    )}
+                {!isOwner && (
+                  <>
+                    <br />
+                    {t(
+                      "chatSwitch.ownerOnly",
+                      "Only the owner can change this.",
+                    )}
+                  </>
+                )}
+              </>
+            }
+          >
+            <Flex align="center" gap={6}>
+              <Switch
+                size="small"
+                checked={instagram}
+                disabled={!isOwner}
+                loading={saving === "instagram"}
+                onChange={(v) => void flipInstagram(v)}
+                aria-label={t("chatSwitch.instagram", "Instagram")}
+              />
+              <Typography.Text type={instagram ? undefined : "secondary"}>
+                {t("chatSwitch.instagram", "Instagram")}
+              </Typography.Text>
+            </Flex>
+          </Tooltip>
+        )}
       </Flex>
     </Card>
   );

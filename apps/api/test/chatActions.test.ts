@@ -11,6 +11,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { grantAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -26,7 +27,7 @@ let staffCookie: string;
 let ownerCookie: string;
 
 async function login(username: string, role: "OWNER" | "STAFF") {
-  await db.staff.upsert({
+  const row = await db.staff.upsert({
     where: { username },
     update: { passwordHash: await hashPassword(PASSWORD), active: true, role },
     create: {
@@ -39,6 +40,13 @@ async function login(username: string, role: "OWNER" | "STAFF") {
       createdAt: new Date(),
     },
   });
+  // The owner is a superadmin of Gading Serpong, everybody else its admin.
+  await grantAccess(
+    db,
+    row.id,
+    "main",
+    role === "OWNER" ? "SUPERADMIN" : "ADMIN",
+  );
   const res = await request(app)
     .post("/api/auth/login")
     .send({ username, password: PASSWORD });
@@ -68,7 +76,16 @@ beforeEach(async () => {
   await db.outbox.deleteMany({});
   await db.waThreadMemory.deleteMany({});
   await db.chatAction.deleteMany({});
+  await db.customerProfileFact.deleteMany({});
   await db.customerProfile.deleteMany({});
+  // AgentRun points at the message it answered (chatbot v2).
+  await db.agentRunStep.deleteMany({});
+  await db.agentRun.deleteMany({});
+  // Chunks first: their message links are RESTRICT (20261022120000).
+  // Review flags point at messages too (RESTRICT, 20261118120000).
+  await db.chatReviewFlag.deleteMany({});
+  await db.chatReviewThread.deleteMany({});
+  await db.chatMemoryChunk.deleteMany({});
   await db.waMessage.deleteMany({});
   await db.appSetting.deleteMany({
     where: { key: { startsWith: "chatbot." } },
@@ -109,16 +126,18 @@ async function handedOver(text: string) {
 }
 
 describe("the chatbot's switches", () => {
-  it("read as the environment says until somebody presses one", async () => {
+  it("read the POS as the source of truth until somebody presses one (2026-10-27)", async () => {
     const res = await request(app)
       .get("/api/chat/capabilities")
       .set("Cookie", staffCookie);
     expect(res.status).toBe(200);
+    // Everything on: a bot booking is a visit that holds nothing, so
+    // bookings no longer wait for the owner's switch (2026-10-27).
     expect(res.body.set).toEqual({
-      stock: false,
-      price: false,
-      reserve: false,
-      photos: false,
+      stock: true,
+      price: true,
+      reserve: true,
+      photos: true,
     });
   });
 
@@ -134,10 +153,10 @@ describe("the chatbot's switches", () => {
     const res = await request(app)
       .put("/api/chat/capabilities")
       .set("Cookie", ownerCookie)
-      .send({ price: true });
+      .send({ stock: false });
     expect(res.status).toBe(200);
-    // Price is saved as on, and allows nothing while Stock is off.
-    expect(res.body.set.price).toBe(true);
+    // Price is still on as set, and allows nothing while Stock is off.
+    expect(res.body.set).toMatchObject({ stock: false, price: true });
     expect(res.body.effective.price).toBe(false);
 
     const on = await request(app)
@@ -153,6 +172,307 @@ describe("the chatbot's switches", () => {
       .set("Cookie", ownerCookie)
       .send({ payments: true });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("the staff alert numbers (2026-10-28)", () => {
+  it("are read by staff, changed by the owner, stored as wa_ids", async () => {
+    await request(app)
+      .put("/api/chat/notify-numbers")
+      .set("Cookie", staffCookie)
+      .send({ numbers: ["08123456789"] })
+      .expect(403);
+    const res = await request(app)
+      .put("/api/chat/notify-numbers")
+      .set("Cookie", ownerCookie)
+      .send({ numbers: ["0812-3456-789", "+62 812 3456 789"] })
+      .expect(200);
+    expect(res.body.numbers).toEqual(["628123456789"]);
+    const read = await request(app)
+      .get("/api/chat/notify-numbers")
+      .set("Cookie", staffCookie)
+      .expect(200);
+    expect(read.body.numbers).toEqual(["628123456789"]);
+    await request(app)
+      .put("/api/chat/notify-numbers")
+      .set("Cookie", ownerCookie)
+      .send({ numbers: ["ersen"] })
+      .expect(400);
+  });
+});
+
+describe("Chatbot → Settings (2026-10-28)", () => {
+  it("keeps a name beside each number", async () => {
+    const res = await request(app)
+      .put("/api/chat/notify-numbers")
+      .set("Cookie", ownerCookie)
+      .send({
+        entries: [
+          { number: "0812-3456-789", name: "Dina" },
+          { number: "628111000999", name: "" },
+        ],
+      })
+      .expect(200);
+    expect(res.body.entries).toEqual([
+      { waId: "628123456789", name: "Dina" },
+      { waId: "628111000999", name: "" },
+    ]);
+    expect(res.body.numbers).toEqual(["628123456789", "628111000999"]);
+  });
+
+  it("sets the model from the list only, and the owner alone", async () => {
+    await request(app)
+      .put("/api/chat/model")
+      .set("Cookie", staffCookie)
+      .send({ model: "claude-haiku-4-5" })
+      .expect(403);
+    await request(app)
+      .put("/api/chat/model")
+      .set("Cookie", ownerCookie)
+      .send({ model: "gpt-9" })
+      .expect(400);
+    const res = await request(app)
+      .put("/api/chat/model")
+      .set("Cookie", ownerCookie)
+      .send({ model: "claude-haiku-4-5" })
+      .expect(200);
+    expect(res.body.model).toBe("claude-haiku-4-5");
+    const read = await request(app)
+      .get("/api/chat/model")
+      .set("Cookie", staffCookie)
+      .expect(200);
+    expect(read.body.model).toBe("claude-haiku-4-5");
+    expect(read.body.models.map((m: { id: string }) => m.id)).toContain(
+      "claude-sonnet-5-5",
+    );
+  });
+
+  it("deletes a prompt nobody uses, never the one in use", async () => {
+    const make = async (name: string) =>
+      (
+        await request(app)
+          .post("/api/chat/personas")
+          .set("Cookie", ownerCookie)
+          .send({
+            name: `${name} ${Math.random().toString(36).slice(2, 8)}`,
+            prompt: `Kamu admin ${name}.`,
+          })
+          .expect(201)
+      ).body.persona.id as string;
+    const used = await make("Dipakai");
+    const spare = await make("Cadangan");
+    await request(app)
+      .post(`/api/chat/personas/${used}/activate`)
+      .set("Cookie", ownerCookie)
+      .expect(200);
+    await request(app)
+      .delete(`/api/chat/personas/${used}`)
+      .set("Cookie", ownerCookie)
+      .expect(409);
+    await request(app)
+      .delete(`/api/chat/personas/${spare}`)
+      .set("Cookie", staffCookie)
+      .expect(403);
+    await request(app)
+      .delete(`/api/chat/personas/${spare}`)
+      .set("Cookie", ownerCookie)
+      .expect(200);
+    expect(await db.persona.count({ where: { id: spare } })).toBe(0);
+  });
+
+  it("reports usage for 7 and 30 days", async () => {
+    const res = await request(app)
+      .get("/api/chat/usage")
+      .set("Cookie", staffCookie)
+      .expect(200);
+    expect(res.body.windows.map((w: { days: number }) => w.days)).toEqual([
+      7, 30,
+    ]);
+    expect(res.body.windows[0]).toMatchObject({ replies: 0, costUsd: 0 });
+  });
+});
+
+describe("the chats waiting for a person (2026-10-28)", () => {
+  it("counts a hand-over not dealt with and names the oldest", async () => {
+    const at = (ago: number) => new Date(Date.now() - ago);
+    for (const [id, from, status, ago] of [
+      ["wamid.W1", "628111000001", "PERLU_STAF", 600_000],
+      ["wamid.W2", "628111000002", "PERLU_STAF", 60_000],
+      ["wamid.W3", "628111000003", "DIJAWAB_AGEN", 900_000],
+    ] as const)
+      await db.waMessage.create({
+        data: {
+          waMessageId: id,
+          from,
+          text: "mau chat sama admin",
+          msgType: "text",
+          ts: at(ago),
+          direction: "IN",
+          status,
+          entities: {},
+          answeredByAgent: false,
+        },
+      });
+    const res = await request(app)
+      .get("/api/inbox/waiting")
+      .set("Cookie", staffCookie)
+      .expect(200);
+    expect(res.body).toEqual({ count: 2, oldest: "628111000001" });
+  });
+
+  // Owner, 2026-12-04: "only display the notif if it has not been answered by
+  // human / from phone". A person's reply after the customer's last message
+  // ends the wait, whichever the bot's flag still says.
+  const waiting = async () =>
+    (
+      await request(app)
+        .get("/api/inbox/waiting")
+        .set("Cookie", staffCookie)
+        .expect(200)
+    ).body as { count: number; oldest: string | null };
+  const handOver = (id: string, from: string, ts: Date, extra = {}) =>
+    db.waMessage.create({
+      data: {
+        waMessageId: id,
+        from,
+        text: "mau chat sama admin",
+        msgType: "text",
+        ts,
+        direction: "IN",
+        status: "PERLU_STAF",
+        entities: {},
+        answeredByAgent: false,
+        ...extra,
+      },
+    });
+  const phoneReply = (to: string, sentAt: Date) =>
+    db.outbox.create({
+      data: {
+        id: `ob_${Math.random()}`,
+        kind: "WA_REPLY",
+        payload: { to, body: "siap kak", source: "phone", echoType: "text" },
+        status: "SENT",
+        attempts: 0,
+        nextAttemptAt: sentAt,
+        createdAt: sentAt,
+        sentAt,
+      },
+    });
+
+  it("does not count a chat a colleague answered from the shop's phone", async () => {
+    const t = Date.now() - 600_000;
+    await handOver("wamid.P1", "628111000011", new Date(t));
+    await phoneReply("628111000011", new Date(t + 7_000));
+    expect(await waiting()).toEqual({ count: 0, oldest: null });
+  });
+
+  it("does not count a chat a colleague answered in the POS", async () => {
+    const staff = await db.staff.findUniqueOrThrow({
+      where: { username: "chat-actions-staff" },
+    });
+    await handOver("wamid.P2", "628111000012", new Date(Date.now() - 600_000), {
+      answeredById: staff.id,
+      answeredAt: new Date(Date.now() - 500_000),
+      replyText: "Halo kak, unit tahun berapa?",
+    });
+    expect(await waiting()).toEqual({ count: 0, oldest: null });
+  });
+
+  it("counts it again when the customer writes after the reply", async () => {
+    const t = Date.now() - 600_000;
+    await handOver("wamid.P3", "628111000013", new Date(t));
+    await phoneReply("628111000013", new Date(t + 7_000));
+    await handOver("wamid.P4", "628111000013", new Date(t + 60_000));
+    expect(await waiting()).toEqual({ count: 1, oldest: "628111000013" });
+  });
+
+  it("still counts a chat whose only reply is the bot's holding line", async () => {
+    const t = Date.now() - 600_000;
+    await handOver("wamid.P5", "628111000014", new Date(t));
+    await db.outbox.create({
+      data: {
+        id: "ob_bot",
+        kind: "WA_REPLY",
+        payload: {
+          to: "628111000014",
+          body: "Sebentar ya kak",
+          inReplyTo: "x",
+        },
+        status: "SENT",
+        attempts: 0,
+        nextAttemptAt: new Date(t + 5_000),
+        createdAt: new Date(t + 5_000),
+        sentAt: new Date(t + 5_000),
+      },
+    });
+    expect(await waiting()).toEqual({ count: 1, oldest: "628111000014" });
+  });
+});
+
+describe("the tester numbers", () => {
+  it("start empty, and staff may read them", async () => {
+    const res = await request(app)
+      .get("/api/chat/testers")
+      .set("Cookie", staffCookie);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ numbers: [], entries: [] });
+  });
+
+  it("are the owner's to change", async () => {
+    const res = await request(app)
+      .put("/api/chat/testers")
+      .set("Cookie", staffCookie)
+      .send({ numbers: ["08980092978"] });
+    expect(res.status).toBe(403);
+  });
+
+  it("are stored as wa_ids however they were typed, once each", async () => {
+    const res = await request(app)
+      .put("/api/chat/testers")
+      .set("Cookie", ownerCookie)
+      .send({ numbers: ["0898-0092-978", "+62 898 0092 978", "628111000888"] });
+    expect(res.status).toBe(200);
+    expect(res.body.numbers).toEqual(["628980092978", "628111000888"]);
+
+    const read = await request(app)
+      .get("/api/chat/testers")
+      .set("Cookie", staffCookie);
+    expect(read.body.numbers).toEqual(["628980092978", "628111000888"]);
+  });
+
+  it("refuse an entry that is not a number, rather than dropping it", async () => {
+    const res = await request(app)
+      .put("/api/chat/testers")
+      .set("Cookie", ownerCookie)
+      .send({ numbers: ["08980092978", "ersen"] });
+    expect(res.status).toBe(400);
+  });
+
+  it("mark the message a conversation started over at", async () => {
+    const at = new Date();
+    await db.waMessage.create({
+      data: {
+        waMessageId: "wamid.CA.reset",
+        from: PHONE,
+        text: "/new",
+        msgType: "text",
+        ts: at,
+        direction: "IN",
+        status: "DIJAWAB_AGEN",
+        intent: "sistem:reset",
+        entities: {},
+        answeredByAgent: true,
+        answeredAt: at,
+        replyText: "Chat baru dimulai",
+      },
+    });
+    const res = await request(app)
+      .get(`/api/inbox/${PHONE}`)
+      .set("Cookie", staffCookie);
+    expect(res.status).toBe(200);
+    expect(res.body.messages.map((m: { reset: boolean }) => m.reset)).toEqual([
+      true,
+    ]);
   });
 });
 
@@ -176,6 +496,8 @@ describe("action items on a conversation", () => {
       .get("/api/inbox")
       .set("Cookie", staffCookie);
     expect(list.body.threads[0].openActions).toEqual(["NEGOTIATION"]);
+    // And their topics, which /chat files the chat under (2026-11-16).
+    expect(list.body.threads[0].openTopics).toEqual(["negotiation"]);
   });
 
   it("answer a negotiation with the price and the sentence, in one go", async () => {
@@ -243,6 +565,37 @@ describe("action items on a conversation", () => {
       .set("Cookie", staffCookie);
     expect(await db.chatAction.count({ where: { status: "OPEN" } })).toBe(0);
   });
+
+  it("close when a colleague answers in the chat, and only that chat's", async () => {
+    // 2026-10-15: the task dialog and its Mark done are gone; the answer is
+    // what settles the hand-over.
+    const { action } = await handedOver("7jt ya");
+    const now = new Date();
+    const elsewhere = await db.chatAction.create({
+      data: {
+        from: "628980093999",
+        kind: "PRICE",
+        topic: "price",
+        summary: "Harga Air M2",
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    const res = await request(app)
+      .post(`/api/inbox/${PHONE}/reply`)
+      .set("Cookie", staffCookie)
+      .send({ text: "Bisa kak, 7,2 ya" });
+    expect(res.status).toBe(201);
+    const closed = await db.chatAction.findUniqueOrThrow({
+      where: { id: action.id },
+    });
+    expect(closed.status).toBe("DONE");
+    expect(closed.resolvedById).not.toBeNull();
+    expect(
+      (await db.chatAction.findUniqueOrThrow({ where: { id: elsewhere.id } }))
+        .status,
+    ).toBe("OPEN");
+  });
 });
 
 describe("the customer profile", () => {
@@ -260,10 +613,13 @@ describe("the customer profile", () => {
     const res = await request(app)
       .get(`/api/inbox/${PHONE}`)
       .set("Cookie", staffCookie);
+    // A budget saved before the range existed reads as a range of one.
     expect(res.body.profile).toMatchObject({
       name: "Budi",
       useCase: "editing video",
-      budget: "15000000",
+      budgetMin: "15000000",
+      budgetMax: "15000000",
+      facts: [],
     });
   });
 });

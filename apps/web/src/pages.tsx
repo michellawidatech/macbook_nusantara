@@ -29,7 +29,10 @@ import { DiscountFormPage } from "./routes/discounts/DiscountFormPage.js";
 import { DiscountsPage } from "./routes/discounts/DiscountsPage.js";
 import { IncomeExpensePage } from "./routes/finance/CashflowPage.js";
 import { TransactionsPage } from "./routes/finance/TransactionsPage.js";
-import { ReceivablesPage } from "./routes/finance/ReceivablesPage.js";
+import { SaleDetailPage } from "./routes/finance/SaleDetailPage.js";
+import { ProfitLossPage } from "./routes/finance/ProfitLossPage.js";
+import { ReconciliationPage } from "./routes/finance/ReconciliationPage.js";
+import { ApprovalsPage } from "./routes/finance/ApprovalsPage.js";
 import {
   PayablePage,
   ReceivablePage,
@@ -38,6 +41,8 @@ import { ChatbotPage } from "./routes/chatbot/ChatbotPage.js";
 import { CustomersPage } from "./routes/customers/CustomersPage.js";
 import { SuppliersPage } from "./routes/suppliers/SuppliersPage.js";
 import { SettingsPage } from "./routes/settings/SettingsPage.js";
+import { TodayPage } from "./routes/today/TodayPage.js";
+import { MorePage } from "./routes/MorePage.js";
 
 /** One screen, at the path the router matches it on. */
 export interface PageRoute {
@@ -46,6 +51,8 @@ export interface PageRoute {
 }
 
 export const PAGE_ROUTES: readonly PageRoute[] = [
+  // The approver's morning screen (2026-11-13); refuses anybody else itself.
+  { path: "/today", element: <TodayPage /> },
   { path: "/stock/inventory", element: <InventoryPage /> },
   { path: "/inbound", element: <InboundPage /> },
   { path: "/inbound/new", element: <InboundFormPage /> },
@@ -60,13 +67,20 @@ export const PAGE_ROUTES: readonly PageRoute[] = [
   { path: "/products", element: <ProductsPage /> },
   { path: "/discounts", element: <DiscountsPage /> },
   { path: "/discounts/new", element: <DiscountFormPage /> },
+  { path: "/discounts/:discountId/edit", element: <DiscountFormPage /> },
   { path: "/finance/income-expense", element: <IncomeExpensePage /> },
+  { path: "/finance/profit-loss", element: <ProfitLossPage /> },
+  { path: "/finance/reconciliation", element: <ReconciliationPage /> },
+  { path: "/finance/approvals", element: <ApprovalsPage /> },
   { path: "/finance/transactions", element: <TransactionsPage /> },
-  { path: "/finance/receivables", element: <ReceivablesPage /> },
+  // A sales invoice's own page (owner ask 2026-12-09), like an inbound's.
+  { path: "/finance/transactions/:orderId", element: <SaleDetailPage /> },
   { path: "/finance/receivable", element: <ReceivablePage /> },
   { path: "/finance/payable", element: <PayablePage /> },
   { path: "/chat", element: <ChatbotPage /> },
   { path: "/customers", element: <CustomersPage /> },
   { path: "/suppliers", element: <SuppliersPage /> },
   { path: "/settings", element: <SettingsPage /> },
+  // The phone's fifth tab (2026-11-16): every place that is not a tab.
+  { path: "/more", element: <MorePage /> },
 ];

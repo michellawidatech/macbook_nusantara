@@ -18,6 +18,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -75,6 +76,7 @@ beforeAll(async () => {
       createdAt: new Date(),
     },
   });
+  await backfillAccess(db);
 
   app = createApp({
     db,
@@ -100,7 +102,16 @@ beforeEach(async () => {
   await db.waThreadMemory.deleteMany({});
   // ChatAction points at WaMessage, Unit and Customer (2026-09-29).
   await db.chatAction.deleteMany({});
+  await db.customerProfileFact.deleteMany({});
   await db.customerProfile.deleteMany({});
+  // AgentRun points at the message it answered (chatbot v2).
+  await db.agentRunStep.deleteMany({});
+  await db.agentRun.deleteMany({});
+  // Chunks first: their message links are RESTRICT (20261022120000).
+  // Review flags point at messages too (RESTRICT, 20261118120000).
+  await db.chatReviewFlag.deleteMany({});
+  await db.chatReviewThread.deleteMany({});
+  await db.chatMemoryChunk.deleteMany({});
   await db.waMessage.deleteMany({});
 });
 
@@ -205,6 +216,46 @@ describe("GET /api/inbox/:phone", () => {
       byAgent: true,
     });
     expect(res.body.messages[1].reply).toBeNull();
+  });
+
+  // Owner report 2026-11-23: a 210-message test chat showed rows 1–200 and
+  // never the ten newest. Now: the newest page, and older ones on request.
+  it("returns the NEWEST page of a long thread, and older pages by limit", async () => {
+    const start = Date.now() - 600_000;
+    await db.waMessage.createMany({
+      data: Array.from({ length: 205 }, (_, i) => ({
+        waMessageId: `wamid.L${i}`,
+        from: PHONE,
+        name: "Michella",
+        text: `pesan ${i}`,
+        msgType: "text",
+        ts: new Date(start + i * 1_000),
+        direction: "IN" as const,
+        status: "DIJAWAB_AGEN" as const,
+        entities: {},
+        answeredByAgent: true,
+      })),
+    });
+    const texts = (r: request.Response) =>
+      r.body.messages.map((m: { text: string }) => m.text);
+
+    const first = await get(`/${PHONE}`);
+    expect(first.status).toBe(200);
+    expect(first.body.hasOlder).toBe(true);
+    expect(texts(first)).toHaveLength(60);
+    expect(texts(first)[0]).toBe("pesan 145");
+    expect(texts(first).at(-1)).toBe("pesan 204");
+
+    const more = await get(`/${PHONE}?limit=180`);
+    expect(more.body.hasOlder).toBe(true);
+    expect(texts(more)[0]).toBe("pesan 25");
+
+    const all = await get(`/${PHONE}?limit=240`);
+    expect(all.body.hasOlder).toBe(false);
+    expect(texts(all)).toHaveLength(205);
+    expect(texts(all)[0]).toBe("pesan 0");
+
+    expect((await get(`/${PHONE}?limit=0`)).status).toBe(400);
   });
 });
 
@@ -360,6 +411,26 @@ describe("GET /api/inbox/:phone — the context panel", () => {
     expect(res.body.customer.since).toBe("2025-03-14T00:00:00.000Z");
 
     await db.customer.deleteMany({ where: { id: "cust_ctx" } });
+  });
+
+  it("never shows a Pagedangan customer for the number (2026-12-04)", async () => {
+    // The inbox is the chatbot's, and the chatbot Gading Serpong's.
+    await inbound({ id: "ctx.pgd", from: PHONE, text: "halo" });
+    await db.customer.create({
+      data: {
+        id: "cust_pgd",
+        storeId: "store2",
+        name: "Pelanggan Pagedangan",
+        phone: `+${PHONE}`,
+        createdAt: new Date("2025-03-14T00:00:00.000Z"),
+      },
+    });
+    try {
+      const res = await get(`/${PHONE}`);
+      expect(res.body.customer).toBeNull();
+    } finally {
+      await db.customer.deleteMany({ where: { id: "cust_pgd" } });
+    }
   });
 
   it("never returns a customer's address, email or internal note", async () => {
@@ -603,7 +674,14 @@ describe("a thread the bot handed to a person", () => {
   }
 
   it("is listed first, with the topic and the bot's note", async () => {
-    await inbound({ id: "wamid.QUIET", from: "628111000999", text: "halo" });
+    // A minute older: the list is newest first, and two rows written in the
+    // same millisecond would tie and fall back to the phone number's order.
+    await inbound({
+      id: "wamid.QUIET",
+      from: "628111000999",
+      text: "halo",
+      ts: new Date(Date.now() - 60_000),
+    });
     await handedOver();
 
     const res = await get("");
@@ -616,6 +694,28 @@ describe("a thread the bot handed to a person", () => {
       },
     });
     expect(res.body.threads[1].handoff).toBeNull();
+  });
+
+  it("lists the other topics a list of questions handed over (2026-11-16)", async () => {
+    const row = await handedOver();
+    await db.waMessage.update({
+      where: { id: row.id },
+      data: {
+        entities: {
+          handoff: {
+            topic: "negotiation",
+            summary: "Perlu jawab tawaran",
+            at: new Date().toISOString(),
+            also: ["shipping_quote", 7, ""],
+          },
+        },
+      },
+    });
+    const res = await get("");
+    expect(res.body.threads[0].handoff).toMatchObject({
+      topic: "negotiation",
+      also: ["shipping_quote"],
+    });
   });
 
   it("says so on the conversation and on the message", async () => {

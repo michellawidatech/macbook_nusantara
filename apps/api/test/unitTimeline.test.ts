@@ -24,6 +24,7 @@ import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { hashPassword } from "../src/auth/credentials.js";
+import { backfillAccess } from "./access.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -103,6 +104,7 @@ async function seedShop(): Promise<void> {
       createdAt: NOW,
     },
   });
+  await backfillAccess(db);
   await db.location.create({
     data: {
       id: "loc_tl",
@@ -163,6 +165,7 @@ async function seedShop(): Promise<void> {
   });
   await db.$transaction(async (tx) => {
     await appendUnitEvent(tx, {
+      store: "main",
       serial: SERIAL,
       type: "DITERIMA",
       staffId: STAFF,
@@ -170,6 +173,7 @@ async function seedShop(): Promise<void> {
       toLocationId: "loc_tl",
     });
     await appendUnitEvent(tx, {
+      store: "main",
       serial: SERIAL,
       type: "QC_SELESAI",
       staffId: STAFF,
@@ -198,6 +202,7 @@ const get = (path: string) =>
 async function holdThenRelease(phone: string, name: string, channel: string) {
   const hold = await db.$transaction((tx) =>
     createHold(tx, {
+      store: "main",
       serials: [SERIAL],
       staffId: STAFF,
       customer: { phone, name },
@@ -208,6 +213,7 @@ async function holdThenRelease(phone: string, name: string, channel: string) {
   );
   await db.$transaction((tx) =>
     releaseHold(tx, {
+      store: "main",
       target: { reservationId: hold.id },
       staffId: STAFF,
       at: NOW,
@@ -274,6 +280,7 @@ describe("GET /api/katalog/unit/:serial", () => {
   it("names the customer and the channel on a hold", async () => {
     await db.$transaction((tx) =>
       createHold(tx, {
+        store: "main",
         serials: [SERIAL],
         staffId: STAFF,
         customer: { phone: "+628111000111", name: "Budi Santoso" },
@@ -358,6 +365,7 @@ describe("GET /api/katalog/unit/:serial", () => {
   it("adds no context to an event that names nothing, rather than guessing", async () => {
     await db.$transaction((tx) =>
       appendUnitEvent(tx, {
+        store: "main",
         serial: SERIAL,
         type: "DICATAT",
         staffId: STAFF,

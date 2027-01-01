@@ -30,6 +30,8 @@
  * DOM. `hooks/usePersistentState.ts` is what wires it to a real one.
  */
 
+import { activeStoreKey } from "./api.js";
+
 /**
  * Where auto-save lives. Versioned, so a shape change cannot half-restore.
  *
@@ -40,6 +42,18 @@
  * what they had typed.
  */
 export const INBOUND_DRAFT_KEY = "nusantara.inbound.draft.v2";
+
+/**
+ * The key for THIS tab's store (2026-12-04): Gading Serpong keeps the key it
+ * always had; Pagedangan's carries its store, so a half-typed order never
+ * crosses a switch into the other store's books.
+ */
+export function inboundDraftKey(): string {
+  const store = activeStoreKey();
+  return store === undefined || store === "main"
+    ? INBOUND_DRAFT_KEY
+    : `${INBOUND_DRAFT_KEY}.${store}`;
+}
 
 /** One unit of a line, as the order form's popup holds it. */
 export interface InboundDraftUnit {

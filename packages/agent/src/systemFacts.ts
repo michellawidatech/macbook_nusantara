@@ -19,8 +19,18 @@
  * shelf. `Sku.price` is never selected here, and neither is a single `Unit`.
  */
 
-import type { PrismaClient } from "@nusantara/db";
+import { CHATBOT_STORE, type PrismaClient } from "@nusantara/db";
+import {
+  DP_SETTING_KEYS,
+  SHOP_ADDRESS,
+  SHOP_MAPS_URL,
+  dpRuleOf,
+} from "@nusantara/domain";
 import { STORE_HOURS } from "./hours.js";
+import type { DpTerms } from "./policy.js";
+
+/** The chatbot's store: its shops and its catalogue only (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
 
 export interface StoreFacts {
   readonly name: string | null;
@@ -29,13 +39,45 @@ export interface StoreFacts {
   readonly stores: ReadonlyArray<{ name: string; address: string | null }>;
   /** Customer-facing words for the active payment methods, in shop order. */
   readonly paymentMethods: readonly string[];
+  /**
+   * The DP rule (owner, 2026-10-27) — `sales.dpAmount` / `sales.dpDays`, or
+   * Rp500.000 for 7 days. What the bot says when asked to keep a unit.
+   */
+  readonly dp: DpTerms;
+  /**
+   * The shop's own Shopee store (2026-12-02): "Lnk shopee" with no product
+   * named was answered with a question, because the bot only ever held
+   * per-product links. The owner's link, word for word (`SHOP_SHOPEE_URL`).
+   */
+  readonly shopLinks?: {
+    readonly shopee?: string;
+  };
 }
+
+/** The shop's Shopee store, as the owner gave it (2026-12-02). */
+export const SHOP_SHOPEE_URL =
+  "https://shopee.co.id/macbooknusantara?categoryId=100644&entryPoint=ShopByPDP&itemId=22636164158";
 
 /**
  * Methods a customer does not choose: credit terms for trade accounts, the
  * marketplace's own escrow, the import's placeholder. Offering "Tempo" to a
  * stranger on WhatsApp would be offering credit.
  */
+/**
+ * The shop's own name (owner, 2026-10-27: *"ofc it is macbook nusantara"*).
+ * A customer asking "benar ini Macbook Nusantara?" was handed to a person
+ * because the bot could not vouch for a name it was never given. Settings'
+ * `shop.name` wins when it names the shop; empty — or demo text that does not
+ * mention Nusantara — falls back to the shop's real name, the way the faktur's
+ * address does (`SHOP_ADDRESS`).
+ */
+export const SHOP_NAME = "Macbook Nusantara";
+
+export function shopName(setting: string | null | undefined): string {
+  const v = setting?.trim() ?? "";
+  return /nusantara/i.test(v) ? v : SHOP_NAME;
+}
+
 const NOT_CUSTOMER_FACING = new Set(["TEMPO", "MARKETPLACE", "B2SOFT"]);
 
 /** The shop's own words for a method, by code. Unknown codes keep their label. */
@@ -53,11 +95,20 @@ const PAYMENT_WORDS: Readonly<Record<string, string>> = {
 export async function loadStoreFacts(db: PrismaClient): Promise<StoreFacts> {
   const [settings, stores, methods] = await Promise.all([
     db.appSetting.findMany({
-      where: { key: { in: ["shop.name", "shop.contact"] } },
+      where: {
+        key: {
+          in: [
+            "shop.name",
+            "shop.contact",
+            DP_SETTING_KEYS.amount,
+            DP_SETTING_KEYS.days,
+          ],
+        },
+      },
       select: { key: true, value: true },
     }),
     db.location.findMany({
-      where: { active: true, kind: "TOKO" },
+      where: { ...GS, active: true, kind: "TOKO" },
       select: { name: true, address: true },
       orderBy: { sortOrder: "asc" },
     }),
@@ -70,12 +121,17 @@ export async function loadStoreFacts(db: PrismaClient): Promise<StoreFacts> {
   const setting = (key: string) =>
     settings.find((s) => s.key === key)?.value.trim() || null;
   return {
-    name: setting("shop.name"),
+    name: shopName(setting("shop.name")),
     contact: setting("shop.contact"),
     stores,
     paymentMethods: methods
       .filter((m) => !NOT_CUSTOMER_FACING.has(m.code))
       .map((m) => PAYMENT_WORDS[m.code] ?? m.label),
+    dp: dpRuleOf({
+      amount: setting(DP_SETTING_KEYS.amount),
+      days: setting(DP_SETTING_KEYS.days),
+    }),
+    shopLinks: { shopee: SHOP_SHOPEE_URL },
   };
 }
 
@@ -87,6 +143,31 @@ export async function loadStoreFacts(db: PrismaClient): Promise<StoreFacts> {
  * Stable for a whole day and more, so it sits in the cached part of the
  * prompt; whether the shop is open RIGHT NOW is per turn and lives elsewhere.
  */
+/**
+ * The newest macOS each Mac the shop sells can run — Apple's own support
+ * lists (Monterey 12, Ventura 13, Sonoma 14, Sequoia 15, Tahoe 26). MR01
+ * re-test, 2026-11-23: asked about a 2016 Pro the bot said "Big Sur"; it is
+ * Monterey, and the customer had to correct it. A fact of the product, so a
+ * shop fact the bot may cite ("store") rather than its memory.
+ */
+export const MACOS_SUPPORT =
+  "Newest macOS each Mac can run (Apple's support lists): MacBook Air 2015–2017: Monterey (12). " +
+  "MacBook Air 2018–2019: Sonoma (14). MacBook Air 2020 Intel: Sequoia (15). " +
+  'MacBook Pro 2015–2016: Monterey (12). MacBook Pro 2017: Ventura (13). MacBook Pro 13"/15" 2018–2019: Sequoia (15). ' +
+  'MacBook Pro 16" 2019 and MacBook Pro 13" 2020 with four Thunderbolt ports: Tahoe (26); the 2020 13" with two ports: Sequoia (15). ' +
+  'MacBook 12" 2016: Monterey (12); 2017: Ventura (13). iMac 2017: Ventura (13). iMac 2019: Sequoia (15). iMac 27" 2020: Tahoe (26). Mac mini 2018: Sequoia (15). ' +
+  "Every Mac with Apple silicon (M1 and later) runs Tahoe (26), the current macOS, and keeps getting updates. Tahoe is the last macOS for Intel Macs.";
+
+/**
+ * What "inter" and "iBox" mean (MR01 re-test row 101 had them reversed). The
+ * shop's own units are inter — the owner's approved answer ("Ini inter ya
+ * kakk").
+ */
+export const INTER_IBOX =
+  '"Inter" (international) means a MacBook bought outside Indonesia and brought in; it has no Indonesian official warranty. ' +
+  '"iBox" is Apple\'s official reseller in Indonesia; an "ex-iBox" unit was first sold there with the official Indonesian warranty. ' +
+  "The shop's units are inter.";
+
 export function renderStoreFacts(facts: StoreFacts): string {
   const lines: string[] = [];
   if (facts.name) lines.push(`The shop is called ${facts.name}.`);
@@ -95,10 +176,12 @@ export function renderStoreFacts(facts: StoreFacts): string {
     for (const s of withAddress)
       lines.push(`The shop at ${s.name} is at ${s.address}.`);
   } else {
-    lines.push(
-      "The shop's street address is not recorded in the system. Use the approved answer about the location if there is one; otherwise hand over.",
-    );
+    // The owner's address, as the faktur and the approval line fall back to.
+    lines.push(`The shop is at ${SHOP_ADDRESS}.`);
   }
+  lines.push(
+    `The shop on Google Maps: ${SHOP_MAPS_URL} — whenever a customer asks where the shop is (the address, the location, a map), send this link with the address.`,
+  );
   lines.push(
     `It is open every day from ${String(STORE_HOURS.openHour).padStart(2, "0")}.00 to ${STORE_HOURS.closeHour}.00 WIB (Jakarta time).`,
   );
@@ -107,6 +190,18 @@ export function renderStoreFacts(facts: StoreFacts): string {
     lines.push(
       `At the shop a customer can pay by ${facts.paymentMethods.join(", ")}.`,
     );
+  if (facts.shopLinks?.shopee)
+    lines.push(
+      `The shop's Shopee store (all its listings): ${facts.shopLinks.shopee}`,
+    );
+  lines.push(MACOS_SUPPORT);
+  lines.push(INTER_IBOX);
+  lines.push(
+    "Every unit is reset (its data wiped) before it is sold, so it is ready to set up as the customer's own.",
+  );
+  lines.push(
+    `To keep a unit for a customer, the shop asks a DP of Rp ${String(facts.dp.amount).replace(/\B(?=(\d{3})+(?!\d))/g, ".")} and holds the unit ${facts.dp.days} days; the customer sends the transfer proof and a colleague checks it before anything is held. Without a DP nothing is held.`,
+  );
   return lines.join("\n");
 }
 
@@ -178,6 +273,7 @@ export async function lookupCatalog(
 
   const models = await db.catalogModel.findMany({
     where: {
+      ...GS,
       archived: false,
       AND: words.map((w) => ({
         OR: [

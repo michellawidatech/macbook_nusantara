@@ -21,12 +21,12 @@
  * from the first answer is how the two end up disagreeing. Cash is the drawer;
  * a transfer, a card and a QRIS scan all land in the bank.
  *
- * Marketplace money is a bank movement — but only once it has been withdrawn,
- * and that is a fact about the payment's STATE rather than about its method.
- * A balance is built from settled movements alone, so escrow never reaches
- * one; when the withdrawal is confirmed the money arrives the way every
- * payout does, by transfer, and lands in the bank. `lib/marketplace.ts` owns
- * everything before that moment.
+ * Marketplace money is a bank movement — but only once it has been withdrawn.
+ * Since 2026-11-13 a released Shopee or Tokopedia payment sits in that
+ * channel's SELLER BALANCE (`lib/marketplacePot.ts`), which is neither pot:
+ * `cashflowRows` marks such a row `marketplace` and every balance leaves it
+ * out, whatever its method maps to here. The money reaches the bank when a
+ * withdrawal is recorded — an income adjustment, by transfer.
  *
  * ## Deposit is not a method (owner, 2026-09-09)
  *
@@ -63,9 +63,9 @@ export function accountOfMethod(code: string): AccountKind | undefined {
     case "QRIS":
     case "DEBIT":
     case "MARKETPLACE":
-      // MARKETPLACE is a payout, once it is a payout: escrow is kept out of
-      // the balance by only settled movements reaching this, and what a
-      // marketplace finally sends arrives in the bank like any other transfer.
+      // MARKETPLACE maps to the bank for a payment released before the
+      // seller-balance cutoff (2026-11-13); one after it is in the channel's
+      // pot and never reaches this mapping (`potOfRow` in cashflowRows.ts).
       return "BANK";
     case "TRANSFER_LUAR":
       /*
@@ -78,6 +78,27 @@ export function accountOfMethod(code: string): AccountKind | undefined {
        * Settings and a figure the balance reports separately, and this is not
        * that — it is a method whose whole job is to settle a debt and move
        * neither figure.
+       */
+      return undefined;
+    case "RETUR_SUPPLIER":
+      /*
+       * A supplier return's credit against the unit's invoice (owner
+       * 2026-10-26): the invoice owes less and no money moved anywhere. No
+       * pot, by name, for the reason TRANSFER_LUAR has none.
+       */
+      return undefined;
+    case "SALDO_SHOPEE":
+      /*
+       * The Shopee seller balance (owner 2026-11-23): an ad top-up paid out
+       * of it. Neither the drawer nor the bank, by name — the money is in
+       * Shopee's pot (`sellerPotOfMethod`, lib/marketplacePot.ts) until a
+       * withdrawal moves it.
+       */
+      return undefined;
+    case "TUKAR_TAMBAH":
+      /*
+       * What a trade-in paid of a bill (owner 2026-10-31): the customer's
+       * unit, not money. No pot, by name.
        */
       return undefined;
     default:
@@ -100,7 +121,26 @@ export const ADJUSTMENT_METHOD_CODES = [
   // Settles without moving a pot (owner ask 2026-09-23) — an expense paid
   // from an account this app does not keep.
   "TRANSFER_LUAR",
+  // Out of (or into) the Shopee seller balance (owner 2026-11-23): an ad
+  // top-up, a compensation Shopee paid in.
+  "SALDO_SHOPEE",
 ] as const;
+
+/**
+ * Methods the app writes by itself and no payment picker offers: a supplier
+ * return's credit (2026-10-26) is written by the return dialog, and typing
+ * one by hand would shrink an invoice with no unit going back.
+ */
+export const UNPICKABLE_METHOD_CODES: ReadonlySet<string> = new Set([
+  "RETUR_SUPPLIER",
+  // What a trade-in paid of a bill (2026-10-31) — the till writes it.
+  "TUKAR_TAMBAH",
+]);
+
+/** May a person pick this method in a payment dialog? */
+export function isPickableMethod(code: string): boolean {
+  return !UNPICKABLE_METHOD_CODES.has(code);
+}
 
 /** One movement of money, reduced to the two things a balance needs. */
 export interface Movement {

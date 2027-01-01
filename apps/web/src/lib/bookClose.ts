@@ -1,84 +1,84 @@
 /**
- * Closing the book: a date before which no recorded transaction takes another
- * change (owner ask 2026-09-24).
+ * Reconciled days are frozen (owner ask 2026-12-17) — the book close, back.
  *
- * > *"The transaction & money related will be closed and uneditable. It is the
- * > same with money-related, so for the transaction, add a close book button
- * > to close and lock all the transaction."*
+ * > *"I think the reconciliation should be like freeze so the day before that
+ * > cannot change anymore."*
  *
- * The parallel the owner drew is with closing an invoice, and it is the right
- * one: `Po.closedAt` makes one purchase read-only, and this makes a PERIOD of
- * sales read-only. A sale has no closed flag of its own and should not grow
- * one — three users and thousands of receipts, and nobody is going to close
- * them one at a time.
+ * Once a day's bank and cash are both reconciled, that day and every day
+ * before it are frozen (`frozenThrough`, packages/domain reconFreeze.ts): no
+ * money movement dated on them is added, changed or removed. Only an owner
+ * reopens a frozen day (Reconciliation → Daily log), which un-freezes it and
+ * every day after it until it is reconciled again.
  *
- * ## What "locked" means
+ * Every door that asked the retired book close (2026-10-27) asks this again:
+ * the payment editors, the debt dialog, a return's undo, an adjustment's or a
+ * service charge's delete, sale deletion. `mock/store.ts` refuses any other
+ * write that would move a frozen day's money (`frozenViolation`), and the
+ * server refuses the same (packages/db store/freeze.ts).
  *
- * Everything money-related about a sale dated on or before the closing
- * instant: its units, its channel, its customer, its payments. A locked sale
- * takes **no new payment either** (owner answer 2026-09-24), which is what
- * makes it a book close rather than a lock on typing — a customer paying down
- * a debt from a closed period has to be recorded after the book is reopened,
- * so the month's figures cannot move under a report that has already gone out.
- *
- * ## Reopenable, deliberately
- *
- * One button puts it back. A close that could not be undone would be a close
- * nobody dares press, and the shop is three people who correct each other's
- * typing; the audit trail this leans on is `PaymentLog`, which records every
- * money edit whether the book was open or shut.
- *
- * `booksClosedAt` mirrors an `AppSetting` row, so it needs no column of its
- * own — the same footing as the opening balances beside it.
+ * `AppSettings.booksClosedAt` (`finance.booksClosedAt`) is still read and
+ * written by the store and still ignored: the lock is the reconciliation now.
  *
  * Pure: no React, no store. `test/bookClose.test.ts` is the spec.
  */
-
-/** The parts of `AppSettings` this file reads. */
-export interface BookCloseSettings {
-  readonly booksClosedAt?: string;
-}
+import {
+  frozenThrough,
+  isFrozenDay,
+  jakartaDateOf,
+  type FreezeRecLike,
+} from "@nusantara/domain";
+import { orderBalance } from "./salePayments.js";
 
 /**
- * The instant the book is closed up to, or undefined when it is open.
- *
- * A blank string is "open": that is what clearing the setting writes, and the
- * store spells an absent key the same way.
+ * What this file reads: the store's reconciliations. Pass the whole `db` —
+ * the name is kept from the book close, whose callers passed `db.settings`.
  */
-export function booksClosedAt(
-  settings: BookCloseSettings | undefined,
-): string | undefined {
-  const at = settings?.booksClosedAt?.trim();
-  return at === undefined || at === "" ? undefined : at;
+export interface BookCloseSettings {
+  readonly reconciliations?: readonly FreezeRecLike[];
 }
 
 /**
- * Is a transaction dated `at` inside the closed period?
- *
- * Inclusive of the boundary: closing the book "to 30 September" means the
- * thirtieth is in it. The caller passes the closing instant as the END of its
- * day, which is what `endOfDay` below is for — comparing ISO instants as
- * strings is exact and needs no parsing, and every date in the store is UTC.
+ * The last frozen day (YYYY-MM-DD), or undefined when nothing is frozen.
+ * Today is never frozen — a reconciled day freezes from the next day on.
+ */
+export function frozenDay(
+  source: BookCloseSettings | undefined,
+  now: Date = new Date(),
+): string | undefined {
+  return (
+    frozenThrough(source?.reconciliations ?? [], jakartaDateOf(now)) ??
+    undefined
+  );
+}
+
+/**
+ * Is a transaction dated `at` — an ISO instant or a YYYY-MM-DD day — on a
+ * frozen day? Read as the shop's (Asia/Jakarta) day.
  */
 export function isBookClosed(
   at: string | undefined,
-  settings: BookCloseSettings | undefined,
+  source: BookCloseSettings | undefined,
 ): boolean {
-  const closed = booksClosedAt(settings);
-  if (closed === undefined || at === undefined || at === "") return false;
-  return at <= closed;
+  return isFrozenDay(at, frozenDay(source) ?? null);
 }
 
 /**
- * The last instant of a local day, as an ISO string — what a date picker's
- * answer becomes.
+ * Is this SALE locked by the closed book? (owner ask 2026-10-22: *"by default
+ * should close book to all the payment that already settled (need to get X,
+ * received X, no pending), and we can still add received amount even if it is
+ * closed"*.)
  *
- * Local, not UTC: somebody closing the book on the 30th means their own 30th,
- * and in Jakarta that runs to 16:59 UTC. Taking the date at face value would
- * leave seven hours of the last day open.
+ * A closed month locks only what is finished: a sale dated inside it whose
+ * bill is wholly in the shop's hands — nothing pending with a marketplace,
+ * nothing owed. A sale still waiting on money stays open after the close, so
+ * the payout or the customer's payment can still be recorded, and corrected.
+ * Frozen since 2026-12-17 when its day is reconciled.
  */
-export function endOfDay(day: Date): string {
-  const end = new Date(day);
-  end.setHours(23, 59, 59, 999);
-  return end.toISOString();
+export function isSaleLocked(
+  order: Parameters<typeof orderBalance>[0] | undefined,
+  settings: BookCloseSettings | undefined,
+): boolean {
+  if (order === undefined || !isBookClosed(order.ts, settings)) return false;
+  const b = orderBalance(order);
+  return b.fullySettled && b.pending === 0 && b.customerOwes === 0;
 }

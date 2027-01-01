@@ -1,0 +1,150 @@
+#!/bin/zsh
+# One database (docs/stores.md, "The cutover") — runbook steps 3 to 7 as ONE
+# command on the Mac mini, after the one-database release is live (step 2):
+#
+#   sudo zsh cutover-one-database [expected release, e.g. v2026.12.08]
+#
+# from a directory holding this script, retire-store2 and nusantara-deploy
+# side by side (scp all three to /tmp — docs/stores.md has the line).
+#
+#   0. refuses unless the live release is the one-database release: its
+#      RELEASE file has the `one-database=` line, the API's /api/health
+#      answers with that release, and — when given — it is the one named;
+#   3. prints `ops/run staff --list` and refuses unless ersen and widatech are
+#      SUPERADMIN in both stores and yopi and alex are Pagedangan (store2)
+#      ADMIN;
+#   4. runs the move as a dry run and shows its summary, then asks for MOVE;
+#   5. runs the move for real, `--commit --by ersen`;
+#   6. (nothing: step 3 already refused unless Yopi and Alex are there);
+#   7. runs retire-store2 — the configuration, the old database's name,
+#      installer 6, the restarts.
+#
+# It stops at the first problem, saying which step. Steps 5 to 7 then run
+# back to back, as the runbook asks. Re-running after a stop is safe: the move
+# refuses a second move, and retire-store2 keeps what it already did.
+setopt err_exit no_unset pipe_fail
+umask 022
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+# Every path is fixed on the Mac mini. The overrides exist for rehearsing this
+# script against a scratch directory; sudo resets the environment, so on the
+# Mac mini none of them can be set.
+shop=${NUSANTARA_HOME:-/opt/nusantara}
+curl=${NUSANTARA_CURL:-/usr/bin/curl}
+run_as=${NUSANTARA_RUN_AS-_nusantara}
+here=${0:A:h}
+expected=${1:-}
+
+die() { print -u2 -- "✗ cutover-one-database: $*"; exit 1 }
+say() { print -r -- "$*" }
+step() { print -r -- "
+── $* ──" }
+
+(( EUID == 0 )) || [[ -n ${NUSANTARA_HOME:-} ]] || die "run it with sudo: sudo zsh $0"
+for f in retire-store2 nusantara-deploy; do
+  [[ -f $here/$f ]] || die "$f must sit next to this script (copy all three: docs/stores.md)"
+  zsh -n $here/$f || die "$here/$f does not parse"
+done
+
+live=$shop/current
+ops=$live/ops/run
+# As the app's own user, from a directory it can read, like the runbook's
+# `sudo -u _nusantara …/ops/run`.
+ops_run() {
+  local -a as=()
+  [[ -n $run_as && $run_as != $(id -un) ]] && as=(sudo -u $run_as)
+  (cd / && $as $ops "$@")
+}
+
+# 0. The one-database release, and nothing older, is what serves.
+step "0 · the live release"
+[[ -r $live/RELEASE ]] || die "no live release at $live"
+version=$(sed -n 's/^version=//p' $live/RELEASE | head -n 1)
+[[ -n $version ]] || die "$live/RELEASE names no version"
+grep -q '^one-database=' $live/RELEASE ||
+  die "the live release $version predates one database (no one-database= line in its RELEASE). Deploy the one-database release first — runbook step 2"
+if [[ -n $expected && $expected != $version ]]; then
+  die "the live release is $version, not $expected"
+fi
+health=$($curl -fsS --max-time 5 http://127.0.0.1:4000/api/health 2>/dev/null) ||
+  die "the API does not answer on :4000 — look at $shop/logs/api.log"
+answers=$(print -r -- $health | sed -n 's/.*"release":"\([^"]*\)".*/\1/p')
+[[ $answers == $version ]] ||
+  die "the API answers as release '${answers:-none}', but $live is $version — it has not restarted onto it"
+say "✓ live release $version knows one database, and the API answers as it"
+[[ -x $ops ]] || die "$ops is missing"
+
+# 3. The accounts.
+step "3 · the accounts (ops/run staff --list)"
+accounts=$(ops_run staff --list) || die "ops/run staff --list failed"
+print -r -- $accounts
+# `username  store  role  finance  approve [nonaktif]`
+role_of() {
+  print -r -- $accounts | awk -v u=$1 -v s=$2 '$1 == u && $2 == s && $6 != "nonaktif" { print $3 }'
+}
+flags_of() {
+  print -r -- $accounts | awk -v u=$1 -v s=$2 '$1 == u && $2 == s { print $4 "/" $5 }'
+}
+problems=()
+for u in ersen widatech; do
+  for s in main store2; do
+    [[ $(role_of $u $s) == SUPERADMIN ]] || problems+=("$u is not SUPERADMIN in $s")
+  done
+done
+for u in yopi alex; do
+  [[ $(role_of $u store2) == ADMIN ]] || problems+=("$u is not ADMIN in store2 (Pagedangan)")
+done
+if (( ${#problems} )); then
+  for p in $problems; do print -u2 -- "  ✗ $p"; done
+  die "fix the accounts with ops/run staff (runbook steps 3 and 6), then run this again — nothing was moved"
+fi
+# The owner's word (2026-12-05): Pagedangan's admins see its finance, not
+# approvals. Said, not refused — it is a switch on the Account tab.
+for u in yopi alex; do
+  [[ $(flags_of $u store2) == on/off ]] ||
+    say "  ⚠ $u in store2 is finance/approve $(flags_of $u store2), the owner asked for on/off — change it on the Account tab after the cutover"
+done
+say "✓ ersen and widatech SUPERADMIN in both stores; yopi and alex Pagedangan ADMIN"
+
+# 4. The dry run.
+step "4 · the move, rehearsed and rolled back (ops/run move-pagedangan)"
+rehearsal=$(ops_run move-pagedangan --by ersen 2>&1) || {
+  print -r -- $rehearsal
+  die "the dry run refused — nothing was moved. Read the line above (runbook step 4)"
+}
+print -r -- $rehearsal
+[[ ${rehearsal##*$'\n'} == "dry run — rolled back" ]] ||
+  die "the dry run did not end with 'dry run — rolled back' — nothing was moved"
+say "
+Check the counts above against runbook step 4 (Unit 417 → 417, PurchaseOrder 1 → 1, Location 1 → 1)."
+answer=
+read -r 'answer?Type MOVE to move Pagedangan into the one database: ' || true
+[[ $answer == MOVE ]] || die "not moved (you typed '${answer}'). Nothing has changed; run this again when ready"
+
+# 5. The move.
+step "5 · the move (ops/run move-pagedangan --commit --by ersen)"
+moved=$(ops_run move-pagedangan --commit --by ersen 2>&1) || {
+  print -r -- $moved
+  die "the move refused or failed — it writes nothing when it refuses. Read the line above before running anything else"
+}
+print -r -- $moved
+[[ ${moved##*$'\n'} == committed ]] ||
+  die "the move did not end with 'committed' — look before going on"
+say "✓ Pagedangan is in the one database"
+
+# 6. Nothing to do: step 3 refused unless yopi and alex were already there.
+
+# 7. Straight on, as the runbook asks (installer 5 would let a rollback
+#    through until this has run).
+step "7 · the configuration (retire-store2)"
+zsh $here/retire-store2 || die "retire-store2 stopped — Pagedangan IS moved; fix what it says and run 'sudo zsh retire-store2' alone (it is safe to run twice). Do not roll back"
+
+say "
+Done: one database. Now runbook step 8, the smoke test (docs/stores.md):
+  • Ersen: Gading Serpong's stock unchanged; switch to Pagedangan — 417 units
+    across its 19 stocked variants, invoice PI-PGD-2026/12-000006, the Master
+    group visible.
+  • Yopi: lands in Pagedangan, the Store group only, Financial & Report for
+    Pagedangan only, no chatbot.
+  • Dina: Gading Serpong, finance visible, no Master group.
+  • Tomorrow: the nightly backup is one file, nusantara-<stamp>.dump."

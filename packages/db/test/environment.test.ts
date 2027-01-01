@@ -19,6 +19,7 @@ import {
   DatabaseEnvironmentError,
   ENVIRONMENT_DATABASE,
   RETIRED_DATABASE,
+  RETIRED_STORE_DATABASES,
   databaseNameOf,
   resolveAppEnvironment,
   resolveDatabaseUrl,
@@ -35,7 +36,7 @@ describe("resolveAppEnvironment", () => {
     expect(resolveAppEnvironment({ APP_ENV: "   " })).toBe("dev");
   });
 
-  it("accepts exactly the three environments", () => {
+  it("accepts exactly the known environments", () => {
     for (const name of APP_ENVIRONMENTS) {
       expect(resolveAppEnvironment({ APP_ENV: name })).toBe(name);
     }
@@ -47,6 +48,14 @@ describe("resolveAppEnvironment", () => {
     expect(() => resolveAppEnvironment({ APP_ENV: "production" })).toThrow(
       DatabaseEnvironmentError,
     );
+    // `stage` and `dashboard` were retired on 2026-12-04; an old env file
+    // must not start.
+    expect(() => resolveAppEnvironment({ APP_ENV: "dashboard" })).toThrow(
+      DatabaseEnvironmentError,
+    );
+    expect(() => resolveAppEnvironment({ APP_ENV: "stage" })).toThrow(
+      DatabaseEnvironmentError,
+    );
     expect(() => resolveAppEnvironment({ APP_ENV: "staging" })).toThrow(
       DatabaseEnvironmentError,
     );
@@ -55,8 +64,8 @@ describe("resolveAppEnvironment", () => {
 
 describe("databaseNameOf", () => {
   it("reads the database out of a connection string", () => {
-    expect(databaseNameOf(dsn("nusantara_pos_stage"))).toBe(
-      "nusantara_pos_stage",
+    expect(databaseNameOf(dsn("nusantara_pos_store2"))).toBe(
+      "nusantara_pos_store2",
     );
   });
 
@@ -104,13 +113,44 @@ describe("resolveDatabaseUrl", () => {
   });
 
   it("refuses when APP_ENV and the database disagree", () => {
-    // A deploy that writes prod's traffic into the staging shop.
+    // A deploy that writes one shop's sales into the other shop's books.
     expect(() =>
       resolveDatabaseUrl({
-        APP_ENV: "prod",
-        DATABASE_URL: dsn(ENVIRONMENT_DATABASE.stage),
+        APP_ENV: "dev",
+        DATABASE_URL: dsn(ENVIRONMENT_DATABASE.prod),
       }),
-    ).toThrow(/belongs to stage/);
+    ).toThrow(/belongs to prod/);
+  });
+
+  it("refuses Pagedangan's old database, renamed or not, as DATABASE_URL", () => {
+    // One database since 2026-12-05: Pagedangan lives in nusantara_pos_prod.
+    // Its own database is only ever read, by the move, and then kept renamed
+    // until the owner says delete — a process opening it would serve a
+    // frozen copy of the shop.
+    expect(RETIRED_STORE_DATABASES).toEqual([
+      "nusantara_pos_store2",
+      "nusantara_pos_store2_retired",
+      "nusantara_pos_rebuild_store2",
+    ]);
+    for (const environment of APP_ENVIRONMENTS) {
+      for (const database of [
+        "nusantara_pos_store2",
+        "nusantara_pos_store2_retired",
+      ]) {
+        expect(() =>
+          resolveDatabaseUrl({
+            APP_ENV: environment,
+            DATABASE_URL: dsn(database),
+          }),
+        ).toThrow(DatabaseEnvironmentError);
+        expect(() =>
+          resolveDatabaseUrl({
+            APP_ENV: environment,
+            DATABASE_URL: dsn(database),
+          }),
+        ).toThrow(/Pagedangan's old database/);
+      }
+    }
   });
 
   it("refuses a missing DATABASE_URL rather than guessing one", () => {

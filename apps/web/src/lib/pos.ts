@@ -15,16 +15,25 @@
  * the model is agreed, where a serial's grade, battery and shelf are worth
  * reading. That is the owner's answer of 2026-08-27: *always ask which one*.
  *
+ * ## One row per variant AND grade (owner ask 2026-10-08)
+ *
+ * *"Per row is per unit with same grade and same spec, then the grade is on
+ * the left next to the unit."* A row holding a New, an A and a C quoted
+ * "Rp12.387.623 – Rp23.847.634", which is three shelves' worth of price in
+ * one line and answers nothing a customer asked. Grade is what makes the
+ * price differ, so it splits the row; the range that is left is the spread
+ * WITHIN a grade — a tired battery — which is how Inventory has drawn its
+ * lines since 2026-09-08.
+ *
  * ## A price RANGE per row
  *
  * A variant had one asking price between 2026-08-27 and 2026-09-08, and does
  * not any more: the price is per serial again (owner revision), because two
  * machines of one variant in different condition are not worth the same money.
- * So the row carries a RANGE and the grades behind it, and the chooser says
- * what each particular machine asks. A cashier who sees "Rp7.900.000 –
- * Rp9.400.000" beside an A and a B knows there is a decision to make; the same
- * row showing one number would have them quote whichever machine came out of
- * the dialog first.
+ * So the row carries a RANGE, and the chooser says what each particular
+ * machine asks. A cashier who sees "Rp7.900.000 – Rp9.400.000" beside an A
+ * knows there is a decision to make; the same row showing one number would
+ * have them quote whichever machine came out of the dialog first.
  *
  * Pure: no React, no store. The page renders what this returns.
  */
@@ -34,9 +43,19 @@ import { fmtNone } from "./format.js";
 import { priceOf, priceRange, type PriceRange } from "./unitPrice.js";
 import { stockLevels } from "./stock.js";
 
-/** One row of the till's catalogue: a variant, and what is left of it. */
+/**
+ * One row of the till's catalogue: a variant in one grade, and what is left
+ * of it. A counted product is one row per variant — it has no grade.
+ */
 export interface ShelfRow {
+  /** Unique across the catalogue: the variant and the grade. */
+  readonly key: string;
   readonly sku: Sku;
+  /**
+   * The grade every unit on the row shares; undefined for an ungraded unit
+   * and for a counted product.
+   */
+  readonly grade: string | undefined;
   /** The category its model belongs to — "MacBook", "iPad". Drives the chips. */
   readonly category: string;
   /**
@@ -48,8 +67,6 @@ export interface ShelfRow {
   readonly units: readonly Unit[];
   /** How many are left once the basket has taken its share. */
   readonly remaining: number;
-  /** The grades present among what is left, deduped, best first. */
-  readonly grades: readonly string[];
   /**
    * What the machines left on this row ask (owner revision 2026-09-08).
    *
@@ -124,15 +141,19 @@ export function shelfRows(
   const taken = new Set(opts.taken ?? []);
   const q = (opts.query ?? "").trim().toLowerCase();
 
-  const bySku = new Map<string, Unit[]>();
+  // By variant AND grade (owner ask 2026-10-08) — see the module docblock.
+  const byRow = new Map<string, Unit[]>();
   for (const u of sellableUnits(db)) {
-    const held = bySku.get(u.skuId);
+    const key = shelfKey(u.skuId, u.grade);
+    const held = byRow.get(key);
     if (held) held.push(u);
-    else bySku.set(u.skuId, [u]);
+    else byRow.set(key, [u]);
   }
 
   const rows: ShelfRow[] = [];
-  for (const [skuId, units] of bySku) {
+  for (const [key, units] of byRow) {
+    const skuId = units[0]!.skuId;
+    const grade = units[0]!.grade || undefined;
     const sku = db.skus.find((s) => s.id === skuId);
     if (!sku) continue;
     const category =
@@ -173,13 +194,12 @@ export function shelfRows(
     const ordered = [...units].sort((a, b) => a.serial.localeCompare(b.serial));
     const left = ordered.filter((u) => !taken.has(u.serial));
     rows.push({
+      key,
       sku,
+      grade,
       category,
       units: ordered,
       remaining: left.length,
-      grades: [...new Set(left.map((u) => u.grade).filter(Boolean))]
-        .sort((a, b) => gradeRank(a) - gradeRank(b))
-        .map(String),
       // Over what is LEFT, not over every machine of the variant: a row's
       // price has to be a price a customer could still be quoted, and a
       // basket that has already taken the cheap one must not go on advertising
@@ -208,11 +228,12 @@ export function shelfRows(
     for (const n of at.values()) held += n;
     if (held <= 0) continue;
     rows.push({
+      key: shelfKey(skuId, undefined),
       sku,
+      grade: undefined,
       category,
       units: [],
       remaining: Math.max(0, held - (opts.takenQty?.[skuId] ?? 0)),
-      grades: [],
       price: priceRange([sku.price]),
       anyReserved: false,
       counted: true,
@@ -222,8 +243,14 @@ export function shelfRows(
   return rows.sort(
     (a, b) =>
       a.sku.name.localeCompare(b.sku.name) ||
-      a.sku.variantLabel.localeCompare(b.sku.variantLabel),
+      a.sku.variantLabel.localeCompare(b.sku.variantLabel) ||
+      gradeRank(a.grade) - gradeRank(b.grade),
   );
+}
+
+/** A catalogue row's key: the variant, and the grade its units share. */
+export function shelfKey(skuId: string, grade: string | undefined): string {
+  return `${skuId}|${grade ?? ""}`;
 }
 
 /**
@@ -271,6 +298,25 @@ export interface TradeInLine {
   readonly condition?: "NEW" | "SECOND";
   /** What the grading checklist concluded, where one was run. */
   readonly grade?: string;
+  /**
+   * The QC the trade-in dialog took (owner ask 2026-10-31: *"they will only do
+   * 1 QC, input just like in inbound"*). Written onto the UNIT the sale mints
+   * and nowhere else — the order's `TradeIn` row has no column for any of it,
+   * so the till strips it before the order is written.
+   */
+  readonly qc?: TradeInQc;
+}
+
+/** What Inbound's unit popup asks, asked at the till for a trade-in. */
+export interface TradeInQc {
+  readonly batteryHealth?: number;
+  readonly cycleCount?: number;
+  readonly fcc?: number;
+  /** The phrases, comma-joined as `Unit.description` stores them. */
+  readonly description?: string;
+  readonly neverServiced?: boolean;
+  /** What the unit asks over the counter — `Unit.price`. */
+  readonly price?: number;
 }
 
 /** What a basket costs the customer once everything is counted. */
@@ -318,6 +364,13 @@ export interface SaleTotals {
   readonly tradeCredit: number;
   /** What the customer pays in money, after the trade-in. Never negative. */
   readonly total: number;
+  /**
+   * What the SHOP pays the customer when the trade-in is worth more than the
+   * bill (owner ask 2026-10-31) — zero otherwise. Such a sale is recorded in
+   * full: the bill as income, the trade-in as a purchase, and this is the
+   * difference that leaves the drawer. See `totalAfterTradeIn`.
+   */
+  readonly payout: number;
   /**
    * The same sale as the five columns an `Order` row actually has.
    *
@@ -374,8 +427,8 @@ export interface SaleTotals {
  * Order matters and is the shop's, not the arithmetic's: the discount comes off
  * the goods, the extra is a charge the shop adds on top of them, and the
  * trade-in is the customer handing over value rather than money. A trade-in
- * worth more than the bill leaves a total of zero rather than a negative —
- * the shop owing the customer cash is a refund, which is a different document.
+ * worth more than the bill leaves a total of zero rather than a negative, and
+ * what the shop owes the customer is `payout` — see `totalAfterTradeIn`.
  *
  * `margin` deliberately ignores the extra and the trade-in. Delivery is a
  * pass-through the shop does not mark up, and a traded machine is stock coming
@@ -459,6 +512,7 @@ export function saleTotals(input: {
     // What is left to collect. The trade-in comes off here and not off the
     // bill — see `order.tradeCredit`.
     total: Math.max(0, billTotal - tradeCredit),
+    payout: Math.max(0, tradeCredit - billTotal),
     order: {
       subtotal: charged,
       discount,
@@ -472,6 +526,64 @@ export function saleTotals(input: {
     // of computing the total from `charged` rather than from the subtotal.
     margin: marginPct(charged - discount, cogs),
   };
+}
+
+/**
+ * The `Order.total` a sale is recorded at, given its bill and its trade-in.
+ *
+ * A trade-in worth less than the bill comes off it, and the total is what the
+ * customer still hands over — unchanged since the till began. One worth MORE
+ * (owner ask 2026-10-31: *"1 person buying 1 unit 12,5, but trade in 27 … record
+ * the 12,5 as income and 27 as expense"*) is two transactions, both counted:
+ * the sale at its full bill, paid in full, and the trade-in as a purchase from
+ * the customer (`tradeInPurchase`). Netting it to zero lost the Rp14,5jt the
+ * shop handed back — it moved out of the drawer and no row said so.
+ *
+ * `packages/db`'s orders adapter checks `Order.total` by the same rule.
+ */
+export function totalAfterTradeIn(bill: number, tradeCredit: number): number {
+  return tradeCredit > bill ? bill : bill - tradeCredit;
+}
+
+/** A recorded sale's bill before the trade-in: lines − discount + extra. */
+export function orderBill(order: {
+  readonly serials: readonly string[];
+  readonly prices: Readonly<Record<string, number>>;
+  readonly lines?: readonly { readonly qty: number; readonly price: number }[];
+  readonly discount: number;
+  readonly extra?: number;
+}): number {
+  const units = order.serials.reduce((n, s) => n + (order.prices[s] ?? 0), 0);
+  const counted = (order.lines ?? []).reduce((n, l) => n + l.price * l.qty, 0);
+  return units + counted - order.discount + (order.extra ?? 0);
+}
+
+/**
+ * The trade-in a sale BOUGHT outright — its whole value, when it was worth
+ * more than the bill — and 0 when it only came off the bill. Income & Expense
+ * lists it as an expense beside the sale (`cashflowRows`).
+ */
+export function tradeInPurchase(order: {
+  readonly total: number;
+  readonly tradeInGross?: boolean;
+  readonly serials: readonly string[];
+  readonly prices: Readonly<Record<string, number>>;
+  readonly lines?: readonly { readonly qty: number; readonly price: number }[];
+  readonly discount: number;
+  readonly extra?: number;
+  readonly tradeIns?: readonly { readonly value: number }[];
+}): number {
+  const credit = (order.tradeIns ?? []).reduce(
+    (n, x) => n + Math.max(0, x.value),
+    0,
+  );
+  // Recorded gross (later on 2026-10-31): the trade-in is a payment and its
+  // payouts are expenses of their own — `lib/tradeIn.ts`, not this.
+  if (order.tradeInGross) return 0;
+  const bill = orderBill(order);
+  // Recorded at its full bill. A sale from before 2026-10-31 netted a bigger
+  // trade-in to a total of 0 and moved no money; it bought nothing here.
+  return credit > bill && order.total === bill ? credit : 0;
 }
 
 /**

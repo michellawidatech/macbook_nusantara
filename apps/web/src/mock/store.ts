@@ -63,6 +63,15 @@ import {
 import { purgePlaceholderUnits } from "../lib/inboundQc.js";
 import { ApiOfflineError, ApiRequestError, api } from "../lib/api.js";
 import { fmtNone } from "../lib/format.js";
+import { FROZEN_PREFIX, frozenViolation } from "../lib/reconFreeze.js";
+
+/** A change to a reconciled — frozen — day's money (`lib/reconFreeze.ts`). */
+export class FrozenDayError extends Error {
+  constructor(readonly day: string) {
+    super(`${day} is reconciled and frozen.`);
+    this.name = "FrozenDayError";
+  }
+}
 
 // Pages keep references to rows they read and occasionally compare them after
 // a write; a frozen object would throw where a plain one never did.
@@ -105,6 +114,7 @@ function emptyDb(): MockDb {
     units: [],
     events: [],
     unitNotes: [],
+    writeDowns: [],
     pos: [],
     stockMoves: [],
     stockIns: [],
@@ -112,14 +122,18 @@ function emptyDb(): MockDb {
     orders: [],
     returns: [],
     reservations: [],
+    reservationRequests: [],
     discounts: [],
     expenses: [],
     incomes: [],
     paymentLog: [],
     settlements: [],
     settlementLog: [],
+    reconciliations: [],
+    statementLines: [],
     services: [],
     deposits: [],
+    customerPurchases: [],
     chats: [],
     knowledge: [],
     corrections: [],
@@ -304,6 +318,17 @@ export function mutate(fn: (draft: MockDb) => void): Promise<boolean> {
     fn(draft as MockDb);
   });
   if (after === before) return Promise.resolve(true);
+  /*
+   * A reconciled day is frozen (2026-12-17, `lib/reconFreeze.ts`): a change
+   * that would move its money is refused here, whichever screen made it —
+   * said in a toast, and thrown so the caller stops before it reports
+   * success or closes its dialog.
+   */
+  const frozen = frozenViolation(before, after);
+  if (frozen !== undefined) {
+    for (const l of errorListeners) l(`${FROZEN_PREFIX}${frozen}`);
+    throw new FrozenDayError(frozen);
+  }
   db = after;
   if (!remote) {
     notify();
@@ -325,6 +350,39 @@ export function mutate(fn: (draft: MockDb) => void): Promise<boolean> {
     setStatus({ pending: queue.length });
     void pump();
   });
+}
+
+/** What an edit would do, without doing it — see `proposeChange`. */
+export interface ProposedChange {
+  /** Wire form, ready to send as a change request. */
+  readonly changeset: Changeset;
+  /** The store as it is on screen. */
+  readonly before: MockDb;
+  /** The store as the edit would leave it — for saying what it changes. */
+  readonly after: MockDb;
+}
+
+/**
+ * The changeset `fn` WOULD commit, without committing it or showing it
+ * (2026-11-13). A person who cannot approve an edit of money sends this as a
+ * change request: the same dialog, the same mutation, run on a copy of what
+ * is on screen, diffed and encoded exactly as `mutate` would send it. The
+ * approver's Approve commits it on the server; until then nothing here moves.
+ *
+ * Null when `fn` changes nothing. Works the same under the test runner, where
+ * nothing is ever sent — which is what lets the web suite read a request.
+ */
+export function proposeChange(
+  fn: (draft: MockDb) => void,
+): ProposedChange | null {
+  const before = db;
+  const after = produce(before, (draft) => {
+    fn(draft as MockDb);
+  });
+  if (after === before) return null;
+  const change = diffStore(asShape(before), asShape(after));
+  if (isEmptyChangeset(change)) return null;
+  return { changeset: encodeChangeset(change), before, after };
 }
 
 async function pump(): Promise<void> {
@@ -716,6 +774,16 @@ export function __stopStorePolling(): void {
   poller = undefined;
 }
 
+/**
+ * Fetch what the server changed, now rather than at the next tick — for a
+ * page that has just written through its own API (an approved reservation
+ * request, 2026-10-27) and wants the result on screen at once. A no-op on
+ * the demo store.
+ */
+export function syncStoreNow(): Promise<void> {
+  return poll();
+}
+
 /** Tests only: run one poll now. */
 export function __pollStore(): Promise<void> {
   return poll();
@@ -918,6 +986,33 @@ export function removeLastEvent(
   return last;
 }
 
+/**
+ * Delete one row from a unit's history (owner ask 2026-10-22: *"some of the
+ * history is irrelevant"*). Any row, behind the ⋯ on S/N history, with two
+ * refusals `historyRowDeletion` explains. The NEWEST row going puts the unit
+ * back to what the row before it says, as `removeLastEvent` does; a row out
+ * of the middle leaves the unit where it is.
+ */
+export function removeEvent(draft: MockDb, eventId: string): boolean {
+  const ev = draft.events.find((e) => e.id === eventId);
+  if (ev === undefined) return false;
+  const mine = draft.events
+    .filter((e) => e.serial === ev.serial)
+    .sort((a, b) => a.seq - b.seq);
+  if (mine.length < 2) return false;
+  const wasLast = mine[mine.length - 1]!.id === ev.id;
+  draft.events = draft.events.filter((e) => e.id !== ev.id);
+  if (wasLast) {
+    const now = mine[mine.length - 2]!;
+    const unit = draft.units.find((u) => u.serial === ev.serial);
+    if (unit) {
+      unit.status = now.toStatus as typeof unit.status;
+      unit.locationId = now.locationId;
+    }
+  }
+  return true;
+}
+
 /** Append a lifecycle event and update the unit projection together. */
 export function appendEvent(
   draft: MockDb,
@@ -928,6 +1023,12 @@ export function appendEvent(
     toStatus?: string;
     toLocationId?: string;
     refCode?: string;
+    /**
+     * The instant to record, when the row has to share one with the record
+     * it narrates — a service visit's send and its charges are found again
+     * by it (2026-10-26). Now, otherwise.
+     */
+    at?: string;
   },
   staff = currentStaffName(),
 ): void {
@@ -936,9 +1037,16 @@ export function appendEvent(
   draft.events.push({
     id: nextId("ev"),
     serial,
-    seq: draft.events.filter((e) => e.serial === serial).length + 1,
+    // The highest number plus one, not the count: a row deleted from the
+    // middle of a history (2026-10-22) leaves a gap, and the store wants
+    // each new row to follow the newest.
+    seq:
+      draft.events.reduce(
+        (n, e) => (e.serial === serial && e.seq > n ? e.seq : n),
+        0,
+      ) + 1,
     type: ev.type,
-    at: new Date().toISOString(),
+    at: ev.at ?? new Date().toISOString(),
     fromStatus: unit.status,
     toStatus: ev.toStatus ?? unit.status,
     locationId: ev.toLocationId ?? unit.locationId,

@@ -141,6 +141,30 @@ const serials = () =>
     .map((el) => (el as HTMLInputElement).value);
 
 /** The dialog mounted most recently — antd leaves closed ones in the DOM. */
+/** Pick a warehouse in a Select by its id (the label carries its number). */
+async function pickWarehouse(control: HTMLElement, id: string, here = false) {
+  const w = snapshot().warehouses.find((x) => x.id === id)!;
+  const label = w.code ? `${w.code} · ${w.name}` : w.name;
+  fireEvent.mouseDown(control);
+  const item = await vi.waitFor(() => {
+    const open = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        ".ant-select-dropdown:not(.ant-select-dropdown-hidden)",
+      ),
+    );
+    const found = Array.from(
+      open[open.length - 1]?.querySelectorAll<HTMLElement>(
+        ".ant-select-item-option",
+      ) ?? [],
+    ).find((el) =>
+      (el.getAttribute("title") ?? "").startsWith(here ? `${label} (` : label),
+    );
+    if (!found) throw new Error(`no option “${label}” open`);
+    return found;
+  });
+  fireEvent.click(item);
+}
+
 async function lastDialog(): Promise<HTMLElement> {
   const dialogs = await screen.findAllByRole("dialog");
   return dialogs[dialogs.length - 1]!;
@@ -197,12 +221,21 @@ async function describe_(row: number, phrase: string) {
 
 type Grade = "New" | "A" | "B" | "C";
 
+/** Tap one of a row's four grade buttons — what a phone draws (2026-11-16). */
+function chooseGrade(g: Grade, row = 0) {
+  fireEvent.click(within(inRow("Grade", row)).getByRole("radio", { name: g }));
+}
+
 /**
  * Pick a row's grade — its condition, and so the rule its serial is held to.
  * Focus is handed back to the page, so the scanner can be pointed at it.
  */
 async function grade(g: Grade, row = 0) {
-  await chooseIn(inRow("Grade", row), g);
+  // Four buttons on a phone (2026-11-16), a select on a desktop.
+  const control = inRow("Grade", row);
+  if (control.getAttribute("role") === "radiogroup")
+    fireEvent.click(within(control).getByRole("radio", { name: g }));
+  else await chooseIn(control, g);
   act(() => (document.activeElement as HTMLElement | null)?.blur());
   await settle();
 }
@@ -259,6 +292,18 @@ async function addProduct(code: string, qty = 1) {
 
 /** The popup, which is where a unit's own boxes and decisions are. */
 const unitsDialog = () => screen.getByRole("dialog");
+
+/**
+ * Press the popup's Done — its answers are held until then (2026-11-04) —
+ * and open the units again so the test can carry on.
+ */
+async function saveUnits(line = 0) {
+  await userEvent.click(
+    within(unitsDialog()).getByRole("button", { name: /^Done/ }),
+  );
+  await settle();
+  await openUnits(line);
+}
 
 beforeEach(() => {
   __resetScanner();
@@ -373,7 +418,10 @@ describe("typing a serial", () => {
   });
 
   it("refuses a serial another unit already carries", async () => {
-    const taken = snapshot().units.find((u) => u.poId !== ORDER)!.serial;
+    // One the shop still holds — a SOLD one may be bought back (below).
+    const taken = snapshot().units.find(
+      (u) => u.poId !== ORDER && u.status === "TERSEDIA",
+    )!.serial;
     await renderUnits();
     await grade("A");
     await userEvent.click(screen.getAllByLabelText("Serial")[0]!);
@@ -383,6 +431,39 @@ describe("typing a serial", () => {
     expect(snapshot().units.filter((u) => u.serial === taken)).toHaveLength(1);
     expect(serials()).toEqual(["", "", ""]);
     expect(snapshot().units.filter((u) => u.poId === ORDER)).toHaveLength(0);
+  });
+
+  it("buys back a unit the shop sold, as the same unit (owner 2026-11-17)", async () => {
+    const sold = snapshot().units.find(
+      (u) => u.poId !== ORDER && u.status === "TERJUAL",
+    )!;
+    const before = snapshot().units.length;
+    const rows = snapshot().events.filter(
+      (e) => e.serial === sold.serial,
+    ).length;
+    await renderUnits();
+    await grade("A");
+    await userEvent.click(screen.getAllByLabelText("Serial")[0]!);
+    await typeByHand(sold.serial);
+    await userEvent.tab();
+
+    const db = snapshot();
+    expect(db.units).toHaveLength(before);
+    expect(db.units.find((u) => u.serial === sold.serial)).toMatchObject({
+      status: "QC",
+      poId: ORDER,
+      skuId: SKU,
+      grade: "A",
+      buy: 4_100_000,
+    });
+    const history = db.events.filter((e) => e.serial === sold.serial);
+    expect(history).toHaveLength(rows + 2);
+    expect(history.at(-2)).toMatchObject({
+      type: "DITERIMA",
+      fromStatus: "TERJUAL",
+      toStatus: "QC",
+    });
+    expect(serials()[0]).toBe(sold.serial);
   });
 
   it("moves the ledger with a corrected serial", async () => {
@@ -404,6 +485,54 @@ describe("typing a serial", () => {
     expect(db.events.filter((e) => e.serial === "SC02XY1234567")).toHaveLength(
       2,
     );
+  });
+
+  it("turns a typo into the sold unit it was meant to be, never two units with one serial (owner 2026-11-18)", async () => {
+    // The owner's case: "C02ST1HX" recorded half-typed, then the whole sold
+    // serial typed over it.
+    const sold = snapshot().units.find(
+      (u) => u.poId !== ORDER && u.status === "TERJUAL",
+    )!;
+    const before = snapshot().units.length;
+    const history = snapshot().events.filter(
+      (e) => e.serial === sold.serial,
+    ).length;
+    await renderUnits();
+    await grade("A");
+    await userEvent.click(screen.getAllByLabelText("Serial")[0]!);
+    await typeByHand("C02TYPO1");
+    await userEvent.tab();
+    expect(snapshot().units).toHaveLength(before + 1);
+
+    const box = screen.getAllByLabelText("Serial")[0]!;
+    await userEvent.tripleClick(box);
+    await typeByHand(sold.serial);
+    await userEvent.tab();
+
+    const db = snapshot();
+    expect(db.units).toHaveLength(before);
+    expect(db.units.filter((u) => u.serial === sold.serial)).toHaveLength(1);
+    expect(db.units.some((u) => u.serial === "C02TYPO1")).toBe(false);
+    expect(db.events.some((e) => e.serial === "C02TYPO1")).toBe(false);
+    expect(db.units.find((u) => u.serial === sold.serial)).toMatchObject({
+      status: "QC",
+      poId: ORDER,
+      skuId: SKU,
+      grade: "A",
+      buy: 4_100_000,
+    });
+    const rows = db.events.filter((e) => e.serial === sold.serial);
+    expect(rows).toHaveLength(history + 2);
+    expect(rows.at(-2)).toMatchObject({
+      type: "DITERIMA",
+      fromStatus: "TERJUAL",
+    });
+    expect(
+      db.pos
+        .find((p) => p.id === ORDER)!
+        .items.some((i) => i.serial === sold.serial),
+    ).toBe(true);
+    expect(serials()[0]).toBe(sold.serial);
   });
 });
 
@@ -448,7 +577,7 @@ describe("scanning a serial", () => {
     act(() => {
       mutate((d) => {
         const other = d.units.find((u) => u.poId !== ORDER)!;
-        d.units.push({ ...other, serial: SERIAL });
+        d.units.push({ ...other, serial: SERIAL, status: "TERSEDIA" });
       });
     });
     await renderUnits();
@@ -710,6 +839,7 @@ describe("QC on the row", () => {
     await userEvent.keyboard("312");
     await userEvent.tab();
 
+    await saveUnits();
     expect(stored()).toMatchObject({ cycleCount: 312, fcc: 4800 });
     expect(stored().batteryHealth).toBeUndefined();
     expect(
@@ -740,6 +870,7 @@ describe("QC on the row", () => {
     await userEvent.click(inRow("Cycle count"));
     await userEvent.keyboard("0");
     await userEvent.tab();
+    await saveUnits();
     expect(stored().cycleCount).toBe(0);
   });
 
@@ -766,10 +897,11 @@ describe("QC on the row", () => {
 
     // Two phrases, not a sentence: the comma is the separator in the column.
     await describe_(0, "Mulus, Fullset dus");
-    expect(stored().description).toBe("Mulus, Fullset dus");
 
+    // Accept saves the unit's held answers with it (2026-11-04).
     await userEvent.click(screen.getByLabelText(`Accept ${SERIAL}`));
     expect(stored().status).toBe("TERSEDIA");
+    expect(stored().description).toBe("Mulus, Fullset dus");
     // QC passed is what Accept always wrote.
     expect(
       snapshot()
@@ -783,7 +915,7 @@ describe("QC on the row", () => {
     scan(BARCODE);
     await settle();
 
-    await chooseIn(inRow("Grade"), "New");
+    chooseGrade("New");
     // Filed as a new unit's serial: its barcode's S dropped (2026-09-21).
     const sealed = () => snapshot().units.find((u) => u.serial === SEALED)!;
     expect(sealed().grade).toBe("NEW");
@@ -802,9 +934,10 @@ describe("QC on the row", () => {
     scan(BARCODE);
     await settle();
 
-    await chooseIn(inRow("Grade"), "B");
+    chooseGrade("B");
     expect(stored().grade).toBe("B");
-    await chooseIn(inRow("Grade"), "A");
+    chooseGrade("A");
+    await saveUnits();
     expect(stored().grade).toBe("A");
 
     const graded = snapshot().events.filter(
@@ -830,6 +963,7 @@ describe("QC on the row", () => {
     await renderUnits();
     await scanGraded();
     await describe_(0, "Retak");
+    await saveUnits();
     expect(snapshot().qcDescriptions.some((d) => d.label === "Retak")).toBe(
       true,
     );
@@ -840,7 +974,7 @@ describe("QC on the row", () => {
     // input in whatever order I want."
     await renderUnits();
     await describe_(0, "Mulus");
-    await chooseIn(inRow("Grade"), "B");
+    chooseGrade("B");
     await userEvent.click(inRow("Cycle count"));
     await userEvent.keyboard("312");
     await userEvent.tab();
@@ -869,10 +1003,30 @@ describe("QC on the row", () => {
     await userEvent.click(
       screen.getByLabelText(`Return ${SERIAL} to the supplier`),
     );
-    await userEvent.click(await okButton("Return to supplier"));
+    // The one Return-to-supplier dialog (2026-10-26), its reason prefilled.
+    await recordReturn();
     expect(stored().status).toBe("RETUR_SUPPLIER");
+    const claim = snapshot().returns.find(
+      (r) => r.serial === SERIAL && r.kind === "SUPPLIER",
+    )!;
+    expect(claim).toMatchObject({ reason: "Rejected at QC", fromQc: true });
   });
 });
+
+/**
+ * Press *Record supplier return* in the dialog on top, saying the refund has
+ * not come yet when the invoice leaves one to say anything about.
+ */
+async function recordReturn() {
+  const dialog = await lastDialog();
+  await settle();
+  const notYet = within(dialog).queryByText("Not paid by supplier yet");
+  if (notYet) await userEvent.click(notYet);
+  await userEvent.click(
+    within(dialog).getByRole("button", { name: "Record supplier return" }),
+  );
+  await settle();
+}
 
 describe("taking a QC decision back", () => {
   it("puts an accepted unit back on the bench, keeping both events", async () => {
@@ -896,12 +1050,23 @@ describe("taking a QC decision back", () => {
 
   it("withdraws the supplier claim when the return was the wrong unit", async () => {
     const serial = await described();
+    // An unpaid invoice, so the whole credit comes off it (rule C).
+    act(() => {
+      mutate((d) => {
+        d.pos.find((p) => p.id === ORDER)!.payments = [];
+      });
+    });
     await userEvent.click(
       screen.getByLabelText(`Return ${serial} to the supplier`),
     );
-    await userEvent.click(await okButton("Return to supplier"));
+    await recordReturn();
     const claim = snapshot().returns.find((r) => r.serial === serial)!;
     expect(claim.status).toBe("DONE");
+    const credits = () =>
+      snapshot()
+        .pos.find((p) => p.id === ORDER)!
+        .payments.filter((p) => p.returnId === claim.id);
+    expect(credits()).toHaveLength(1);
 
     await userEvent.click(screen.getByLabelText(`More for ${serial}`));
     await userEvent.click(await screen.findByText("Reopen QC"));
@@ -911,6 +1076,29 @@ describe("taking a QC decision back", () => {
     expect(db.units.find((u) => u.serial === serial)!.status).toBe("QC");
     // Marked withdrawn, not deleted — the claim really was raised.
     expect(db.returns.find((r) => r.id === claim.id)!.status).toBe("CANCELLED");
+    // Its credit is off the invoice again.
+    expect(credits()).toHaveLength(0);
+  });
+
+  it("returns an ACCEPTED unit from its ⋯, through the same dialog", async () => {
+    const serial = await described();
+    await userEvent.click(screen.getByLabelText(`Accept ${serial}`));
+    await userEvent.click(screen.getByLabelText(`More for ${serial}`));
+    await userEvent.click(await screen.findByText("Return to supplier"));
+    const dialog = await lastDialog();
+    // Not a QC rejection any more: the reason is asked.
+    fireEvent.change(within(dialog).getByLabelText("Reason"), {
+      target: { value: "Battery swollen" },
+    });
+    await recordReturn();
+    expect(snapshot().units.find((u) => u.serial === serial)!.status).toBe(
+      "RETUR_SUPPLIER",
+    );
+    expect(
+      snapshot().returns.find(
+        (r) => r.serial === serial && r.kind === "SUPPLIER",
+      ),
+    ).toMatchObject({ reason: "Battery swollen", status: "DONE" });
   });
 
   it("will not reopen a unit somebody else has acted on", async () => {
@@ -942,7 +1130,7 @@ describe("the invoice's lines", () => {
     expect(lineQty()).toHaveValue("3");
     expect(
       screen.getByRole("button", { name: /Serials and QC for/ }),
-    ).toHaveTextContent("See all units (0/3)");
+    ).toHaveTextContent("Units 0/3");
     // One price box for the line, never one per unit.
     expect(screen.getAllByLabelText(/^Unit price of /)).toHaveLength(1);
   });
@@ -1184,112 +1372,163 @@ describe("a closed invoice", () => {
       });
     });
 
-  it("takes no input at all, and says how to get it back", async () => {
+  // 2026-11-04: closing freezes the money and the lines, not the bench.
+  it("freezes its money but keeps QC open, and says how to reopen it", async () => {
     await renderUnits();
     scan(BARCODE);
     await settle();
     close();
 
     for (const el of screen.getAllByLabelText("Serial")) {
-      expect(el).toBeDisabled();
+      expect(el).toBeEnabled();
     }
     expect(
       screen.getByRole("button", { name: /Record payment/ }),
     ).toBeDisabled();
     expect(screen.getByRole("button", { name: /Add expense/ })).toBeDisabled();
-    // And no row offers a decision while it is closed.
-    expect(screen.queryByLabelText(`Send ${SERIAL} to service`)).toBeNull();
+    // 2026-12-09: a slim neutral line, the explanation in its info tip.
+    const notice = screen.getByRole("note", { name: "This invoice is closed" });
+    expect(notice.textContent).toContain("Closed 27 Aug 2026 · read-only");
     expect(
-      screen.queryByLabelText(`Return ${SERIAL} to the supplier`),
-    ).toBeNull();
+      within(notice).getByRole("button", {
+        name: /reopen it to record a payment/,
+      }),
+    ).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /Reopen/ }));
     expect(
       snapshot().pos.find((p) => p.id === ORDER)!.closedAt,
     ).toBeUndefined();
-    expect(screen.getAllByLabelText("Serial")[0]!).toBeEnabled();
   });
 
-  it("refuses a scan rather than silently swallowing it", async () => {
+  it("still takes a scan onto its rows", async () => {
     await renderUnits();
     close();
     scan(BARCODE);
     await settle();
-    expect(snapshot().units.filter((u) => u.poId === ORDER)).toHaveLength(0);
+    expect(
+      screen.queryByText(
+        "This invoice is closed. Reopen it before recording anything.",
+      ),
+    ).toBeNull();
   });
 });
 
 /**
- * Sending a unit for a repair. The dialog asks rather than confirms, and the
- * charges it asks for land on the visit it opens.
- *
- * ⚠️ There is no arrival to wait for since 2026-09-25 (owner: *"no need to
- * mark as 'received' first"*), so the visit opens already arrived and a unit
- * that travels is filed at the bench in the SAME transaction. The 2026-09-09
- * confirmation used to be the only thing that wrote `Unit.locationId`;
- * without one, nothing else would, and warehouse 4 would hold nothing —
- * which is the bug `Location.kind` was introduced to fix on 2026-09-08.
+ * Sending a unit for a repair — the one `SendToServiceModal` every door opens
+ * (owner asks 2026-10-26). It asks where the unit is serviced, defaulting to
+ * where it already is: "the bench" found by `Location.kind === "SERVIS"` was 04,
+ * *Gudang Masuk Belum QC*, in the shop's own database. The visit opens already
+ * arrived (2026-09-25), a unit that travels moves in the same transaction, and
+ * each charge says how it was paid — a paid one is a UNIT expense.
  */
-describe("sending a machine to service", () => {
-  it("opens an arrived visit and files the unit at the bench", async () => {
-    // *Send it to the bench* is on by default: the bench is a different
-    // building, and a unit graded in warehouse 1 has to get there.
-    const serial = await described();
-    await userEvent.click(screen.getByLabelText(`Send ${serial} to service`));
-    await userEvent.click(await okButton("Send to service"));
-
-    const db = snapshot();
-    const unit = db.units.find((u) => u.serial === serial)!;
-    const bench = db.warehouses.find((w) => w.kind === "SERVIS")!;
-    expect(unit.status).toBe("SERVIS");
-    expect(unit.locationId).toBe(bench.id);
-    const visit = db.services.find((r) => r.serial === serial)!;
-    expect(visit.arrivedAt).toBeTruthy();
-    expect(visit.raisedBy).toBe("QC");
-    // Where it set out from is on the visit, which is what sends it back.
-    expect(visit.fromLocationId).not.toBe(bench.id);
-  });
-
-  it("leaves a unit nobody is shipping where it is", async () => {
-    // The repairer-collects case, or a unit already at the bench: it stops
-    // being sellable, and it has not travelled, so it has not moved.
+describe("sending a unit to service", () => {
+  it("services it where it stands by default, and opens an arrived visit", async () => {
     const serial = await described();
     const before = snapshot().units.find(
       (u) => u.serial === serial,
     )!.locationId;
     await userEvent.click(screen.getByLabelText(`Send ${serial} to service`));
-    const dialog = await lastDialog();
-    await userEvent.click(within(dialog).getByRole("switch"));
     await userEvent.click(await okButton("Send to service"));
 
     const db = snapshot();
     const unit = db.units.find((u) => u.serial === serial)!;
     expect(unit.status).toBe("SERVIS");
     expect(unit.locationId).toBe(before);
-    expect(
-      db.services.find((r) => r.serial === serial)!.arrivedAt,
-    ).toBeTruthy();
+    const visit = db.services.find((r) => r.serial === serial)!;
+    expect(visit.arrivedAt).toBeTruthy();
+    expect(visit.raisedBy).toBe("QC");
+    expect(visit.poId).toBe(ORDER);
+    expect(visit.fromLocationId).toBe(before);
+    // The send row shares the visit's instant — how deleting it finds it.
+    const sent = db.events.filter((e) => e.serial === serial).at(-1)!;
+    expect(sent).toMatchObject({ toStatus: "SERVIS", at: visit.openedAt });
   });
 
-  it("puts the courier and the quote on the visit it opens", async () => {
+  // Owner ask 2026-10-22: *"make sure we can choose where we send the
+  // product"* — any active warehouse, its kind notwithstanding.
+  it("sends it to whichever warehouse the dialog names", async () => {
     const serial = await described();
     await userEvent.click(screen.getByLabelText(`Send ${serial} to service`));
     const dialog = await lastDialog();
-    await userEvent.type(
-      within(dialog).getByLabelText(/Cost of getting it there/),
-      "150000",
-    );
-    await userEvent.type(
-      within(dialog).getByLabelText(/Service fee/),
-      "800000",
+    const from = snapshot().units.find((u) => u.serial === serial)!.locationId;
+    const other = snapshot().warehouses.find((w) => w.active && w.id !== from)!;
+    await pickWarehouse(
+      within(dialog).getByLabelText("Where is it serviced?"),
+      other.id,
     );
     await userEvent.click(await okButton("Send to service"));
 
-    const visit = snapshot().services.find((r) => r.serial === serial)!;
-    expect(visit.fees.map((f) => [f.kind, f.amount]).sort()).toEqual([
-      ["LABOUR", 800_000],
+    const db = snapshot();
+    const unit = db.units.find((u) => u.serial === serial)!;
+    expect(unit.status).toBe("SERVIS");
+    expect(unit.locationId).toBe(other.id);
+    const visit = db.services.find((r) => r.serial === serial)!;
+    expect(visit.closedAt).toBeUndefined();
+    expect(visit.fromLocationId).toBe(from);
+  });
+
+  // No repair price is asked when a unit is sent (owner 2026-10-30): the
+  // bill is a charge added later on the Service page.
+  it("puts the courier on the visit and pays it", async () => {
+    const serial = await described();
+    await userEvent.click(screen.getByLabelText(`Send ${serial} to service`));
+    const dialog = await lastDialog();
+    const from = snapshot().units.find((u) => u.serial === serial)!.locationId;
+    const other = snapshot().warehouses.find((w) => w.active && w.id !== from)!;
+    await pickWarehouse(
+      within(dialog).getByLabelText("Where is it serviced?"),
+      other.id,
+    );
+    await userEvent.type(
+      await within(dialog).findByLabelText(/Cost of getting it there/),
+      "150000",
+    );
+    await userEvent.click(
+      within(
+        await within(dialog).findByRole("radiogroup", {
+          name: "Courier paid with",
+        }),
+      ).getByText("Cash"),
+    );
+    expect(within(dialog).queryByLabelText(/Repair quote/)).toBeNull();
+    await userEvent.click(await okButton("Send to service"));
+
+    const db = snapshot();
+    const visit = db.services.find((r) => r.serial === serial)!;
+    expect(visit.fees.map((f) => [f.kind, f.amount])).toEqual([
       ["SHIPPING", 150_000],
     ]);
+    const ship = visit.fees.find((f) => f.kind === "SHIPPING")!;
+    expect(ship.paid).toBe(true);
+    const paid = db.expenses.filter((e) =>
+      visit.fees.some((f) => f.id === e.serviceFeeId),
+    );
+    expect(paid).toEqual([
+      expect.objectContaining({
+        kind: "UNIT",
+        amount: 150_000,
+        method: "TUNAI",
+        serviceFeeId: ship.id,
+      }),
+    ]);
+  });
+
+  it("sends an accepted unit too, from the row's ⋯", async () => {
+    const serial = await described();
+    await userEvent.click(screen.getByLabelText(`Accept ${serial}`));
+    expect(snapshot().units.find((u) => u.serial === serial)!.status).toBe(
+      "TERSEDIA",
+    );
+    await userEvent.click(screen.getByLabelText(`More for ${serial}`));
+    await userEvent.click(await screen.findByText("Send to service"));
+    await userEvent.click(await okButton("Send to service"));
+
+    const db = snapshot();
+    expect(db.units.find((u) => u.serial === serial)!.status).toBe("SERVIS");
+    expect(
+      db.services.find((r) => r.serial === serial && !r.closedAt)!.raisedBy,
+    ).toBe("QC");
   });
 });
 
@@ -1329,5 +1568,135 @@ describe("a counted product's sell price", () => {
       (m) => m.poId === ORDER && m.skuId === sku.id,
     );
     expect(moves.map((m) => m.qty)).toEqual([2]);
+  });
+});
+
+/**
+ * The sell price box holds THIS unit's price; what the variant asks is the
+ * grey hint behind it (owner report 2026-10-08: *"why the price cannot be
+ * removed"*). The go-live import priced every variant at Rp 0, and filled in
+ * as a value that zero sat in every box and came straight back when emptied.
+ */
+describe("a unit's sell price", () => {
+  const stored = () => snapshot().units.find((u) => u.serial === SERIAL)!;
+
+  /** Run with the order's product asking `price`, and put it back after. */
+  async function asking<T>(price: number, run: () => Promise<T>) {
+    const was = snapshot().skus.find((s) => s.id === SKU)!.price;
+    mutate((d) => {
+      d.skus.find((s) => s.id === SKU)!.price = price;
+    });
+    try {
+      return await run();
+    } finally {
+      mutate((d) => {
+        d.skus.find((s) => s.id === SKU)!.price = was;
+      });
+    }
+  }
+
+  it("leaves a Rp 0 variant's box empty, and files no price on the unit", () =>
+    asking(0, async () => {
+      await renderUnits();
+      const box = inRow("Sell price") as HTMLInputElement;
+      expect(box.value).toBe("");
+      expect(box.placeholder).toBe("");
+
+      await scanGraded();
+      expect(stored().price).toBeUndefined();
+      expect((inRow("Sell price") as HTMLInputElement).value).toBe("");
+    }));
+
+  it("can be emptied, and the unit then quotes its variant", () =>
+    asking(9_500_000, async () => {
+      await renderUnits();
+      expect((inRow("Sell price") as HTMLInputElement).placeholder).toMatch(
+        /9\.500\.000$/,
+      );
+      await scanGraded();
+      expect(stored().price).toBe(9_500_000);
+
+      const box = inRow("Sell price");
+      await userEvent.clear(box);
+      await userEvent.type(box, "8750000");
+      await userEvent.tab();
+      await settle();
+      await saveUnits();
+      expect(stored().price).toBe(8_750_000);
+
+      await userEvent.clear(inRow("Sell price"));
+      await userEvent.tab();
+      await settle();
+      await saveUnits();
+      expect(stored().price).toBeUndefined();
+      expect((inRow("Sell price") as HTMLInputElement).value).toBe("");
+    }));
+});
+
+/*
+ * The popup saves on Done (2026-11-04, rebuilt after review): a scan commits
+ * at once; the QC answers of a unit that has its serial are held until Done.
+ */
+describe("the unit popup saves on Done", () => {
+  const doneButton = () =>
+    within(unitsDialog()).getByRole("button", { name: /^Done/ });
+  const stored = () => snapshot().units.find((u) => u.serial === SERIAL)!;
+
+  it("is grey while nothing changed", async () => {
+    await renderUnits();
+    expect(doneButton()).toBeDisabled();
+  });
+
+  it("keeps a scan at once, holds the answers until Done, then saves and accepts", async () => {
+    await renderUnits();
+    await scanGraded(BARCODE, "A");
+    // The scan is the arrival record: in the store straight away.
+    expect(stored()).toBeDefined();
+    await describe_(0, "Mulus");
+    expect(stored().description).toBe("");
+    expect(doneButton()).toHaveTextContent("Done & accept 1 units");
+    await userEvent.click(doneButton());
+    await settle();
+    expect(stored()).toMatchObject({
+      description: "Mulus",
+      status: "TERSEDIA",
+    });
+  });
+
+  it("offers Done & accept for the units that are complete, and accepts them", async () => {
+    await described();
+    expect(doneButton()).toHaveTextContent("Done & accept 1 units");
+    await userEvent.click(doneButton());
+    await settle();
+    expect(stored().status).toBe("TERSEDIA");
+  });
+
+  it("keeps the held answers on this device across a reload", async () => {
+    const first = await renderUnits();
+    await scanGraded(BARCODE, "A");
+    await describe_(0, "Mulus");
+    first.unmount();
+    await renderUnits();
+    expect(doneButton()).toHaveTextContent("Done & accept 1 units");
+    await userEvent.click(doneButton());
+    await settle();
+    expect(stored()).toMatchObject({
+      description: "Mulus",
+      status: "TERSEDIA",
+    });
+  });
+
+  it("asks before throwing answers away, and keeps the scan", async () => {
+    await renderUnits();
+    await scanGraded(BARCODE, "A");
+    await describe_(0, "Mulus");
+    await userEvent.click(
+      within(unitsDialog()).getByRole("button", { name: "Close" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard" }),
+    );
+    await settle();
+    expect(stored()).toMatchObject({ description: "", status: "QC" });
   });
 });

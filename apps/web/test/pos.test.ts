@@ -9,7 +9,10 @@
 import { describe, expect, it } from "vitest";
 import {
   marginPct,
+  orderBill,
   saleTotals,
+  totalAfterTradeIn,
+  tradeInPurchase,
   shelfCategories,
   shelfRows,
 } from "../src/lib/pos.js";
@@ -149,22 +152,27 @@ describe("shelfRows", () => {
     expect(only[0]!.sku.id).toBe("sku-mouse");
   });
 
-  it("shows the grades left, not a price per grade", () => {
-    // Two machines of one variant in different condition ask the same money
-    // (owner revision 2026-08-27). The grade is worth seeing — there is an A
-    // and a B to choose between — and it does not move the number.
+  it("is one row per variant AND grade, best grade first (owner ask 2026-10-08)", () => {
+    // "Per row is per unit with same grade and same spec." A row holding an A
+    // and a B quoted both shelves' prices at once.
     const rows = shelfRows(
       db([
         unit({ serial: "S1", grade: "B" }),
         unit({ serial: "S2", grade: "A" }),
         unit({ serial: "S3", grade: "A" }),
+        unit({ serial: "S4", grade: "NEW" }),
       ]),
     );
-    expect(rows[0]!.grades).toEqual(["A", "B"]);
-    expect(rows[0]!.sku.price).toBe(11_500_000);
+    expect(rows.map((r) => [r.grade, r.remaining])).toEqual([
+      ["NEW", 1],
+      ["A", 2],
+      ["B", 1],
+    ]);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(3);
+    expect(rows[1]!.units.map((u) => u.serial)).toEqual(["S2", "S3"]);
   });
 
-  it("counts a grade off the row once its machine is in the basket", () => {
+  it("counts a unit in the basket off its own grade's row only", () => {
     const rows = shelfRows(
       db([
         unit({ serial: "S1", grade: "B" }),
@@ -172,7 +180,21 @@ describe("shelfRows", () => {
       ]),
       { taken: ["S1"] },
     );
-    expect(rows[0]!.grades).toEqual(["A"]);
+    expect(rows.map((r) => [r.grade, r.remaining])).toEqual([
+      ["A", 1],
+      ["B", 0],
+    ]);
+  });
+
+  it("finds by serial only the grade's row that holds it", () => {
+    const rows = shelfRows(
+      db([
+        unit({ serial: "C02AAA111111", grade: "A" }),
+        unit({ serial: "C02BBB222222", grade: "B" }),
+      ]),
+      { query: "c02bbb" },
+    );
+    expect(rows.map((r) => r.grade)).toEqual(["B"]);
   });
 
   it("keeps a held machine sellable, and says it is held", () => {
@@ -302,13 +324,15 @@ describe("saleTotals", () => {
   });
 
   it("never asks the customer for less than nothing", () => {
-    // A trade-in worth more than the bill leaves zero. The shop owing the
-    // customer cash is a refund, which is a different document.
+    // A trade-in worth more than the bill leaves zero to collect, and what
+    // the shop owes the customer is the payout (owner ask 2026-10-31).
     const t = saleTotals({
       ...base,
       tradeIns: [{ id: "t1", label: "Pro 16", value: 30_000_000 }],
     });
     expect(t.total).toBe(0);
+    expect(t.payout).toBe(20_000_000);
+    expect(saleTotals(base).payout).toBe(0);
   });
 
   it("never lets a discount exceed the goods it is against", () => {
@@ -458,5 +482,57 @@ describe("saleTotals — the order row", () => {
     expect(t.total).toBe(0);
     expect(t.order.total).toBe(10_000_000);
     expect(t.order.tradeCredit).toBe(30_000_000);
+  });
+});
+
+describe("a trade-in worth more than the bill (owner ask 2026-10-31)", () => {
+  // "1 person buying 1 unit 12,5, but trade in 27 … record the 12,5 as income
+  // and 27 as expense."
+  const sale = {
+    serials: ["S1"],
+    prices: { S1: 12_500_000 },
+    discount: 0,
+    total: 12_500_000,
+  };
+
+  it("is recorded at the full bill, and the trade-in as a purchase", () => {
+    expect(totalAfterTradeIn(12_500_000, 27_000_000)).toBe(12_500_000);
+    expect(
+      tradeInPurchase({
+        ...sale,
+        tradeIns: [{ value: 27_000_000 }],
+      }),
+    ).toBe(27_000_000);
+  });
+
+  it("still comes off the bill when it is worth less", () => {
+    expect(totalAfterTradeIn(12_500_000, 2_000_000)).toBe(10_500_000);
+    expect(totalAfterTradeIn(12_500_000, 12_500_000)).toBe(0);
+    expect(tradeInPurchase({ ...sale, tradeIns: [{ value: 2_000_000 }] })).toBe(
+      0,
+    );
+    expect(tradeInPurchase(sale)).toBe(0);
+  });
+
+  it("bought nothing on a sale from before, which netted it to 0", () => {
+    // Recorded before 2026-10-31: total 0, no payment, nothing moved.
+    expect(
+      tradeInPurchase({
+        ...sale,
+        total: 0,
+        tradeIns: [{ value: 27_000_000 }],
+      }),
+    ).toBe(0);
+  });
+
+  it("reads the bill off the lines, the discount and the extra", () => {
+    expect(
+      orderBill({
+        ...sale,
+        lines: [{ qty: 2, price: 250_000 }],
+        discount: 100_000,
+        extra: 50_000,
+      }),
+    ).toBe(12_950_000);
   });
 });

@@ -27,6 +27,7 @@
 import type { ReactNode } from "react";
 import {
   AppstoreOutlined,
+  CalendarOutlined,
   CommentOutlined,
   DollarOutlined,
   SettingOutlined,
@@ -38,17 +39,39 @@ import {
 export interface NavLeaf {
   readonly path: string;
   readonly label: string;
+  /**
+   * A count drawn beside the label — work waiting behind that leaf. Named
+   * here, drawn by `NavBadge`, so the tree stays the one place that says
+   * what the nav holds.
+   */
+  readonly badge?: NavBadgeKind;
+  /** Drawn only for an account with `canApprove` (2026-11-13). */
+  readonly approverOnly?: boolean;
 }
+/** What a leaf's count counts. */
+export type NavBadgeKind =
+  "qcWaiting" | "reservationRequests" | "chatWaiting" | "changeRequests";
 export interface NavSection {
   readonly key: string;
   readonly label: string;
   readonly icon: ReactNode;
   /** Sections without children are themselves a leaf at `path`. */
   readonly path?: string;
+  /** A count beside a section that is itself a leaf (the Chatbot, 2026-10-28). */
+  readonly badge?: NavBadgeKind;
   readonly children?: readonly NavLeaf[];
 }
 
 export const NAV_SECTIONS: readonly NavSection[] = [
+  {
+    // The approver's morning screen (owner ask 2026-11-13): restock, the bank
+    // and whether it is reconciled, requests waiting, and every unit. First,
+    // because it is the first thing read; offered only to `canApprove`.
+    key: "today",
+    label: "Today",
+    icon: <CalendarOutlined />,
+    path: "/today",
+  },
   {
     key: "stock",
     label: "Stock",
@@ -59,7 +82,11 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       // job — Purchase Order and Stock In (QC) were two menu items for two
       // halves of it, which left "where is that order up to?" with no screen
       // that could answer it.
-      { path: "/inbound", label: "Inbound & QC" },
+      //
+      // The badge is the units still waiting for QC across every invoice
+      // (owner ask 2026-10-26) — the one number that says the bench is
+      // behind, visible from any screen.
+      { path: "/inbound", label: "Inbound & QC", badge: "qcWaiting" },
       // The owner's own word for the till. "Point of Sale" named the software
       // category; "New Transaction" names what the button does.
       { path: "/stock/out", label: "New Transaction" },
@@ -75,7 +102,13 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       { path: "/stock/service", label: "Service" },
       // Back under Stock on 2026-08-26 after four days as sections of their
       // own. Both are a unit moving: onto hold, or back out of the shop.
-      { path: "/reservations", label: "Reservation" },
+      // The badge is the bot's reservation requests waiting on a person
+      // (2026-10-27).
+      {
+        path: "/reservations",
+        label: "Reservation",
+        badge: "reservationRequests",
+      },
       { path: "/returns", label: "Return" },
     ],
   },
@@ -96,12 +129,10 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       // History first: chasing a receipt is the daily job, and reading the
       // ledger is the monthly one.
       { path: "/finance/transactions", label: "Transaction History" },
-      // Money the shop is owed, by whoever is holding it (owner ask
-      // 2026-09-08). Its own leaf and not a tab of Income & Expense: chasing a
-      // marketplace payout and chasing a customer are daily jobs with their
-      // own rhythm, and burying them a click inside the monthly screen is how
-      // a Rp23jt payout sits unwithdrawn for a fortnight.
-      { path: "/finance/receivables", label: "Pending Payment" },
+      // Pending Payment was its own leaf from 2026-09-08 and folded into
+      // Transaction History on 2026-10-22 (owner ask): a payout's deductions
+      // are entered under the payment in Edit transaction, and the Shopee
+      // upload is a button on that page. `/finance/receivables` redirects.
       // Piutang and utang, each its own leaf (owner ask 2026-09-22 — they
       // were two tabs of one page for a day). Not tabs of the one above:
       // that screen's first table is money a MARKETPLACE is holding, which is
@@ -110,6 +141,19 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       { path: "/finance/receivable", label: "Receivable" },
       { path: "/finance/payable", label: "Payable" },
       { path: "/finance/income-expense", label: "Income & Expense" },
+      // The bank and the drawer against the POS, daily and against the
+      // bank's e-statement monthly (owner ask 2026-10-27).
+      { path: "/finance/reconciliation", label: "Reconciliation" },
+      // Laba Rugi, after Olsera's template (owner ask 2026-10-23).
+      { path: "/finance/profit-loss", label: "Profit & Loss" },
+      // Edit and delete requests waiting on an approver (2026-11-13), for
+      // the account that decides them and nobody else.
+      {
+        path: "/finance/approvals",
+        label: "Approvals",
+        badge: "changeRequests",
+        approverOnly: true,
+      },
     ],
   },
   {
@@ -118,6 +162,7 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     label: "Chatbot",
     icon: <CommentOutlined />,
     path: "/chat",
+    badge: "chatWaiting",
   },
   {
     key: "customers",
@@ -147,6 +192,55 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     path: "/settings",
   },
 ];
+
+/**
+ * Financial & Report is for the accounts the owner named (2026-10-16: "only
+ * Ersen and Dina") — `Staff.canViewFinance`. Everybody else is not shown the
+ * section, and its addresses answer with a refusal (App.tsx). Neither is the
+ * control: the API sends them none of the money behind it.
+ */
+export const FINANCE_SECTION_KEY = "finance";
+
+export function isFinancePath(pathname: string): boolean {
+  return pathname === "/finance" || pathname.startsWith("/finance/");
+}
+
+/**
+ * Today is the approver's (`Staff.canApprove`, owner ask 2026-11-13). Nobody
+ * else is offered it, and the page refuses anybody else itself.
+ */
+export const TODAY_SECTION_KEY = "today";
+
+/**
+ * Not offered in a store without a chatbot (`Staff.chatbot === false`,
+ * 2026-12-04) — Pagedangan.
+ */
+export const CHATBOT_SECTION_KEY = "chatbot";
+
+export function isChatbotPath(pathname: string): boolean {
+  return pathname === "/chat" || pathname.startsWith("/chat/");
+}
+
+/** The sections this person may see. */
+export function navSectionsFor(staff: {
+  readonly canViewFinance: boolean;
+  readonly canApprove?: boolean;
+  /** The install's chatbot switch (`Staff.chatbot`); absent means on. */
+  readonly chatbot?: boolean;
+}): readonly NavSection[] {
+  const sections = NAV_SECTIONS.filter(
+    (s) =>
+      (s.key !== FINANCE_SECTION_KEY || staff.canViewFinance) &&
+      (s.key !== TODAY_SECTION_KEY || staff.canApprove === true) &&
+      (s.key !== CHATBOT_SECTION_KEY || staff.chatbot !== false),
+  );
+  if (staff.canApprove === true) return sections;
+  return sections.map((s) =>
+    s.children?.some((c) => c.approverOnly === true)
+      ? { ...s, children: s.children.filter((c) => c.approverOnly !== true) }
+      : s,
+  );
+}
 
 /**
  * Longest-prefix match, so a child route highlights the section that owns it —

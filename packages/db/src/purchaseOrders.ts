@@ -24,6 +24,8 @@
 
 import type { PrismaClient, Tx } from "./client.js";
 import type { POStatus } from "../generated/client/index.js";
+import { NotFoundError } from "./errors.js";
+import type { StoreKey } from "./stores.js";
 
 /** One row of `/inbound` — enough to list an invoice without opening it. */
 export interface PurchaseOrderRow {
@@ -155,6 +157,7 @@ export const MAX_PO_PER_PAGE = 100;
 
 export async function listPurchaseOrders(
   db: PrismaClient | Tx,
+  store: StoreKey,
   query: ListPurchaseOrdersQuery = {},
 ): Promise<{ rows: readonly PurchaseOrderRow[]; total: number }> {
   const perPage = Math.min(query.perPage ?? 20, MAX_PO_PER_PAGE);
@@ -162,6 +165,7 @@ export async function listPurchaseOrders(
   const q = query.q?.trim();
 
   const where = {
+    storeId: store,
     ...(q === undefined || q === ""
       ? {}
       : {
@@ -260,10 +264,11 @@ export interface PurchaseOrderDetail extends PurchaseOrderRow {
 
 export async function purchaseOrderDetail(
   db: PrismaClient | Tx,
+  store: StoreKey,
   id: string,
 ): Promise<PurchaseOrderDetail | null> {
-  const po = await db.purchaseOrder.findUnique({
-    where: { id },
+  const po = await db.purchaseOrder.findFirst({
+    where: { id, storeId: store },
     include: {
       supplier: { select: { id: true, name: true, wa: true } },
       fees: { select: { id: true, label: true, kind: true, amount: true } },
@@ -369,12 +374,14 @@ export async function purchaseOrderDetail(
  */
 export async function setPurchaseOrderClosed(
   tx: Tx,
+  store: StoreKey,
   input: { readonly id: string; readonly closed: boolean; readonly at?: Date },
 ): Promise<{ closedAt: Date | null }> {
-  const po = await tx.purchaseOrder.update({
-    where: { id: input.id },
-    data: { closedAt: input.closed ? (input.at ?? new Date()) : null },
-    select: { closedAt: true },
+  const closedAt = input.closed ? (input.at ?? new Date()) : null;
+  const { count } = await tx.purchaseOrder.updateMany({
+    where: { id: input.id, storeId: store },
+    data: { closedAt },
   });
-  return po;
+  if (count === 0) throw new NotFoundError("Invoice", input.id);
+  return { closedAt };
 }

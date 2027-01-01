@@ -13,11 +13,12 @@
  * - an event is NEW, with two exceptions the owner decided on 2026-09-23 and
  *   nothing else: its `serial` may follow its unit to a corrected serial
  *   (`renameEvents` — that column alone, and only onto the unit that holds
- *   the row), and a unit's LAST rows may be taken back (`removeLastEvents` —
- *   never one in the middle, never the last one standing). The database
- *   holds the same line: `nusantara_app` may UPDATE `UnitEvent.serial` and
- *   no other column, and its one door to a DELETE is `unit_event_drop_last`,
- *   which refuses the same rows (migration 20260924130000);
+ *   the row), and a unit's rows may be taken back (`removeEvents` — any
+ *   row since 2026-10-22, never the last one standing, never the sold row of
+ *   a sale that still has the unit on it). The database holds the same line:
+ *   `nusantara_app` may UPDATE `UnitEvent.serial` and no other column, and
+ *   its one door to a DELETE is `unit_event_drop`, which refuses to empty a
+ *   unit (migration 20261022140000);
  * - events are continuous: `seq` is the previous plus one, and `fromStatus`
  *   is the status the previous event left;
  * - the commit then checks each unit row against where its ledger now leaves
@@ -45,9 +46,12 @@
  * happened from 2026-09-23 to 2026-09-24, behind a gate in `commit.ts` that
  * refused the renamed rows first: every serial correction was "Not saved".
  */
+import { newestRowOwnedByDocument } from "@nusantara/domain";
 import { deepEqual } from "@nusantara/store";
 import type { Prisma, Tx } from "../../client.js";
+import type { StoreKey } from "../../stores.js";
 import { StoreValidationError } from "../errors.js";
+import { BOUGHT_BACK } from "./documents.js";
 import {
   type Adapter,
   type RowOf,
@@ -57,10 +61,12 @@ import {
   instantOf,
   isoOf,
   lockRows,
+  noRowLock,
   refuseEdit,
   refuseRemoval,
   sameApartFrom,
 } from "../context.js";
+import { scopeWhere, stampOf } from "../scope.js";
 
 const byId = (keys?: readonly string[]) =>
   keys === undefined ? {} : { id: { in: [...keys] } };
@@ -89,7 +95,7 @@ async function batteryAttributeIds(
 ): Promise<{ categoryId: string; ids: Record<BatteryKey, string> }> {
   const { tx } = ctx;
   const sku = await tx.sku.findUnique({
-    where: { id: skuId },
+    where: { id: skuId, storeId: ctx.store },
     select: { model: { select: { categoryId: true } } },
   });
   if (sku === null) {
@@ -183,7 +189,7 @@ async function syncBattery(
 async function archiveUnit(ctx: WriteContext, serial: string): Promise<void> {
   const { tx } = ctx;
   const unit = await tx.unit.findFirst({
-    where: { serial, archivedAt: null },
+    where: { serial, storeId: ctx.store, archivedAt: null },
     select: {
       id: true,
       status: true,
@@ -257,7 +263,7 @@ async function renameUnit(
 ): Promise<string> {
   const { tx } = ctx;
   const unit = await tx.unit.findFirst({
-    where: { serial: from, archivedAt: null },
+    where: { serial: from, storeId: ctx.store, archivedAt: null },
     select: { id: true },
   });
   if (unit === null) {
@@ -268,9 +274,10 @@ async function renameUnit(
     );
   }
   // An archived serial is moved aside (`~ARSIP~`), so any row under `to` is
-  // a live unit and the correction would merge two units.
-  const taken = await tx.unit.findFirst({
-    where: { serial: to },
+  // a live unit and the correction would merge two units. A serial names one
+  // unit per store: the other store's machine of that serial is its own.
+  const taken = await tx.unit.findUnique({
+    where: { storeId_serial: { storeId: ctx.store, serial: to } },
     select: { id: true },
   });
   if (taken !== null) {
@@ -294,13 +301,23 @@ async function renameUnit(
   })) {
     ctx.touch("unitNotes", n.id);
   }
+  // A write-down names its unit by id and projects the serial through it, so
+  // a rename only has to tell every till to redraw it (2026-11-25).
+  for (const w of await tx.unitWriteDown.findMany({
+    where: { unitId: unit.id },
+    select: { id: true },
+  })) {
+    ctx.touch("writeDowns", w.id);
+  }
+  // This store's invoice lines: the other store's may carry the same serial.
+  const ownLine = { serial: from, item: { po: { storeId: ctx.store } } };
   const lines = await tx.purchaseOrderItemSerial.findMany({
-    where: { serial: from },
+    where: ownLine,
     select: { item: { select: { poId: true } } },
   });
   if (lines.length > 0) {
     await tx.purchaseOrderItemSerial.updateMany({
-      where: { serial: from },
+      where: ownLine,
       data: { serial: to },
     });
     for (const l of lines) ctx.touch("pos", l.item.poId);
@@ -330,9 +347,10 @@ async function renameUnit(
 
 export const units: Adapter<"units"> = {
   collection: "units",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.unit.findMany({
       where: {
+        ...scopeWhere(ctx, "units"),
         archivedAt: null,
         ...(keys === undefined ? {} : { serial: { in: [...keys] } }),
       },
@@ -369,10 +387,11 @@ export const units: Adapter<"units"> = {
         marketPrice: u.marketPrice ?? undefined,
         cycleCount: reading("siklus"),
         fcc: reading("kapasitas"),
+        ...(u.neverServiced === null ? {} : { neverServiced: u.neverServiced }),
       };
     });
   },
-  lock: (tx, keys) => lockRows(tx, "Unit", "serial", keys),
+  lock: (tx, keys, store) => lockRows(tx, "Unit", "serial", keys, store),
   async write(ctx, rows) {
     const { tx } = ctx;
     /*
@@ -409,7 +428,15 @@ export const units: Adapter<"units"> = {
         description: blankToNull(n.description),
         price: n.price ?? null,
         marketPrice: n.marketPrice ?? null,
+        neverServiced: n.neverServiced ?? null,
         purchaseOrderId: n.poId,
+        // Off its invoice, so off the legacy line link too — the projection
+        // falls back to it, and a unit bought back from a customer
+        // (2026-11-17), as a trade-in or on another invoice, would otherwise
+        // land on its old invoice again.
+        ...(n.poId === null || (r.base !== undefined && r.base.poId !== n.poId)
+          ? { poItemId: null }
+          : {}),
       };
       let unitId: string;
       const from = renamedFrom.get(r.key);
@@ -419,6 +446,7 @@ export const units: Adapter<"units"> = {
         const created = await tx.unit.create({
           data: {
             serial: n.serial,
+            ...stampOf(ctx, "units"),
             ...data,
             intakeAt: ctx.firstEventAt.get(n.serial) ?? ctx.now,
             version: 1,
@@ -429,7 +457,7 @@ export const units: Adapter<"units"> = {
         ctx.rememberUnit(n.serial, unitId);
       } else {
         const updated = await tx.unit.update({
-          where: { serial: n.serial },
+          where: { storeId_serial: { storeId: ctx.store, serial: n.serial } },
           data: { ...data, version: { increment: 1 } },
           select: { id: true },
         });
@@ -466,7 +494,11 @@ export const units: Adapter<"units"> = {
 
 type EventRow = RowOf<"events">;
 
-/** The document an event's `refCode` names, as the foreign key `UnitEvent` has for it. */
+/**
+ * The document an event's `refCode` names, as the foreign key `UnitEvent` has
+ * for it — this store's document: a code is no id, so the gate cannot see it,
+ * and another store's number is a document that is not here.
+ */
 async function documentLink(
   ctx: WriteContext,
   code: string | undefined,
@@ -479,26 +511,26 @@ async function documentLink(
   const prefix = code.split("-")[0];
   let link: Record<string, string> | undefined;
   if (prefix === "SI") {
-    const row = await tx.order.findUnique({
-      where: { code },
+    const row = await tx.order.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { orderId: row.id };
   } else if (prefix === "PI") {
-    const row = await tx.purchaseOrder.findUnique({
-      where: { code },
+    const row = await tx.purchaseOrder.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { purchaseOrderId: row.id };
   } else if (prefix === "RV") {
-    const row = await tx.reservation.findUnique({
-      where: { code },
+    const row = await tx.reservation.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { reservationId: row.id };
   } else if (prefix === "SO") {
-    const row = await tx.opnameSession.findUnique({
-      where: { code },
+    const row = await tx.opnameSession.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { opnameSessionId: row.id };
@@ -508,15 +540,22 @@ async function documentLink(
     prefix === "SR" ||
     prefix === "PR"
   ) {
-    const row = await tx.unitReturn.findUnique({
-      where: { code },
+    const row = await tx.unitReturn.findFirst({
+      where: { code, storeId: ctx.store },
       select: { id: true },
     });
     if (row !== null) link = { unitReturnId: row.id };
+  } else if (prefix === "BP") {
+    // A unit bought from a customer with no sale (2026-10-31).
+    const row = await tx.customerPurchase.findFirst({
+      where: { code, storeId: ctx.store },
+      select: { id: true },
+    });
+    if (row !== null) link = { customerPurchaseId: row.id };
   }
   if (link === undefined) {
     throw new StoreValidationError(
-      `Riwayat unit menyebut dokumen ${code}, yang tidak ada.`,
+      `Dokumen ${code} yang disebut riwayat unit tidak ditemukan.`,
       "events",
     );
   }
@@ -526,11 +565,12 @@ async function documentLink(
 
 export const events: Adapter<"events"> = {
   collection: "events",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
+    const scope = scopeWhere(ctx, "events");
     let unitIds: string[] | undefined;
     if (keys !== undefined) {
       const hits = await tx.unitEvent.findMany({
-        where: { id: { in: [...keys] } },
+        where: { ...scope, id: { in: [...keys] } },
         select: { unitId: true },
       });
       unitIds = [...new Set(hits.map((h) => h.unitId))];
@@ -538,7 +578,7 @@ export const events: Adapter<"events"> = {
     }
     const rows = await tx.unitEvent.findMany({
       where: {
-        unit: { archivedAt: null },
+        AND: [scope, { unit: { archivedAt: null } }],
         ...(unitIds === undefined ? {} : { unitId: { in: unitIds } }),
       },
       orderBy: [{ unitId: "asc" }, { seq: "asc" }],
@@ -550,6 +590,7 @@ export const events: Adapter<"events"> = {
         unitReturn: { select: { code: true } },
         opnameSession: { select: { code: true } },
         purchaseOrder: { select: { code: true } },
+        customerPurchase: { select: { code: true } },
       },
     });
     const wanted = keys === undefined ? undefined : new Set(keys);
@@ -580,6 +621,7 @@ export const events: Adapter<"events"> = {
           e.unitReturn?.code ??
           e.opnameSession?.code ??
           e.purchaseOrder?.code ??
+          e.customerPurchase?.code ??
           undefined,
         staff: e.staff.name,
       });
@@ -601,10 +643,12 @@ export const events: Adapter<"events"> = {
      * A sale's unit can be swapped from Transaction History, and the owner
      * asked for that to leave no trace of the unit it replaced — *"if we edit
      * the unit it should edit the ledger as well instead of append only"*. So
-     * the LAST event of a unit may be removed, and only the last: taking a row
-     * out of the middle would leave the events either side claiming statuses
-     * that no longer meet, which is exactly the continuity the create pass
-     * below refuses to write in the first place.
+     * the LAST event of a unit may be removed. Since 2026-10-22 a row in the
+     * MIDDLE may go too — *"delete the serial [history] per unit … some of
+     * the history is irrelevant"* (owner) — which leaves the rows either side
+     * claiming statuses that no longer meet. That is accepted: the projection
+     * is still checked against whatever is the last row, and the create pass
+     * only ever compares a new row with the last one.
      *
      * Everything else about the ledger is unchanged. An event may not be
      * EDITED in place, because its `seq`, its `fromStatus` and its unit are a
@@ -645,13 +689,15 @@ export const events: Adapter<"events"> = {
             r.key,
           );
         }
+        // Already taken off by a sale's deletion earlier in this commit.
+        if (ctx.droppedEvents.has(r.key)) continue;
         dropped.push({ id: r.key, serial: r.base.serial });
         continue;
       }
       fresh.push(r.next);
     }
     if (renamed.length > 0) await renameEvents(ctx, renamed);
-    if (dropped.length > 0) await removeLastEvents(ctx, dropped);
+    if (dropped.length > 0) await removeEvents(ctx, dropped);
     if (fresh.length === 0) return;
 
     const bySerial = new Map<string, EventRow[]>();
@@ -662,17 +708,24 @@ export const events: Adapter<"events"> = {
     }
     const serials = [...bySerial.keys()];
     const unitRows = await tx.unit.findMany({
-      where: { serial: { in: serials }, archivedAt: null },
+      where: { serial: { in: serials }, storeId: ctx.store, archivedAt: null },
       select: { id: true, serial: true },
     });
     const unitIdOf = new Map(unitRows.map((u) => [u.serial, u.id]));
     const lasts = await lastEvents(
       tx,
+      ctx.store,
       unitRows.map((u) => u.id),
     );
 
     const data: Prisma.UnitEventCreateManyInput[] = [];
     const returned: { unitId: string; at: Date }[] = [];
+    // A customer return taken back (2026-10-23): the unit goes back out to
+    // the customer, so the receipt line the return closed opens again.
+    const unreturned: string[] = [];
+    // Units the shop bought back from a customer after selling them
+    // (2026-11-17): a DITERIMA out of TERJUAL.
+    const boughtBack: { unitId: string; at: Date }[] = [];
     for (const [serial, list] of bySerial) {
       const unitId = unitIdOf.get(serial);
       if (unitId === undefined) {
@@ -722,6 +775,16 @@ export const events: Adapter<"events"> = {
         });
         if (e.type === "RETUR_PELANGGAN")
           returned.push({ unitId, at: instantOf(e.at) });
+        if (e.type === "DITERIMA" && status === "TERJUAL")
+          boughtBack.push({ unitId, at: instantOf(e.at) });
+        if (
+          e.type === "KOREKSI" &&
+          e.toStatus === "TERJUAL" &&
+          status !== "TERJUAL" &&
+          e.refCode !== undefined &&
+          e.refCode.startsWith("SG-")
+        )
+          unreturned.push(unitId);
         seq = e.seq;
         status = e.toStatus;
         location = e.locationId;
@@ -762,6 +825,58 @@ export const events: Adapter<"events"> = {
         data: { soldOrderItemId: null },
       });
     }
+    // A unit bought back is no longer on the receipt it was sold on: the line
+    // closes, as a return closes it — the sale itself stands, its revenue and
+    // its unit untouched, but the unit is the shop's again (which is also
+    // what stops that old sale being deleted out from under the history).
+    for (const { unitId, at } of boughtBack) {
+      const open = await tx.orderItem.findMany({
+        where: { unitId, returnedAt: null, order: { ts: { lte: at } } },
+        select: { id: true, orderId: true },
+      });
+      if (open.length === 0) continue;
+      const ids = open.map((i) => i.id);
+      await tx.orderItem.updateMany({
+        where: { id: { in: ids } },
+        data: { returnedAt: at, returnedQty: 1, returnReason: BOUGHT_BACK },
+      });
+      await tx.unit.updateMany({
+        where: { id: unitId, soldOrderItemId: { in: ids } },
+        data: { soldOrderItemId: null },
+      });
+      for (const o of open) ctx.touch("orders", o.orderId);
+    }
+    // The undo of a return: the newest line a return closed opens again and
+    // the unit is that sale's once more — only while nothing else has it.
+    for (const unitId of unreturned) {
+      const open = await tx.orderItem.count({
+        where: {
+          unitId,
+          returnedAt: null,
+          order: { status: { not: "BATAL" } },
+        },
+      });
+      if (open > 0) continue;
+      const line = await tx.orderItem.findFirst({
+        where: {
+          unitId,
+          returnReason: "Retur pelanggan",
+          order: { status: { not: "BATAL" } },
+        },
+        orderBy: { returnedAt: "desc" },
+        select: { id: true, orderId: true },
+      });
+      if (line === null) continue;
+      await tx.orderItem.update({
+        where: { id: line.id },
+        data: { returnedAt: null, returnedQty: 0, returnReason: null },
+      });
+      await tx.unit.update({
+        where: { id: unitId },
+        data: { soldOrderItemId: line.id },
+      });
+      ctx.touch("orders", line.orderId);
+    }
   },
 };
 
@@ -780,13 +895,16 @@ async function renameEvents(
 ): Promise<void> {
   const { tx } = ctx;
   const rows = await tx.unitEvent.findMany({
-    where: { id: { in: renamed.map((r) => r.id) } },
+    where: {
+      id: { in: renamed.map((r) => r.id) },
+      unit: { storeId: ctx.store },
+    },
     select: { id: true, unitId: true },
   });
   const unitOf = new Map(rows.map((r) => [r.id, r.unitId]));
   const serials = [...new Set(renamed.map((r) => r.serial))];
   const units = await tx.unit.findMany({
-    where: { serial: { in: serials } },
+    where: { serial: { in: serials }, storeId: ctx.store },
     select: { id: true, serial: true },
   });
   const idOfSerial = new Map(units.map((u) => [u.serial, u.id]));
@@ -808,22 +926,38 @@ async function renameEvents(
 }
 
 /**
- * Take events off the end of their units' ledgers.
+ * Take events off their units' ledgers.
  *
- * Refuses anything that is not currently the unit's last row, and refuses to
- * empty a unit: a unit with no history is a unit whose status nothing
- * explains, which `verifyLedger` would reject a moment later anyway. What is
- * left becomes `ledgerAfter`, so the projection check compares the unit
- * against the event that is now its last.
+ * Any row (owner, 2026-10-22), with two refusals. A unit is never emptied: a
+ * unit with no history is a unit whose status nothing explains. And a SOLD
+ * row stays while its sale still has the unit on it — that one goes by
+ * deleting the transaction (`cancelSale`, documents.ts), or the unit would be
+ * on a receipt and on the shelf at once and could be sold twice.
+ *
+ * Only a unit whose LAST row went has its projection re-derived
+ * (`ledgerAfter`); a row out of the middle leaves the unit where it was.
  */
-async function removeLastEvents(
+async function removeEvents(
   ctx: WriteContext,
   dropped: readonly { id: string; serial: string }[],
 ): Promise<void> {
   const { tx } = ctx;
+  // This store's rows only: `unit_event_drop` below is handed nothing else.
   const rows = await tx.unitEvent.findMany({
-    where: { id: { in: dropped.map((d) => d.id) } },
-    select: { id: true, unitId: true, seq: true, serial: true },
+    where: {
+      id: { in: dropped.map((d) => d.id) },
+      unit: { storeId: ctx.store },
+    },
+    select: {
+      id: true,
+      unitId: true,
+      seq: true,
+      serial: true,
+      type: true,
+      orderId: true,
+      fromStatus: true,
+      toStatus: true,
+    },
   });
   const found = new Map(rows.map((r) => [r.id, r]));
   const perUnit = new Map<string, { serial: string; seqs: number[] }>();
@@ -841,38 +975,82 @@ async function removeLastEvents(
     perUnit.set(row.unitId, entry);
   }
 
-  const lasts = await lastEvents(tx, [...perUnit.keys()]);
-  for (const [unitId, entry] of perUnit) {
-    const last = lasts.get(unitId);
-    const top = last?.seq ?? 0;
-    entry.seqs.sort((a, b) => b - a);
-    // They have to be the top N, contiguous: 7 then 6 then 5, never 7 then 5.
-    for (let i = 0; i < entry.seqs.length; i += 1) {
-      if (entry.seqs[i] !== top - i) {
-        throw new StoreValidationError(
-          `Hanya kejadian terakhir unit ${entry.serial} yang bisa dihapus.`,
-          "events",
-          String(entry.seqs[i]),
-        );
-      }
+  // A live sale's sold row. The orders adapter runs first in a commit, so a
+  // sale deleted in the same save is already off the unit here.
+  for (const row of rows) {
+    if (row.type !== "TERJUAL") continue;
+    // An exchange's replacement names the return, not the sale (orderId
+    // null), so the test is any live sale still carrying the unit with no
+    // customer return after this row (audit 2026-10-23).
+    const backAfter = await tx.unitEvent.count({
+      where: {
+        unitId: row.unitId,
+        seq: { gt: row.seq },
+        type: "RETUR_PELANGGAN",
+      },
+    });
+    if (backAfter > 0) continue;
+    const live = await tx.orderItem.findFirst({
+      where: {
+        ...(row.orderId !== null ? { orderId: row.orderId } : {}),
+        unitId: row.unitId,
+        returnedAt: null,
+        order: { status: { not: "BATAL" } },
+      },
+      select: { id: true },
+    });
+    if (live !== null) {
+      throw new StoreValidationError(
+        `Riwayat terjual ${row.serial} milik transaksi yang masih ada — hapus transaksinya.`,
+        "events",
+        row.id,
+      );
     }
-    if (entry.seqs.length >= top) {
+  }
+
+  const lasts = await lastEvents(tx, ctx.store, [...perUnit.keys()]);
+  const counts = await tx.unitEvent.groupBy({
+    by: ["unitId"],
+    where: { unitId: { in: [...perUnit.keys()] } },
+    _count: { _all: true },
+  });
+  const countOf = new Map(counts.map((c) => [c.unitId, c._count._all]));
+  const topDropped = new Set<string>();
+  for (const [unitId, entry] of perUnit) {
+    if (entry.seqs.length >= (countOf.get(unitId) ?? 0)) {
       throw new StoreValidationError(
         `Unit ${entry.serial} harus punya riwayat.`,
         "events",
         entry.serial,
       );
     }
+    // The newest row a return, hold, claim or service visit stands on is
+    // undone from its own screen, never deleted here (newestRowOwnedByDocument).
+    const top = rows.find(
+      (r) => r.unitId === unitId && r.seq === lasts.get(unitId)?.seq,
+    );
+    if (
+      top !== undefined &&
+      top.type !== "TERJUAL" &&
+      newestRowOwnedByDocument(top)
+    ) {
+      throw new StoreValidationError(
+        `Riwayat terakhir ${entry.serial} milik dokumennya (${top.type}) — batalkan dari layarnya.`,
+        "events",
+        top.id,
+      );
+    }
+    if (entry.seqs.includes(lasts.get(unitId)?.seq ?? -1))
+      topDropped.add(unitId);
   }
 
-  // The database takes them off, and only these: `unit_event_drop_last` is
-  // the one door the app role has to a DELETE on the ledger, and it refuses
-  // any row that is not the top of its unit's chain or is the last one
-  // standing — the checks above, held a second time where no code path can
-  // skip them (migration 20260924130000).
+  // The database takes them off, and only these: `unit_event_drop` is the one
+  // door the app role has to a DELETE on the ledger, and it refuses to empty a
+  // unit — the check above, held a second time where no code path can skip it
+  // (migration 20261022140000).
   const ids = [...found.keys()];
   const [result] = await tx.$queryRaw<{ n: number }[]>`
-    SELECT unit_event_drop_last(${ids}::text[]) AS n`;
+    SELECT unit_event_drop(${ids}::text[]) AS n`;
   if ((result?.n ?? 0) !== ids.length) {
     throw new StoreValidationError("Riwayat unit tidak terhapus.", "events");
   }
@@ -882,8 +1060,9 @@ async function removeLastEvents(
   // location is the newest surviving row that moved the unit — what the
   // browser reads off that row's projection — not the unit's own column,
   // which still says where the dropped row sent it.
-  const after = await lastEvents(tx, [...perUnit.keys()]);
+  const after = await lastEvents(tx, ctx.store, [...topDropped]);
   for (const [unitId, entry] of perUnit) {
+    if (!topDropped.has(unitId)) continue;
     const last = after.get(unitId);
     if (last === undefined) continue;
     const moved =
@@ -904,8 +1083,10 @@ async function removeLastEvents(
   }
 }
 
+/** The newest event of each of the store's units, one query. */
 export async function lastEvents(
   tx: Tx,
+  store: StoreKey,
   unitIds: readonly string[],
 ): Promise<
   Map<string, { seq: number; toStatus: string; toLocationId: string | null }>
@@ -918,10 +1099,12 @@ export async function lastEvents(
       toStatus: string;
       toLocationId: string | null;
     }[]
-  >`SELECT DISTINCT ON ("unitId") "unitId", seq, "toStatus"::text AS "toStatus", "toLocationId"
-      FROM "UnitEvent"
-     WHERE "unitId" = ANY(${[...unitIds]}::text[])
-     ORDER BY "unitId", seq DESC`;
+  >`SELECT DISTINCT ON (e."unitId") e."unitId", e.seq, e."toStatus"::text AS "toStatus", e."toLocationId"
+      FROM "UnitEvent" e
+      JOIN "Unit" ON "Unit".id = e."unitId"
+     WHERE e."unitId" = ANY(${[...unitIds]}::text[])
+       AND "Unit"."storeId" = ${store}
+     ORDER BY e."unitId", e.seq DESC`;
   return new Map(rows.map((r) => [r.unitId, r]));
 }
 
@@ -954,9 +1137,12 @@ function photoBytes(
 
 export const unitNotes: Adapter<"unitNotes"> = {
   collection: "unitNotes",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.unitNote.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        AND: [scopeWhere(ctx, "unitNotes"), { unit: { archivedAt: null } }],
+      },
       orderBy: [{ at: "asc" }, { id: "asc" }],
       include: {
         staff: { select: { name: true } },
@@ -982,8 +1168,8 @@ export const unitNotes: Adapter<"unitNotes"> = {
     for (const r of rows) {
       const n = r.next;
       if (n === undefined) {
-        const note = await tx.unitNote.findUnique({
-          where: { id: r.key },
+        const note = await tx.unitNote.findFirst({
+          where: { id: r.key, unit: { storeId: ctx.store } },
           select: { tag: true },
         });
         if (note === null) continue;
@@ -1078,14 +1264,175 @@ export const unitNotes: Adapter<"unitNotes"> = {
 };
 
 // ---------------------------------------------------------------------------
+// Write-downs — a unit's value lowered while the shop holds it (2026-11-24)
+// ---------------------------------------------------------------------------
+
+/** Where a unit is still the shop's to write down. */
+const WRITE_DOWN_HELD = new Set(["QC", "TERSEDIA", "DIRESERVASI", "SERVIS"]);
+/** A status that takes a unit out of the shop. */
+const WRITE_DOWN_EXIT = new Set([
+  "TERJUAL",
+  "HILANG",
+  "KOREKSI_KELUAR",
+  "RETUR_SUPPLIER",
+]);
+
+/**
+ * Why a write-down of this unit cannot be written; undefined when it can.
+ * Asked of the DATABASE, never the browser's copy: the unit must be held now,
+ * and an edit or removal must not reach back past an exit — a row written
+ * before the unit was sold (or lost, or sent back) is already in that
+ * month's HPP, even if the unit has since come back.
+ */
+async function writeDownRefusal(
+  ctx: WriteContext,
+  unitId: string,
+  since: Date | null,
+): Promise<string | undefined> {
+  const { tx } = ctx;
+  const unit = await tx.unit.findUnique({
+    where: { id: unitId, storeId: ctx.store },
+    select: { status: true },
+  });
+  if (unit === null || !WRITE_DOWN_HELD.has(unit.status))
+    return "Unit ini sudah tidak ada di toko, harga modalnya tidak bisa diturunkan.";
+  if (since !== null) {
+    const exit = await tx.unitEvent.findFirst({
+      where: {
+        unitId,
+        at: { gt: since },
+        toStatus: { in: [...WRITE_DOWN_EXIT] as never },
+      },
+      select: { id: true },
+    });
+    if (exit !== null)
+      return "Penurunan harga ini sudah terkunci: unitnya sempat keluar dari toko setelah dicatat.";
+  }
+  return undefined;
+}
+
+export const writeDowns: Adapter<"writeDowns"> = {
+  collection: "writeDowns",
+  async project(tx, ctx, keys) {
+    const rows = await tx.unitWriteDown.findMany({
+      where: {
+        ...byId(keys),
+        AND: [scopeWhere(ctx, "writeDowns"), { unit: { archivedAt: null } }],
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      include: {
+        unit: { select: { serial: true } },
+        staff: { select: { name: true } },
+      },
+    });
+    return rows.map((w) => ({
+      id: w.id,
+      serial: w.unit.serial,
+      amount: w.amount,
+      reason: w.reason,
+      date: w.date,
+      staff: w.staff.name,
+      createdAt: isoOf(w.createdAt),
+      updatedAt: isoOf(w.updatedAt),
+    }));
+  },
+  lock: (tx, keys) => lockRows(tx, "UnitWriteDown", "id", keys),
+  async write(ctx, rows) {
+    const { tx } = ctx;
+    for (const r of rows) {
+      const n = r.next;
+      if (n === undefined) {
+        const was = await tx.unitWriteDown.findFirst({
+          where: { id: r.key, unit: { storeId: ctx.store } },
+          select: { unitId: true, createdAt: true },
+        });
+        if (was === null) continue;
+        const why = await writeDownRefusal(ctx, was.unitId, was.createdAt);
+        if (why !== undefined)
+          throw new StoreValidationError(why, "writeDowns", r.key);
+        await tx.unitWriteDown.delete({ where: { id: r.key } });
+        ctx.touch("writeDowns", r.key);
+        continue;
+      }
+      const unitId = await ctx.unitId(n.serial);
+      if (r.base === undefined) {
+        const why = await writeDownRefusal(ctx, unitId, null);
+        if (why !== undefined)
+          throw new StoreValidationError(why, "writeDowns", n.id);
+        const at = instantOf(n.createdAt);
+        await tx.unitWriteDown.create({
+          data: {
+            id: n.id,
+            unitId,
+            amount: n.amount,
+            reason: n.reason.trim(),
+            date: n.date,
+            staffId: await ctx.staffFor(n.staff),
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+      } else {
+        const was = await tx.unitWriteDown.findFirst({
+          where: { id: n.id, unit: { storeId: ctx.store } },
+          select: { unitId: true, createdAt: true },
+        });
+        if (was === null) {
+          throw new StoreValidationError(
+            "Penurunan harga ini sudah tidak ada.",
+            "writeDowns",
+            n.id,
+          );
+        }
+        // The unit is fixed: a serial changes only by the unit's own rename,
+        // which keeps the id.
+        if (was.unitId !== unitId) {
+          throw new StoreValidationError(
+            "Penurunan harga tidak bisa dipindah ke unit lain.",
+            "writeDowns",
+            n.id,
+          );
+        }
+        if (
+          deepEqual(
+            { amount: r.base.amount, reason: r.base.reason, date: r.base.date },
+            { amount: n.amount, reason: n.reason, date: n.date },
+          )
+        ) {
+          ctx.touch("writeDowns", n.id);
+          continue;
+        }
+        const why = await writeDownRefusal(ctx, unitId, was.createdAt);
+        if (why !== undefined)
+          throw new StoreValidationError(why, "writeDowns", n.id);
+        await tx.unitWriteDown.update({
+          where: { id: n.id },
+          data: {
+            amount: n.amount,
+            reason: n.reason.trim(),
+            date: n.date,
+            updatedAt: ctx.now,
+          },
+        });
+      }
+      ctx.touch("writeDowns", n.id);
+    }
+  },
+};
+
+// ---------------------------------------------------------------------------
 // QC decisions — written once — and adjustments, written once and correctable
 // ---------------------------------------------------------------------------
 
 export const stockIns: Adapter<"stockIns"> = {
   collection: "stockIns",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.stockIn.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "stockIns"),
+        unit: { archivedAt: null },
+      },
       orderBy: [{ at: "asc" }, { id: "asc" }],
       include: {
         unit: { select: { serial: true } },
@@ -1111,7 +1458,8 @@ export const stockIns: Adapter<"stockIns"> = {
       staff: s.staff.name,
     }));
   },
-  lock: (tx, keys) => lockRows(tx, "StockIn", "id", keys),
+  // Inserted only — see `noRowLock`.
+  lock: noRowLock,
   async write(ctx, rows) {
     for (const r of rows) {
       const n = r.next;
@@ -1120,6 +1468,7 @@ export const stockIns: Adapter<"stockIns"> = {
       await ctx.tx.stockIn.create({
         data: {
           id: n.id,
+          ...stampOf(ctx, "stockIns"),
           unitId: await ctx.unitId(n.serial),
           skuId: n.skuId,
           purchaseOrderId: n.poId,
@@ -1169,7 +1518,7 @@ async function correctAdjustment(
     );
   }
   await ctx.tx.stockAdjustment.update({
-    where: { id: next.id },
+    where: { id: next.id, storeId: ctx.store },
     data: {
       at: instantOf(next.at),
       reasonId: next.reasonId,
@@ -1184,9 +1533,13 @@ async function correctAdjustment(
 
 export const adjustments: Adapter<"adjustments"> = {
   collection: "adjustments",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.stockAdjustment.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "adjustments"),
+        unit: { archivedAt: null },
+      },
       orderBy: [{ at: "desc" }, { id: "asc" }],
       include: {
         unit: { select: { serial: true } },
@@ -1212,7 +1565,18 @@ export const adjustments: Adapter<"adjustments"> = {
   async write(ctx, rows) {
     for (const r of rows) {
       const n = r.next;
-      if (n === undefined) throw refuseRemoval("adjustments", r.key);
+      if (n === undefined) {
+        // Undone (owner ask 2026-10-29: "undo the stock movement and it will
+        // be erased from the history"). The row is a record OF the unit's
+        // KOREKSI event; that event goes through the events adapter, which
+        // judges the ledger, and nothing points at this row.
+        const gone = await ctx.tx.stockAdjustment.deleteMany({
+          where: { id: r.key, storeId: ctx.store },
+        });
+        if (gone.count === 0) throw refuseRemoval("adjustments", r.key);
+        ctx.touch("adjustments", r.key);
+        continue;
+      }
       if (r.base !== undefined) {
         await correctAdjustment(ctx, r.base, n);
         continue;
@@ -1220,6 +1584,7 @@ export const adjustments: Adapter<"adjustments"> = {
       await ctx.tx.stockAdjustment.create({
         data: {
           id: n.id,
+          ...stampOf(ctx, "adjustments"),
           unitId: await ctx.unitId(n.serial),
           description: n.description,
           reasonId: n.reasonId,

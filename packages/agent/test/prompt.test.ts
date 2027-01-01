@@ -51,7 +51,9 @@ describe("the built-in persona", () => {
     // lines have to sound like the person who wrote them — "kak", 😊, 🙏.
     expect(DEFAULT_PERSONA).toMatch(/approved answers/i);
     expect(DEFAULT_PERSONA).toMatch(/kak/);
-    expect(DEFAULT_PERSONA).toMatch(/never a row of them/i);
+    // Emoji only at the beginning of the chat (owner, 2026-11-09).
+    expect(DEFAULT_PERSONA).toMatch(/emoji only in your first reply/i);
+    expect(DEFAULT_PERSONA).not.toMatch(/\p{Extended_Pictographic}/u);
   });
 
   it("no longer sells from a shelf it cannot see", () => {
@@ -61,9 +63,10 @@ describe("the built-in persona", () => {
     // hand-over rules beside it.
     expect(DEFAULT_PERSONA).not.toMatch(/recommend one/i);
     expect(DEFAULT_PERSONA).not.toMatch(/pegangin|holding it for them/i);
-    expect(DEFAULT_PERSONA).toMatch(
-      /admin kami will check and reply in this same chat/i,
-    );
+    // 2026-10-27: the bot IS the admin, so it never promises that "the
+    // admin" will answer; it says what it is checking and with whom.
+    expect(DEFAULT_PERSONA).toMatch(/Never write a generic line/);
+    expect(DEFAULT_PERSONA).toMatch(/aku tanyain ke owner dulu/);
   });
 
   it("never asks for something the customer has already said, and asks one thing at a time", () => {
@@ -223,7 +226,8 @@ describe("not repeating itself", () => {
       ],
     });
     expect(p).toContain("halo kak, ada yang bisa dibantu?");
-    expect(p).toMatch(/do not open the same way twice/i);
+    expect(p).toMatch(/never repeat a sentence/i);
+    expect(p).toMatch(/unless the customer asks for it again/i);
   });
 
   it("tells it not to greet again after the first message", () => {

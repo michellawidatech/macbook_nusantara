@@ -9,10 +9,15 @@
 # root-owned where no release can overwrite it, gives the account exactly one
 # sudo right — to run that script — and pins the CI's key to it with a forced
 # command, so the key cannot open a shell, cannot forward anything except one
-# tunnel to PostgreSQL, and cannot run anything but the script's four verbs.
+# tunnel to PostgreSQL, and cannot run anything but the script's verbs.
+#
+# The account holds ONE key, the shop's (`DEPLOY_SSH_KEY`, `prod` GitHub
+# Environment). Lines left from staging (`--stage`) and from the same day's
+# dashboard install (`--dashboard`), both retired 2026-12-04, are dropped.
 #
 # Re-running it is how a new nusantara-deploy or a rotated key reaches the
-# machine. It changes nothing else.
+# machine. It changes nothing else. (2026-10-22: re-run it once for installer
+# 3, which restarts and health-checks the WhatsApp gateway on a deploy.)
 setopt err_exit no_unset pipe_fail
 umask 022
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -26,6 +31,7 @@ here=${0:A:h}
 die() { print -u2 -- "setup-deploy-access: $*"; exit 1 }
 
 (( EUID == 0 )) || die "run it with sudo"
+kind=prod
 (( $# == 1 )) || die "usage: sudo zsh setup-deploy-access 'ssh-ed25519 AAAA… comment'"
 key=$1
 [[ $key =~ '^ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9@._+-]+)?$' ]] ||
@@ -64,7 +70,9 @@ fi
 # 2. The installer, where only root can write.
 install -d -m 755 -o root -g wheel ${installer:h}
 install -m 755 -o root -g wheel $here/nusantara-deploy $installer
-print "installed $installer"
+# Said, because the version is how a person checks a re-run took: 3 is the
+# first that manages local.nusantara.wa-gateway (docs/whatsapp-baileys.md).
+print "installed $installer ($(sed -n 's/^INSTALLER_VERSION=//p' $installer | head -n 1))"
 
 # 3. The one privilege. No arguments are named, so any are allowed; the script
 #    itself refuses everything but its four verbs.
@@ -78,17 +86,35 @@ grep -q '^#includedir /private/etc/sudoers.d' /etc/sudoers ||
   print -u2 "⚠️  /etc/sudoers has no '#includedir /private/etc/sudoers.d' — the rule above is never read"
 print "installed $sudoers"
 
-# 4. The key, pinned to the installer. `restrict` turns off the pty, agent and
+# 4. The keys, pinned to the installer. `restrict` turns off the pty, agent and
 #    every forwarding; `port-forwarding` + `permitopen` turn back on exactly the
 #    one tunnel the migrations use. $SSH_ORIGINAL_COMMAND is expanded by the
 #    account's shell and reaches the script as ONE argument.
+#
+#    The file is rewritten whole each time; a line naming `--stage` or
+#    `--dashboard` (both retired 2026-12-04) is not carried over.
+keys=$home/.ssh/authorized_keys
+keyre='(ssh-ed25519 [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9@._+-]+)?)$'
+typeset -A pinned
+pinned[$kind]=$key
+if [[ -r $keys ]]; then
+  for line in ${(f)"$(<$keys)"}; do
+    [[ $line == restrict,* && $line =~ $keyre ]] || continue
+    if [[ $line == *'nusantara-deploy --'* ]]; then continue; fi
+    k=prod
+    [[ $k == $kind ]] || pinned[$k]=$match[1]
+  done
+fi
 {
-  print -r -- '# GitHub Actions deploy key: runs nusantara-deploy and opens one tunnel to PostgreSQL. Nothing else.'
-  print -r -- 'restrict,port-forwarding,permitopen="127.0.0.1:5432",command="/usr/bin/sudo -n /usr/local/libexec/nusantara-deploy \"$SSH_ORIGINAL_COMMAND\""' "$key"
-} >$home/.ssh/authorized_keys
-chown ${user}:staff $home/.ssh/authorized_keys
-chmod 600 $home/.ssh/authorized_keys
-print "pinned the key in $home/.ssh/authorized_keys"
+  if [[ -n ${pinned[prod]:-} ]]; then
+    print -r -- '# GitHub Actions deploy key (prod): runs nusantara-deploy and opens one tunnel to PostgreSQL. Nothing else.'
+    print -r -- 'restrict,port-forwarding,permitopen="127.0.0.1:5432",command="/usr/bin/sudo -n /usr/local/libexec/nusantara-deploy \"$SSH_ORIGINAL_COMMAND\""' "${pinned[prod]}"
+  fi
+} >$keys.next
+chown ${user}:staff $keys.next
+chmod 600 $keys.next
+mv -f $keys.next $keys
+print "pinned the $kind key in $keys"
 
 # 5. Proof, and what GitHub needs.
 sudo -l -U $user | grep -qF "NOPASSWD: $installer" || die "sudo does not show the rule for $user"

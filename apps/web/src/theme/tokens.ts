@@ -92,22 +92,30 @@ export const LAYOUT = {
    */
   headerHeight: 56,
   /**
-   * 224px expanded sider.
+   * 248px expanded sider.
    *
    * Was 208 — Ant Design Pro's width — until the brand mark landed beside the
    * product name on 2026-08-26 and left 125px for a wordmark that needs 153.
    * The extra 16px also un-truncates the longest nav leaf, "Inventory & Stock
    * Movement", which had been rendering as "Inventory & Stock…" since the
    * merge. `--nusantara-content-left` is published from this constant, so the
-   * footer toolbar follows it without being told.
+   * footer toolbar follows it without being told. 248 since 2026-12-04: the
+   * collapse button had come to share the brand row and the wordmark was cut
+   * to "Macbook N…" again; the store's location now sits under it.
    */
-  siderWidth: 224,
+  siderWidth: 248,
   /** 48px collapsed sider — icons only, matching Pro. */
   siderCollapsedWidth: 48,
-  /** Width past which content stops stretching and starts centring. */
-  contentMaxWidth: 1600,
   /** The sticky submit bar on long forms. */
   footerToolbarHeight: 64,
+  /**
+   * The phone's bottom tab bar (2026-11-16), before the home-indicator inset.
+   * `AppLayout` publishes it as `--nusantara-content-bottom` so a fixed
+   * `FooterToolbar` sits above the tabs rather than under them.
+   */
+  tabBarHeight: 64,
+  /** The phone's app bar — title, one action, More (2026-11-16). */
+  appBarHeight: 56,
   /**
    * Content gutter, and the value FooterToolbar bleeds by to span the column.
    *
@@ -122,7 +130,7 @@ export const LAYOUT = {
    *
    * Owner decision 2026-08-26: "make all forms centered, don't stick to left".
    * Every form on this app was capped at some width between 420 and 720 and
-   * then left flush against the left edge of a 1600px column, so on a shop
+   * then left flush against the left edge of the content column, so on a shop
    * laptop a settings panel was a narrow strip in the corner with two thirds of
    * the screen empty beside it.
    *
@@ -466,6 +474,15 @@ export const NAV = {
   panelRadius: 16,
   /** Breathing room between the panels and the column's edges. */
   gutter: 10,
+  /*
+   * A count on a nav row — units waiting for QC on Inbound & QC
+   * (2026-10-26). Gold with the mark's green on it, because the row it sits
+   * on is either the dark gradient or the white selected pill: antd's red
+   * reads as an error on both, and a white badge vanishes into the pill. The
+   * text is 6:1 on the gold, which is what has to be read.
+   */
+  badgeBg: "#ffd666",
+  badgeText: BRAND_DEEP,
 } as const;
 
 /**

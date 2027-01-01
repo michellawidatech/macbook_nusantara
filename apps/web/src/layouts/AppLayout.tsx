@@ -36,7 +36,9 @@ import {
 } from "antd";
 import {
   CheckOutlined,
+  DownOutlined,
   DesktopOutlined,
+  AuditOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   MenuOutlined,
@@ -47,7 +49,13 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
-import { NAV_SECTIONS, matchLeaf } from "./navigation.js";
+import { matchLeaf, navSectionsFor } from "./navigation.js";
+import { NavBadge } from "./NavBadge.js";
+import { CanApproveContext } from "../hooks/useCanApprove.js";
+import { StaffContext } from "../hooks/useStaff.js";
+import { BottomTabBar } from "./BottomTabBar.js";
+import { ChatWaitingBell } from "./ChatWaitingBell.js";
+import { ChatHealthNotice } from "./ChatHealthNotice.js";
 import { useLayoutMode } from "./useLayoutMode.js";
 import { ScannerChip } from "../components/ScannerChip.js";
 import { BrandMark } from "../components/BrandMark.js";
@@ -65,7 +73,12 @@ import {
   Z,
 } from "../theme/tokens";
 import { navTheme } from "../theme/theme";
-import { useLogout, type Staff } from "../lib/session.js";
+import {
+  hasChatbot,
+  useLogout,
+  useSwitchStore,
+  type Staff,
+} from "../lib/session.js";
 import { LANGUAGES } from "../i18n/catalogue.js";
 import { useLanguage } from "../i18n/useLanguage.js";
 import { useColorScheme } from "../theme/useColorScheme";
@@ -73,6 +86,8 @@ import { usePersistentState } from "../hooks/usePersistentState";
 import type { ColorSchemePreference } from "../theme/tokens";
 
 export function AppLayout({ staff }: { staff: Staff }) {
+  // An install without a chatbot (2026-12-04) shows none of its furniture.
+  const chatbot = hasChatbot(staff);
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const logout = useLogout();
@@ -205,43 +220,110 @@ export function AppLayout({ staff }: { staff: Staff }) {
   // still one target.
   const items = useMemo(
     () =>
-      NAV_SECTIONS.map((s) => ({
+      navSectionsFor(staff).map((s) => ({
         key: s.children ? s.key : (s.path ?? s.key),
         icon: s.icon,
-        label: s.path ? <Link to={s.path}>{t(s.label)}</Link> : t(s.label),
+        label: s.path ? (
+          <Link to={s.path}>
+            {t(s.label)}
+            {s.badge !== undefined && <NavBadge kind={s.badge} />}
+          </Link>
+        ) : (
+          t(s.label)
+        ),
         children: s.children?.map((c) => ({
           key: c.path,
-          label: <Link to={c.path}>{t(c.label)}</Link>,
+          label: (
+            <Link to={c.path}>
+              {t(c.label)}
+              {c.badge !== undefined && <NavBadge kind={c.badge} />}
+            </Link>
+          ),
         })),
       })),
-    [t],
+    [t, staff],
   );
 
-  const brand = (
-    <Flex align="center" gap={SPACE.sm} style={{ minWidth: 0 }}>
-      {/* The mark carries its own green tile, which is what lets gold appear
-          on a light sidebar at all — see BrandMark. */}
-      <BrandMark size={24} />
-      {/*
-       * White, since the column went dark green (2026-09-01).
-       *
-       * The note this replaces was about the same problem read the other way
-       * round: on the old pale sider the wordmark was `colorPrimary` and
-       * measured 3.1:1, so it was changed to body text. Body text on
-       * `BRAND_DEEP` is 1.4:1 — worse — so the fix moves with the ground.
-       * White here is 12.6:1, and the mark beside it still carries the brand.
-       */}
+  /*
+   * The brand: "Macbook Nusantara", and under it the store this session is
+   * in (owner, 2026-12-04) — Gading Serpong or Pagedangan. In full: the
+   * wordmark used to be cut to "Macbook N…" once the collapse button shared
+   * its row; the sider is 248px and the wordmark 14px so it fits.
+   *
+   * White text, since the column went dark green (2026-09-01): body text on
+   * `BRAND_DEEP` is 1.4:1, white is 12.6:1.
+   */
+  const stores = staff.stores ?? [];
+  const multiStore = stores.length > 1;
+  const switchStore = useSwitchStore();
+  const brandText = (
+    <Flex vertical style={{ minWidth: 0, lineHeight: 1.2 }}>
       <Typography.Text
-        ellipsis
         style={{
-          fontSize: TYPE.lg,
+          fontSize: TYPE.md,
           fontWeight: WEIGHT.strong,
           color: NAV.textStrong,
+          whiteSpace: "nowrap",
         }}
       >
         {t("app.name", "Macbook Nusantara")}
       </Typography.Text>
+      {staff.store !== undefined && (
+        <Typography.Text
+          style={{ fontSize: TYPE.sm, color: NAV.text, whiteSpace: "nowrap" }}
+        >
+          {staff.store.name}
+          {multiStore && (
+            <DownOutlined style={{ fontSize: 10, marginInlineStart: 4 }} />
+          )}
+        </Typography.Text>
+      )}
     </Flex>
+  );
+  const brandBody = (
+    <Flex align="center" gap={SPACE.sm} style={{ minWidth: 0 }}>
+      {/* The mark carries its own green tile — see BrandMark. */}
+      <BrandMark size={24} />
+      {brandText}
+    </Flex>
+  );
+  // An account allowed into both stores switches from the brand itself.
+  const brand = multiStore ? (
+    <Dropdown
+      trigger={["click"]}
+      menu={{
+        selectable: true,
+        selectedKeys: staff.store ? [staff.store.key] : [],
+        items: stores.map((s) => ({
+          key: s.key,
+          label: s.name,
+          icon:
+            s.key === staff.store?.key ? (
+              <CheckOutlined />
+            ) : (
+              <span style={{ width: 14, display: "inline-block" }} />
+            ),
+        })),
+        onClick: ({ key }) => {
+          if (key !== staff.store?.key) switchStore.mutate(key);
+        },
+      }}
+    >
+      <button
+        type="button"
+        aria-label={t("store.switch", "Switch store")}
+        style={{
+          all: "unset",
+          cursor: "pointer",
+          minWidth: 0,
+          display: "flex",
+        }}
+      >
+        {brandBody}
+      </button>
+    </Dropdown>
+  ) : (
+    brandBody
   );
 
   /**
@@ -463,6 +545,18 @@ export function AppLayout({ staff }: { staff: Staff }) {
             })),
           },
           { type: "divider" },
+          // The chatbot audit (2026-11-18): only for the account it is for.
+          ...(staff.canViewAudit && hasChatbot(staff)
+            ? [
+                {
+                  key: "audit",
+                  icon: <AuditOutlined />,
+                  label: t("account.chatbotAudit", "Chatbot audit"),
+                  onClick: () => navigate("/audit"),
+                },
+                { type: "divider" as const },
+              ]
+            : []),
           {
             key: "logout",
             icon: <LogoutOutlined />,
@@ -542,6 +636,14 @@ export function AppLayout({ staff }: { staff: Staff }) {
             nav === "sider"
               ? `${railed ? LAYOUT.siderCollapsedWidth : LAYOUT.siderWidth}px`
               : "0px",
+          /**
+           * What the phone's bottom tabs take from the foot of the screen
+           * (2026-11-16), for the same reader: a fixed `FooterToolbar` sits
+           * above the tabs instead of under them.
+           */
+          "--nusantara-content-bottom": compact
+            ? `calc(${LAYOUT.tabBarHeight}px + env(safe-area-inset-bottom))`
+            : "0px",
         } as CSSProperties
       }
     >
@@ -691,6 +793,9 @@ export function AppLayout({ staff }: { staff: Staff }) {
                 and also the right one: it is the only thing in this column
                 somebody presses in a hurry, so it sits where the hand already
                 is rather than at the end of a scrolling list. */}
+            {/* Chats waiting for a person, on every page (2026-10-28). */}
+            {chatbot && <ChatHealthNotice rail={railed} />}
+            {chatbot && <ChatWaitingBell rail={railed} />}
             {newTransactionButton(railed)}
             {/* The chip is a phrase — "Scanner ready" — and a rail has no
                 room for one. It is the account menu's own line in that state:
@@ -768,7 +873,11 @@ export function AppLayout({ staff }: { staff: Staff }) {
          * load-bearing. On a phone it stays: there is no sider to hold the
          * hamburger or the brand.
          */}
-        {nav === "drawer" && (
+        {/* Not on a phone (2026-11-16): the bottom tabs are its nav, the Chat
+            tab carries the waiting count and More holds the rest — a bar
+            holding a hamburger and a brand is height the page wants. The
+            tablet between md and lg keeps it. */}
+        {nav === "drawer" && !compact && (
           <Layout.Header
             style={{
               // Same reasoning as the sider above: `headerBg` comes from the
@@ -797,6 +906,8 @@ export function AppLayout({ staff }: { staff: Staff }) {
               />
               {brand}
               <ScannerChip />
+              {chatbot && <ChatHealthNotice rail />}
+              {chatbot && <ChatWaitingBell rail />}
             </Flex>
           </Layout.Header>
         )}
@@ -820,12 +931,13 @@ export function AppLayout({ staff }: { staff: Staff }) {
               : LAYOUT.contentPadding.comfortable,
             // Room for the bottom-right float button to clear the last row of
             // content, and for the home indicator on a notched phone.
-            paddingBottom: `calc(${
-              compact
-                ? LAYOUT.contentPadding.compact
-                : LAYOUT.contentPadding.comfortable
-            }px + env(safe-area-inset-bottom))`,
-            maxWidth: LAYOUT.contentMaxWidth,
+            // On a phone the tab bar below clears the home indicator itself.
+            paddingBottom: compact
+              ? LAYOUT.contentPadding.compact
+              : `calc(${LAYOUT.contentPadding.comfortable}px + env(safe-area-inset-bottom))`,
+            // No max width: content fills the screen however far it is zoomed
+            // out (owner, 2026-10-14). It used to stop at 1600px and leave
+            // the right of a wide monitor empty.
             width: "100%",
             // Without this, a wide table inside a fixed-width flex child
             // refuses to shrink and the whole document scrolls sideways —
@@ -852,11 +964,18 @@ export function AppLayout({ staff }: { staff: Staff }) {
               {/* Every clickable serial's history dialog, once, over the
                   page (2026-09-21) — `SerialLink` says why it lives here. */}
               <SerialHistoryHost>
-                <Outlet />
+                {/* Who may edit money directly, for every page (2026-11-13). */}
+                <CanApproveContext.Provider value={staff.canApprove}>
+                  <StaffContext.Provider value={staff}>
+                    <Outlet />
+                  </StaffContext.Provider>
+                </CanApproveContext.Provider>
               </SerialHistoryHost>
             </StoreGate>
           </ErrorBoundary>
         </Layout.Content>
+        {/* The phone's nav (owner-approved mockup, 2026-11-16). */}
+        {compact && <BottomTabBar staff={staff} />}
       </Layout>
     </Layout>
   );

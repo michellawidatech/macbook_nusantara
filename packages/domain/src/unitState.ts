@@ -154,6 +154,16 @@ export const TRANSITIONS: readonly Transition[] = [
   { from: "TERJUAL", type: "RETUR_PELANGGAN", to: "TERSEDIA" },
   { from: "TERJUAL", type: "KLAIM_DIBUKA", to: "KLAIM_GARANSI" },
 
+  /**
+   * Bought back (owner 2026-11-17): *"after a unit is sold they can buy it
+   * back, we don't lock it."* Not a return — the sale stands and the customer
+   * is paid for the unit as a trade-in or a purchase from a customer. The same
+   * unit row comes back, so its history reads bought, sold, bought again;
+   * `DITERIMA` because it is exactly what the event says, received into QC,
+   * and matched on (from, type) it cannot be read as the genesis arrow.
+   */
+  { from: "TERJUAL", type: "DITERIMA", to: "QC" },
+
   {
     from: "KLAIM_GARANSI",
     type: "KLAIM_SELESAI",
@@ -285,4 +295,48 @@ export function assertTransition(
     throw new IllegalUnitTransitionError(serial, from, type, resolution);
   }
   return to;
+}
+
+/** Statuses an open document holds a unit in — a hold, a visit, a claim, a supplier return. */
+const DOCUMENT_STATUSES: ReadonlySet<string> = new Set([
+  "DIRESERVASI",
+  "SERVIS",
+  "KLAIM_GARANSI",
+  "RETUR_SUPPLIER",
+]);
+
+/** Event types whose document (a return, a hold, a claim) has its own undo. */
+const DOCUMENT_EVENTS: ReadonlySet<string> = new Set([
+  "RETUR_PELANGGAN",
+  "RETUR_SUPPLIER",
+  "DIRESERVASI",
+  "RESERVASI_BATAL",
+  "KLAIM_DIBUKA",
+  "KLAIM_SELESAI",
+]);
+
+/**
+ * May the NEWEST row of a unit's history be deleted from S/N history's ⋯
+ * menu? Deleting it puts the unit back to what the row before says, so a row
+ * that a document stands on would leave the two disagreeing (audit
+ * 2026-10-23): a return row gone reads Sold while the return stands, a hold
+ * row gone reads Available while the hold holds it, a service row gone reads
+ * In service with the visit closed. Such a row is undone from its own screen.
+ *
+ * A row that changes nothing, or one no document owns (a correction, a move,
+ * a stock-count find), may go. A sale's row is judged elsewhere — against the
+ * sale (`historyRowBlock`, `removeEvents`) — because deleting it is also how
+ * a unit a deleted sale left Sold is put right.
+ */
+export function newestRowOwnedByDocument(row: {
+  readonly type: string;
+  readonly fromStatus: string | null;
+  readonly toStatus: string;
+}): boolean {
+  if (row.fromStatus === row.toStatus) return false;
+  if (DOCUMENT_EVENTS.has(row.type)) return true;
+  return (
+    DOCUMENT_STATUSES.has(row.toStatus) ||
+    (row.fromStatus !== null && DOCUMENT_STATUSES.has(row.fromStatus))
+  );
 }

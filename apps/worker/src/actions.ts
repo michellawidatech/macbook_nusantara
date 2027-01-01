@@ -18,25 +18,49 @@
 import {
   actionKindOf,
   askingPrice,
+  isHandoffTopic,
+  loadNotifyNumbers,
   parseAskPrice,
   phoneForms,
+  staffAlertText,
+  type ChatActionKind,
   type HandoffTopic,
 } from "@nusantara/agent";
-import type { Prisma, PrismaClient } from "@nusantara/db";
+import {
+  CHATBOT_STORE,
+  DP_PROOF_PREFIX,
+  enqueueOutbox,
+  recordStoreChanges,
+  type Prisma,
+  type PrismaClient,
+} from "@nusantara/db";
+import { igsidOf } from "@nusantara/domain";
 import type { Logger } from "@nusantara/logging";
 
 type Tx = Prisma.TransactionClient;
 
+/** A chat task is Gading Serpong's: the chatbot's store (2026-12-04). */
+const GS = { storeId: CHATBOT_STORE } as const;
+
 export interface ActionInput {
   readonly from: string;
-  readonly topic: HandoffTopic;
+  /**
+   * A hand-over topic — or, for a job that is not a hand-over (2026-10-27),
+   * its own word with an explicit `kind`: `visit` ("Perlu sambut"),
+   * `restock` ("Perlu kabari") and `dp` ("Perlu putuskan DP", 2026-10-27).
+   * Those are not hand-over topics on purpose, so `waitingTasks` does not
+   * tell the bot to stop answering while they are open.
+   */
+  readonly topic: HandoffTopic | "visit" | "restock" | "dp";
+  /** Overrides the kind the topic implies — required for a non-hand-over topic. */
+  readonly kind?: ChatActionKind;
   readonly summary: string;
   /** The customer's words that raised it. */
   readonly customerText: string;
   /** The unit it is about, when the bot named one. */
   readonly serial?: string;
-  /** The newest inbound message it has read. */
-  readonly messageId: string;
+  /** The newest inbound message it has read, when there is one. */
+  readonly messageId?: string;
   readonly now: Date;
 }
 
@@ -45,11 +69,17 @@ export async function upsertChatAction(
   tx: Tx,
   input: ActionInput,
 ): Promise<{ id: string; created: boolean }> {
-  const kind = actionKindOf(input.topic);
+  const kind =
+    input.kind ??
+    (input.topic === "visit" || input.topic === "dp"
+      ? "RESERVATION"
+      : input.topic === "restock"
+        ? "STOCK"
+        : actionKindOf(input.topic));
   const [unit, customer] = await Promise.all([
     input.serial
-      ? tx.unit.findUnique({
-          where: { serial: input.serial },
+      ? tx.unit.findFirst({
+          where: { ...GS, serial: input.serial },
           select: {
             id: true,
             skuId: true,
@@ -59,7 +89,7 @@ export async function upsertChatAction(
         })
       : null,
     tx.customer.findFirst({
-      where: { phone: { in: phoneForms(input.from) } },
+      where: { ...GS, phone: { in: phoneForms(input.from) } },
       select: { id: true },
     }),
   ]);
@@ -71,36 +101,119 @@ export async function upsertChatAction(
     topic: input.topic,
     summary: input.summary.slice(0, 1_000),
     customerText: input.customerText.slice(0, 2_000),
-    messageId: input.messageId,
+    ...(input.messageId ? { messageId: input.messageId } : {}),
     updatedAt: input.now,
     ...(customer ? { customerId: customer.id } : {}),
     ...unitFields,
     ...(ask !== null ? { askPrice: ask } : {}),
   };
 
+  // A DP proof is what a pending reservation request is waiting for
+  // (2026-10-27): every open Requests tab redraws that request's status.
+  if (input.summary.startsWith(DP_PROOF_PREFIX)) {
+    const waiting = await tx.reservationProposal.findMany({
+      where: {
+        from: input.from,
+        confirmedAt: null,
+        cancelledAt: null,
+        expiresAt: { gt: input.now },
+      },
+      select: { id: true },
+    });
+    await recordStoreChanges(
+      tx,
+      CHATBOT_STORE,
+      waiting.map((w) => ["reservationRequests", w.id] as const),
+    );
+  }
   const open = await tx.chatAction.findFirst({
     where: { from: input.from, kind, status: "OPEN" },
     select: { id: true },
   });
   if (open) {
     await tx.chatAction.update({ where: { id: open.id }, data: common });
+    // A hand-over onto a task already open still needs a person NOW
+    // (owner report 2026-10-28: "I did not get the notif" — the test chat
+    // had a task open from earlier, so a new-task-only alert never fired).
+    if (isHandoffTopic(input.topic)) await queueStaffAlerts(tx, input);
     return { id: open.id, created: false };
   }
   const made = await tx.chatAction.create({
     data: { from: input.from, kind, createdAt: input.now, ...common },
     select: { id: true },
   });
+  if (isHandoffTopic(input.topic)) await queueStaffAlerts(tx, input);
   return { id: made.id, created: true };
+}
+
+/** One alert per chat in this long, however many lines they send meanwhile. */
+export const STAFF_ALERT_QUIET_MS = 15 * 60_000;
+
+/**
+ * One WhatsApp line to each staff alert number (owner, 2026-10-28: *"notify
+ * the staff through WA if there are any chat they need to answer"*), queued
+ * in the hand-over's own transaction — the send pass delivers it, so no
+ * network I/O happens here. On every hand-over, but at most once per chat
+ * per `STAFF_ALERT_QUIET_MS`: a customer typing five lines while they wait
+ * is one alert. The alert goes to every number on the list — a staff member
+ * testing from their own phone gets it too, which is how they see it work.
+ */
+export async function queueStaffAlerts(
+  tx: Tx,
+  input: Pick<ActionInput, "from" | "summary" | "customerText"> & {
+    readonly now?: Date;
+  },
+): Promise<number> {
+  const numbers = await loadNotifyNumbers(tx);
+  if (numbers.length === 0) return 0;
+  const now = input.now ?? new Date();
+  const recent = await tx.outbox.count({
+    where: {
+      kind: "WA_REPLY",
+      createdAt: { gt: new Date(now.getTime() - STAFF_ALERT_QUIET_MS) },
+      payload: { path: ["alertFor"], equals: input.from },
+    },
+  });
+  if (recent > 0) return 0;
+  const named = await tx.waMessage.findFirst({
+    where: { from: input.from, direction: "IN", name: { not: null } },
+    orderBy: { ts: "desc" },
+    select: { name: true },
+  });
+  // An Instagram thread's @username (2026-11-16), from the sync pass.
+  const igsid = igsidOf(input.from);
+  const contact = igsid
+    ? await tx.igContact.findUnique({
+        where: { igsid },
+        select: { username: true },
+      })
+    : null;
+  const body = staffAlertText({
+    phone: input.from,
+    name: named?.name?.trim() || null,
+    ...(contact?.username ? { username: contact.username } : {}),
+    customerText: input.customerText,
+    summary: input.summary,
+    ...(process.env["POS_PUBLIC_URL"]
+      ? { baseUrl: process.env["POS_PUBLIC_URL"] }
+      : {}),
+  });
+  for (const to of numbers)
+    await enqueueOutbox(tx, {
+      kind: "WA_REPLY",
+      payload: { to, body, staffAlert: true, alertFor: input.from },
+    });
+  return numbers.length;
 }
 
 /**
  * Carry a customer's newer offer onto an open negotiation.
  *
- * A thread the bot handed over is HELD (draft.ts `quietCandidates`): the bot
- * says nothing more until a person answers, so a customer writing "kalau 7jt
- * boleh?" and then "7,2 deh" is never read by the draft pass. This reads it —
- * code only, no model — so the colleague opening the task sees the latest
- * figure, not the first.
+ * Code only, no model, and run before the draft pass: a customer writing
+ * "kalau 7jt boleh?" and then "7,2 deh" moves the figure on the task the
+ * colleague has open, whether or not the bot gets to answer the newer line —
+ * it may not, while a colleague is chatting (draft.ts `quietCandidates`). A
+ * hand-over no longer holds the thread itself since 2026-10-27.
  */
 export async function refreshOffers(
   db: PrismaClient,

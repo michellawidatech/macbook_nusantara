@@ -70,6 +70,11 @@ const PHRASES: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bkartu\s*kredit\b|\bcredit\s*card\b/g, " cicilan "],
   [/\bspare\s*-?\s*part\b/g, " sparepart "],
   [/\bgoogle\s*maps?\b/g, " lokasi "],
+  // MR01 re-test row 163: "Bisa sharelok kak?" got the instalment answer.
+  [
+    /\bshare\s*-?\s*(lok|loc|lokasi|location|lock)\b|\bsharelo[ck]k?\b|\bsharelokasi\b/g,
+    " lokasi ",
+  ],
   [/\bambil\s*(di|ke)\s*toko\b|\bpick\s*-?\s*up\b/g, " ambiltoko "],
 ];
 
@@ -354,6 +359,21 @@ export function searchWords(text: string): string[] {
     out.push(mapped);
   }
   return out;
+}
+
+/**
+ * Is this message the SAME question as an approved answer's (2026-10-28)?
+ * The template bot sends an answer word for word only then: a strong match
+ * alone pasted the spare-parts answer under a battery question, because
+ * "unit … kondisi" was enough. Most of what the customer asked must be in the
+ * entry's question, and most of the question must be in what they asked.
+ */
+export function sameQuestion(question: string, text: string): boolean {
+  const asked = new Set(searchWords(text));
+  const entry = new Set(searchWords(question));
+  if (asked.size === 0 || entry.size === 0) return false;
+  const shared = [...asked].filter((w) => entry.has(w)).length;
+  return shared / asked.size >= 0.6 && shared / entry.size >= 0.5;
 }
 
 /** One-letter-off, for "oprasional"-shaped typos the table did not list. */

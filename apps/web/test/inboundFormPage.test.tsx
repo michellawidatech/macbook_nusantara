@@ -104,7 +104,7 @@ describe("the order form's products", () => {
     expect(screen.getAllByLabelText(/^Discount on /)).toHaveLength(1);
     expect(
       screen.getByRole("button", { name: /Serials and QC for/ }),
-    ).toHaveTextContent("See all units (0/3)");
+    ).toHaveTextContent("Units 0/3");
   });
 
   it("puts the caret in the new line's picker", async () => {
@@ -159,6 +159,29 @@ describe("the order form's products", () => {
     expect(within(dialog).getByLabelText("Sell price")).toBeInTheDocument();
   });
 
+  it("reads the line's sell price off the popup, lowest to highest", async () => {
+    // Owner report 2026-10-21: the cell said None over priced units, because
+    // nothing on the form is a unit until Save.
+    renderForm();
+    await fillOrderStep();
+    await addLine(2);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Serials and QC for/ }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    const boxes = within(dialog).getAllByLabelText("Sell price");
+    await userEvent.click(boxes[0]!);
+    await userEvent.paste("9000000");
+    await userEvent.click(boxes[1]!);
+    await userEvent.paste("7500000");
+    await userEvent.tab();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+
+    expect(await screen.findByText("Rp 7.500.000 –")).toBeInTheDocument();
+    expect(screen.getByText("Rp 9.000.000")).toBeInTheDocument();
+  });
+
   it("makes a unit in QC of every serial the popup was given", async () => {
     renderForm();
     await fillOrderStep();
@@ -189,6 +212,28 @@ describe("the order form's products", () => {
     expect(db.events.filter((e) => e.serial === SERIAL)).toHaveLength(1);
     // A unit in hand is the proof the goods came.
     expect(db.pos.find((p) => p.id === unit!.poId)!.status).toBe("RECEIVED");
+  });
+
+  it("asks before saving a discount that takes the whole invoice off (2026-11-25)", async () => {
+    // The shop typed a payment into the Discount box and placed an invoice
+    // worth nothing; a 100% discount is asked about first.
+    renderForm();
+    await fillOrderStep();
+    await addLine(1);
+    await userEvent.click(screen.getAllByLabelText(/^Unit price of /)[0]!);
+    await userEvent.paste("4000000");
+    await userEvent.tab();
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await userEvent.click(screen.getByLabelText("Discount"));
+    await userEvent.paste("4000000");
+    const before = snapshot().pos.length;
+    await userEvent.click(screen.getByRole("button", { name: /Save order/ }));
+    expect(
+      await screen.findAllByText("The discount takes the whole invoice off"),
+    ).not.toHaveLength(0);
+    expect(snapshot().pos).toHaveLength(before);
+    await userEvent.click(screen.getByRole("button", { name: "Go back" }));
+    expect(snapshot().pos).toHaveLength(before);
   });
 
   it("keeps two lines of one product apart, prices and serials both", async () => {

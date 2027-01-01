@@ -29,8 +29,14 @@
  * what it is, is not.
  */
 
-import { db, disconnect, type PrismaClient } from "@nusantara/db";
-import { agentCapabilities } from "@nusantara/agent";
+import {
+  OUTBOX_STUCK_MS,
+  db,
+  disconnect,
+  type PrismaClient,
+} from "@nusantara/db";
+import { BOT_STALE_MS, abGroups, agentCapabilities } from "@nusantara/agent";
+import { botSwitchedOff } from "@nusantara/domain";
 
 type Level = "ok" | "warn" | "fail";
 
@@ -89,10 +95,22 @@ export async function runDoctor(
   }
 
   // --- 2. the endpoint's own fail-closed configuration ----------------------
-  for (const [key, why] of [
-    ["APP_SECRET", "every inbound event is rejected with 401 without it"],
-    ["VERIFY_TOKEN", "the Meta handshake answers 503 without it"],
-  ] as const) {
+  // Through Chakra (2026-11-30) deliveries are signed with Chakra's secret and
+  // there is no Meta handshake, so that secret is the one that must be set.
+  const transport = env["WHATSAPP_TRANSPORT"]?.trim().toLowerCase();
+  const secrets: ReadonlyArray<readonly [string, string]> =
+    transport === "chakra"
+      ? [
+          [
+            "CHAKRA_WEBHOOK_SECRET",
+            "every delivery from Chakra is rejected with 401 without it",
+          ],
+        ]
+      : [
+          ["APP_SECRET", "every inbound event is rejected with 401 without it"],
+          ["VERIFY_TOKEN", "the Meta handshake answers 503 without it"],
+        ];
+  for (const [key, why] of secrets) {
     out.push(
       isSet(env[key])
         ? { level: "ok", title: `${key} is set` }
@@ -132,6 +150,43 @@ export async function runDoctor(
       ts: { lt: new Date(now.getTime() - 600_000) },
     },
   });
+  // The oldest one, so a stuck bot shows at a glance (2026-10-27). Past
+  // BOT_STALE_MS the worker's watchdog should already have sent the holding
+  // line — unless the chat is the bot-off or a colleague's, which the line
+  // says, or the worker is not running at all.
+  const oldest = await prisma.waMessage.findFirst({
+    where: { direction: "IN", status: "BARU" },
+    orderBy: { ts: "asc" },
+    select: { from: true, ts: true },
+  });
+  if (oldest) {
+    const ageMs = now.getTime() - oldest.ts.getTime();
+    const minutes = Math.floor(ageMs / 60_000);
+    const memory = await prisma.waThreadMemory.findUnique({
+      where: { from: oldest.from },
+      select: { autoReply: true, autoReplyById: true },
+    });
+    // As the worker's passes read it: in the A/B BOT group only a person's
+    // switch-off counts, so the shop's default off is not "bot off" there.
+    const { botGroup } = await abGroups(prisma, now);
+    const botOff = botSwitchedOff(memory, botGroup.includes(oldest.from));
+    out.push(
+      ageMs < BOT_STALE_MS
+        ? {
+            level: "ok",
+            title: `Oldest unanswered customer message: ${minutes} min old`,
+          }
+        : {
+            level: botOff ? "warn" : ageMs >= 600_000 ? "fail" : "warn",
+            title: `Oldest unanswered customer message: ${minutes} min old (…${oldest.from.slice(-4)}${botOff ? ", bot switched off for that chat" : ""})`,
+            fix: botOff
+              ? "A colleague has to answer it — the bot is off for that chat on /chat."
+              : "The worker should have answered or sent the holding line by now. Is it running?\n" +
+                "      sudo launchctl print system/local.nusantara.worker | head -5\n" +
+                "      grep -E 'worker.draft.(stale|gave_up|ai_failed|failed)|worker.pass.failed' /opt/nusantara/logs/worker.log | tail",
+          },
+    );
+  }
   if (stale > 0) {
     out.push({
       level: "fail",
@@ -155,10 +210,87 @@ export async function runDoctor(
     hasModel
       ? { level: "ok", title: "An Anthropic credential is set" }
       : {
-          level: "fail",
-          title: "No Anthropic credential — the draft pass is dormant",
-          fix: "Set ANTHROPIC_API_KEY in /opt/nusantara/etc/worker.env.",
+          level: "warn",
+          title:
+            "No Anthropic credential in the env — the AI is OFF unless a Console login (ant auth login) is set up; replies come from the templates",
+          fix: "Set ANTHROPIC_API_KEY (or ANTHROPIC_AUTH_TOKEN) in /opt/nusantara/etc/worker.env and restart the worker.",
         },
+  );
+
+  // Staff WhatsApp alerts (2026-10-28): are any numbers set, and did the
+  // alerts of the last day go out?
+  const alertSetting = await prisma.appSetting.findUnique({
+    where: { key: "chatbot.notifyNumbers" },
+    select: { value: true },
+  });
+  const alertNumbers = (alertSetting?.value ?? "")
+    .split(",")
+    .filter((v) => v.trim() !== "").length;
+  const alertRows = await prisma.outbox.groupBy({
+    by: ["status"],
+    where: {
+      kind: "WA_REPLY",
+      createdAt: { gte: new Date(now.getTime() - DAY_MS) },
+      payload: { path: ["staffAlert"], equals: true },
+    },
+    _count: { _all: true },
+  });
+  const alertsBy = Object.fromEntries(
+    alertRows.map((r) => [r.status, r._count._all]),
+  ) as Record<string, number>;
+  out.push(
+    alertNumbers === 0
+      ? {
+          level: "warn",
+          title:
+            "No staff alert numbers — nobody is told on WhatsApp when a chat needs a person",
+          fix: "Add them in the POS: Chatbot → Settings → WhatsApp alerts.",
+        }
+      : (alertsBy["FAILED"] ?? 0) > 0
+        ? {
+            level: "fail",
+            title: `${alertsBy["FAILED"]} staff alert(s) failed to send in the last 24 hours`,
+            fix: "Check the WhatsApp connection (Chatbot → Settings) and the worker log.",
+          }
+        : {
+            level: "ok",
+            title: `${alertNumbers} alert number(s); in the last 24 hours ${alertsBy["SENT"] ?? 0} alert(s) sent, ${(alertsBy["PENDING"] ?? 0) + (alertsBy["SENDING"] ?? 0)} waiting`,
+          },
+  );
+
+  // Who actually answered (owner, 2026-10-28: "how do I know the AI is
+  // running?"): of the last 24 hours' replies, how many the AI wrote and how
+  // many came from the fixed templates. A step whose model is a real model
+  // name is the AI; "template" and "rules" are not.
+  const day = new Date(now.getTime() - DAY_MS);
+  const [byAi, total] = await Promise.all([
+    prisma.agentRun.count({
+      where: {
+        dryRun: false,
+        createdAt: { gte: day },
+        steps: { some: { model: { notIn: ["template", "rules", "ai"] } } },
+      },
+    }),
+    prisma.agentRun.count({
+      where: { dryRun: false, createdAt: { gte: day } },
+    }),
+  ]);
+  out.push(
+    total === 0
+      ? {
+          level: "warn",
+          title: "The bot answered nothing in the last 24 hours",
+        }
+      : byAi === 0
+        ? {
+            level: "fail",
+            title: `The AI wrote 0 of the last 24 hours' ${total} replies — every one was a template`,
+            fix: "The AI is not answering. Check the credential above, then the worker log: sudo tail -n 200 /opt/nusantara/logs/worker.log | grep -i -E 'anthropic|401|429|model'",
+          }
+        : {
+            level: "ok",
+            title: `The AI wrote ${byAi} of the last 24 hours' ${total} replies (${total - byAi} from templates)`,
+          },
   );
 
   const answers = await prisma.agentKnowledge.count({
@@ -176,27 +308,62 @@ export async function runDoctor(
 
   // --- 6. what the bot is allowed to do ------------------------------------
   const can = agentCapabilities(env);
+  const mode = env["AGENT_CAPABILITIES"]?.trim().toLowerCase();
   out.push({
     level: "ok",
-    title: can.stock
-      ? "AGENT_CAPABILITIES=live — the bot reads stock, sends unit photos and may book a hold"
-      : "AGENT_CAPABILITIES is not 'live' — the bot answers from the approved sheet and hands the rest over",
+    title: !can.stock
+      ? "AGENT_CAPABILITIES=parallel — the bot answers from the approved sheet and hands every unit question over"
+      : can.reserve
+        ? "AGENT_CAPABILITIES=live — unless a switch on /chat says otherwise, the bot reads stock and prices, sends unit photos and may book a hold"
+        : `${mode ? `AGENT_CAPABILITIES=${mode}` : "AGENT_CAPABILITIES unset"} — the POS is the source of truth: unless a switch on /chat says otherwise, the bot reads stock and prices and sends unit photos; bookings stay off`,
     ...(can.stock
       ? {}
       : {
-          fix: "Set AGENT_CAPABILITIES='live' in /opt/nusantara/etc/worker.env once this database holds the shop's real stock.",
+          fix: "Unset AGENT_CAPABILITIES in /opt/nusantara/etc/worker.env once this database holds the shop's real stock.",
         }),
   });
 
   // --- 7. can the bot speak ------------------------------------------------
+  // Baileys mode (2026-10-22) sends through apps/wa-gateway and has no token;
+  // whether the device is LINKED is on /chat → Settings, not in this file.
+  const baileys = transport === "baileys";
   out.push(
-    isSet(env["WHATSAPP_TOKEN"]) && isSet(env["PHONE_NUMBER_ID"])
-      ? { level: "ok", title: "A WhatsApp send credential is set" }
-      : {
-          level: "fail",
-          title: "No WhatsApp credential — replies queue and never send",
-          fix: "Set WHATSAPP_TOKEN and PHONE_NUMBER_ID in /opt/nusantara/etc/worker.env.",
-        },
+    transport === "chakra"
+      ? isSet(env["CHAKRA_PLUGIN_ID"]) &&
+        isSet(env["CHAKRA_API_KEY"]) &&
+        isSet(env["PHONE_NUMBER_ID"])
+        ? {
+            level: "ok",
+            title:
+              "WHATSAPP_TRANSPORT=chakra — replies go through Chakra to the official WhatsApp API",
+          }
+        : {
+            level: "fail",
+            title:
+              "WHATSAPP_TRANSPORT=chakra without CHAKRA_PLUGIN_ID, CHAKRA_API_KEY and PHONE_NUMBER_ID — replies queue and never send",
+            fix: "Set all three in /opt/nusantara/etc/worker.env (docs/whatsapp-chakra.md).",
+          }
+      : baileys
+        ? isSet(env["WA_GATEWAY_URL"]) && isSet(env["WA_GATEWAY_SECRET"])
+          ? {
+              level: "ok",
+              title:
+                "WHATSAPP_TRANSPORT=baileys — replies go through the WhatsApp gateway",
+              fix: "Check the device is linked: Chatbot → Settings → WhatsApp connection.",
+            }
+          : {
+              level: "fail",
+              title:
+                "WHATSAPP_TRANSPORT=baileys without the gateway's URL and secret — replies queue and never send",
+              fix: "Set WA_GATEWAY_URL and WA_GATEWAY_SECRET in /opt/nusantara/etc/worker.env (docs/whatsapp-baileys.md).",
+            }
+        : isSet(env["WHATSAPP_TOKEN"]) && isSet(env["PHONE_NUMBER_ID"])
+          ? { level: "ok", title: "A WhatsApp send credential is set" }
+          : {
+              level: "fail",
+              title: "No WhatsApp credential — replies queue and never send",
+              fix: "Set WHATSAPP_TOKEN and PHONE_NUMBER_ID in /opt/nusantara/etc/worker.env.",
+            },
   );
 
   const pending = await prisma.outbox.count({ where: { status: "PENDING" } });
@@ -206,6 +373,36 @@ export async function runDoctor(
       level: "warn",
       title: `${failedRows} outbox row(s) have exhausted their retries`,
       fix: 'Read their lastError: select kind, "lastError" from "Outbox" where status = \'FAILED\' order by "createdAt" desc limit 5;',
+    });
+  }
+  // A row claimed (SENDING) and never finished — the claim stamps
+  // "nextAttemptAt", and the worker requeues one older than
+  // OUTBOX_STUCK_MS by itself (2026-10-27). One still here is a worker that
+  // is not running; a PENDING row long overdue is the same, or no credential.
+  const stuck = await prisma.outbox.count({
+    where: {
+      status: "SENDING",
+      nextAttemptAt: { lt: new Date(now.getTime() - OUTBOX_STUCK_MS) },
+    },
+  });
+  if (stuck > 0) {
+    out.push({
+      level: "fail",
+      title: `${stuck} outbox row(s) were claimed and never finished`,
+      fix: "A running worker puts these back by itself within a tick — so the worker is not running. Check local.nusantara.worker.",
+    });
+  }
+  const overdue = await prisma.outbox.count({
+    where: {
+      status: "PENDING",
+      nextAttemptAt: { lt: new Date(now.getTime() - OUTBOX_STUCK_MS) },
+    },
+  });
+  if (overdue > 0) {
+    out.push({
+      level: "warn",
+      title: `${overdue} outbox row(s) have been due for over five minutes and not sent`,
+      fix: "The worker is not running, or it has no WhatsApp credential (see above).",
     });
   }
   if (pending > 20) {
@@ -236,7 +433,12 @@ async function main(): Promise<number> {
   return bad === 0 ? 0 : 1;
 }
 
-if (process.argv[1]?.includes("chatbot-doctor")) {
+// The release bundles this as app/chatbot.mjs (build-release.mjs ENTRIES):
+// without the second test, `ops/run chatbot` exited silently (2026-10-28).
+if (
+  process.argv[1]?.includes("chatbot-doctor") ||
+  process.argv[1]?.endsWith("chatbot.mjs")
+) {
   main()
     .then(async (code) => {
       await disconnect();

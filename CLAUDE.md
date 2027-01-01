@@ -40,7 +40,8 @@ Decisions that outlived those documents:
     it. `/stock/adjustment` redirects here. `?adjust=IN|OUT` opens the batch
     editor, which is how a posted stock opname records a late movement.
   - **Chatbot** (`/chat`) is the inbox and the knowledge base as two tabs.
-    `/chat/knowledge` redirects here.
+    `/chat/knowledge` redirects here. ⚠️ Four tabs since 2026-10-15 — see
+    "Chatbot v2" below.
 - **Price is per variant, not per serial** (owner revision 2026-08-27, which
   reverses the 2026-08-15 decision). `Sku.price` is the only sellable price;
   `Unit.price` and its CHECK are gone. QC no longer asks for a price and shows
@@ -193,6 +194,13 @@ Decisions that outlived those documents:
   and the sticker rather than taken on trust, or a **thermal roll**, where the
   label is the page. `lib/labelPaper.ts` holds it; the setup is per-desk, so it
   lives in `localStorage` beside the scanner's.
+  ⚠️ **2026-10-22: the page is no longer a setting** (owner: *"remove the
+  customization"*). Every print is one **50 × 30 mm** sticker per page
+  (`@page label-sheet { size: 50mm 30mm; margin: 0 }`, a break after each):
+  a 26 mm QR of the stored serial on the left, the product name and the SKU
+  code (`Sku.code`) on the right, each clamped to three lines, and **no serial
+  text**. `lib/labelPaper.ts`, `lib/code128.ts` and the `nusantara.labels`
+  setup are gone; the serial checks before printing are unchanged.
 - **AppleDB import hides, 2026-08-28.** "Not selling" was a mark that dimmed a
   row and left it in a table of thousands. Hidden models leave the list, and a
   switch above it shows them so one can be brought back. `MockDb.appleDbHidden`
@@ -1078,7 +1086,7 @@ Decisions that outlived those documents:
     per-unit box anywhere. `Unit.marketPrice` still exists and still counts.
   - **Inventory is flat** (p4): one line per variant × grade × warehouse,
     unit price and sell price as ranges, *Set price* / *Print barcode*; a line
-    opens a popup of its units with an "i" per unit breaking down the COGS
+    opens a popup of its units (⚠️ nested under the line since 2026-10-02) with an "i" per unit breaking down the COGS
     (`components/CostBreakdown`). **Export stock** (p5) writes .xlsx after
     B2Soft's PERSEDIAAN BARANG, with `lib/xlsxWrite.ts` — no dependency.
   - **S/N Tracking** (p6) lists every serial (filters: category / product /
@@ -1126,9 +1134,9 @@ Decisions that outlived those documents:
     (`SEED.primaryDark`, primary text 5.5:1); the till's total panel and the
     active app tab use `BRAND_DEEP`, and the panel's main button is white.
     `test/theme.test.ts` checks the contrast.
-  - ⚠️ Schema gaps still open: `Location.code` is not in the store (the
-    export names warehouses by name), and a settlement's note lives on the
-    payments because `Settlement` has only `reason`.
+  - ⚠️ Schema gaps still open: ~~`Location.code` is not in the store~~ (it
+    is since 2026-10-08 — see "Four asks"), and a settlement's note lives on
+    the payments because `Settlement` has only `reason`.
 - **Counted products are quantities, in the database too — 2026-09-19.**
   *"For accessories literally don't record any individual measurements like
   code, no need, that should purely be by qty"* — and, asked how far: the
@@ -1984,7 +1992,7 @@ Decisions that outlived those documents:
     STORE after the payment — `totals` is the render before it — and asks;
     it never closes by itself, because an invoice can be settled with a unit
     still waiting for a serial.
-  - **The book closes** (`lib/bookClose.ts`, `AppSetting`
+  - ⚠️ Retired 2026-10-27 — see below. **The book closes** (`lib/bookClose.ts`, `AppSetting`
     `finance.booksClosedAt`, no column) — *"for the transaction, add a close
     book button to close and lock all the transaction."* The parallel is
     `Po.closedAt`: that makes one purchase read-only, this makes a PERIOD of
@@ -2289,7 +2297,8 @@ Decisions that outlived those documents:
     OPEN row per (thread, kind) — a partial unique index — with the bot's
     summary, the unit, the POS price and, for a NEGOTIATION, the customer's
     offer read by CODE (`parseAskPrice`). `refreshOffers` upserts a newer
-    offer while the thread is held. /chat draws open tasks above the messages
+    offer while the thread is held. ⚠️ (UI below REMOVED 2026-10-15 — see
+    "A hand-over is an outline".) /chat draws open tasks above the messages
     and opens each one's dialog once by itself; the negotiation dialog shows
     our price, the cost (`Unit.landed`, "modal") and the offer, and *Send
     offer* records `staffPrice`, closes the task, answers the chat and lifts
@@ -2321,6 +2330,3043 @@ Decisions that outlived those documents:
     and listed in `masters-audit.txt`. No prices (every variant
     Rp 0), no stock, no balances. Warehouse 04 (Gudang Masuk Belum QC) is the
     service bench (`SERVIS`), 02 the shop.
+- **The chatbot, tried out locally — three changes, 2026-10-14.**
+  - **`tools/wa-local/` answers a real WhatsApp chat on a laptop**, through
+    Baileys (WhatsApp Web's protocol — unofficial, so a spare number and LOCAL
+    TESTING ONLY; production is the Cloud API). `up` / `down` run the POS, the
+    real webhook with a secret made up for that laptop, and the real worker
+    loop with its Graph calls answered through `TickDeps.fetchImpl`. On the
+    sandbox database `nusantara_pos_chatbot`; the shop's Meta token is never
+    loaded. ⚠️ Deliberately OUTSIDE the pnpm workspace (its own
+    `pnpm install --ignore-workspace`), so Baileys is in no lockfile CI or a
+    release installs. ⚠️ An allow-list gates both directions: a linked account
+    receives every chat that account receives. ⚠️ Never `pnpm dev` beside it —
+    the ordinary worker loads the real token and drains the same Outbox.
+  - **The knowledge base is a spreadsheet** — *"1 column for questions and 1
+    column for answer"*. /chat → Knowledge has *Download .xlsx* and *Import
+    from a file* (.xlsx or .csv); the pasted `Q:`/`A:` dialog is gone, though
+    `parseQaText` still reads that format for the `knowledge` CLI.
+    `packages/domain/qaSheet.ts` reads rows (column A/B, or wherever a
+    "Question"/"Answer" header row says; a `;`-separated CSV is what Excel
+    writes on an Indonesian machine). **An upload UPDATES an answer the file
+    changed** (owner answer) — the sheet is the source of truth, where a paste
+    only ever added — and the dialog shows new / changed / unchanged, with
+    today's answer under the one replacing it. A question the file leaves out
+    is left alone, and an update never touches the Active switch.
+  - **`/new` starts a tester's chat over** — *"start a new chat and retrieve no
+    context of the user"*. `packages/agent/reset.ts` is the rule,
+    `apps/worker/reset.ts` the write. Three owner answers:
+    **tester numbers only** (`AppSetting` `chatbot.testers`, the *Testers*
+    button beside the switches, owner-only) — a reset has to lift a hand-over
+    hold or the bot stays silent after it, and a customer must not be able to
+    dismiss a colleague's task; from anybody else `/new` is an ordinary
+    message. **The conversation only** — earlier turns, the summary and open
+    tasks are left behind; a customer record the POS holds under that phone is
+    still found. **Nothing is deleted** — the `/new` row is stamped
+    `intent: sistem:reset` and every reader of a thread's past
+    (`resetPointFor`: the draft pass, the summary cursor, *Write it for me*)
+    reads only what was answered after it.
+    ⚠️ It is its own pass AHEAD of the draft pass and outside its candidate
+    query: that query skips a held thread and one with `autoReply` off, which
+    are exactly the threads a reset is for.
+
+- **Chatbot v2, started 2026-10-14** — `docs/chatbot-v2-design.md` is the
+  design and the build order; read it before touching the bot. *"Around 50
+  customers a day, 10–25 at once."* Three agents in code, not n8n — Router
+  (Sonnet 5.5, structured, no prose), Operations (Haiku 4.5, POS REST only)
+  and the Sales Advisor (Sonnet 5.5), who writes every reply. Owner answers:
+  the POS is reached through REST (`/api/agent/v1/*`) with a per-turn token
+  that carries the sender's wa_id — **no route takes a phone**, which is what
+  "a customer can only write to their own data" means; photos stay WhatsApp
+  uploads; 10 s is fine; an appointment is a reservation with a visit time
+  (`Reservation.scheduledFor`); a lead is set by the bot or staff and clears at
+  a sale; one persona per agent; tabs are Chat · Knowledge Base · Evaluation ·
+  Settings, and Settings holds the personas, the simulator, the switches and
+  Testers.
+  - ⚠️ **A Claude Pro/Max (Claude Code) login cannot run the bot.** Anthropic
+    refuses those tokens outside Claude Code and claude.ai. Production needs a
+    Console API key or Console OAuth (`ant auth login`).
+  - **Step 1 is in:** migration
+    `20261014120000_chatbot_v2_threads_profiles_and_evaluation` (additive; owner
+    approved the schema). `WaThreadMemory` gains the lease (agent-owned), the
+    lead in two halves — `leadAt`/`leadScore` the bot's, `leadStaffAt` and
+    `leadClearedAt` staff's — and `readAt`; the column grants keep invariant
+    13 disjoint. `CustomerProfile` gains `budgetMin`/`budgetMax` (backfilled),
+    `ageEstimate`, `occupation` and `CustomerProfileFact` rows.
+    `ReservationProposal(+Item)`, `AgentRun(+Step)`, `AgentEvaluation` and
+    `Persona.agent` (unique) are new. ⚠️ `CustomerProfile.budget` is
+    superseded and kept ONE release for the reader before; drop it after.
+    ⚠️ `prisma migrate diff` wants to drop `Expense_orderId_idx` and
+    `ManualIncome_orderId_idx` (hand-written, never declared) — strip that
+    from any generated migration.
+  - **The app is full width** (owner, 2026-10-14): `LAYOUT.contentMaxWidth`
+    (1600) is gone, so a zoomed-out screen no longer leaves its right third
+    empty. Forms are still capped by `formMaxWidth`.
+  - **Step 2 is in (2026-10-15): threads in parallel.** The draft pass answers
+    up to `WORKER_DRAFT_CONCURRENCY` (8) threads at once, 16 a tick, each under
+    a **lease** (`apps/worker/src/lease.ts`): one INSERT … ON CONFLICT that
+    takes `WaThreadMemory.leaseUntil/leasedBy` only when nobody holds an
+    unexpired one (120 s), released when the turn ends. Two lanes or two worker
+    processes never answer one customer; the commit's compare-and-swap stays as
+    the second guard. `draftPass` without `concurrency` is still sequential —
+    tests that script one model across threads depend on it.
+    `test/lease.test.ts` proves one call per thread under overlap, each reply
+    carrying only its own customer's words, and the claim as both roles.
+    Waits are now 3 s / 6 s / ~11 s / 20 s (`debounce.ts`, was 4/10/18/45).
+    ⚠️ **The worker logs in as `nusantara_agent`, and the roles stay
+    separate** (owner, 2026-10-15). The Mac mini's worker had inherited
+    common.env's `DATABASE_URL` (`nusantara_app`); `docs/worker-agent-role.md`
+    is the step-by-step switch, done on the Mac mini BEFORE the chatbot v2 tag.
+    From that release the worker **refuses to start in prod as any other
+    role** (`apps/worker/src/role.ts`, exit 78). The lease is the agent's
+    alone. `apps/worker/test/agentRole.test.ts` runs every pass as
+    nusantara_agent — no worker test did before, and it found that the agent
+    role could never CREATE a memory row: Prisma sent `autoReply`'s
+    `@default(true)` in every INSERT and the role holds no INSERT on that
+    staff-owned column. It is `@default(dbgenerated("true"))` now (same DB
+    default, no migration); ⚠️ `prisma migrate diff` therefore also emits a
+    no-op `ALTER COLUMN "autoReply" SET DEFAULT true` — strip it like the two
+    index drops.
+    The webhook does NOT refuse a non-numeric `from` (the design's first draft
+    did): WhatsApp usernames may send a sender id that is not a phone number.
+  - **Step 3 is in (2026-10-15): the POS behind `/api/agent/v1`.** The POS
+    tools (stock, serials, photos, catalogue, and the customer's own profile,
+    orders and bookings) run in the API behind a per-turn token the worker
+    signs (`AGENT_API_SECRET`, in api.env AND worker.env, nowhere else); the
+    worker's `converse` sends them there through `agentApiDispatch` when
+    `AGENT_API_URL` + the secret are set, and runs them locally otherwise.
+    `packages/agent/src/agentApi.ts` is the contract (route table, token,
+    client, `argsFromRequest`); `apps/api/src/routes/agent.ts` the route,
+    mounted BEFORE `requireAuth` because its caller holds no staff session.
+    ⚠️ **No route takes a phone** — `/me` is the token's `waId`, and that is
+    what "a customer can only write to their own data" means here. Keep it
+    so: a new route that reads a customer from a path, query or body undoes
+    the whole boundary. A switched-off tool is 403 (`toolsFor`), a lookup
+    that found nothing 404. `search_knowledge`, `store_info`,
+    `lookup_catalog` and the hand-over stay in the worker.
+    ⚠️ The agent client uses the real `fetch`, never the tick's `fetchImpl` —
+    that one is the Graph stub in tools/wa-local.
+
+  - **Steps 4–6 are in (2026-10-15).** ⚠️ v2 is behind `AppSetting
+    chatbot.pipeline` and stays **v1 until the owner switches it** in /chat →
+    Settings; both pipelines write an `AgentRun` per turn.
+    - **The Sales Advisor IS `converse`** — with `model`, `forcedToolUse:
+      false` (Sonnet 5.5 refuses `tool_choice: any`; plain text is read as a
+      reply citing `greeting`, which `checkReply` still holds to),
+      `excludeTools` (no POS tools) and `preloaded` (Operations' facts,
+      photos, bookings). Do not fork the loop: the v1 checks are the v2
+      checks because it is one loop.
+    - **A booking is two steps and the second is code.** Operations has
+      `propose_reservation` (holds nothing, 30 min, `assertSchedule` exported
+      from `packages/db` so it is refused for a hold's reasons);
+      `confirm_reservation` is in `CODE_ONLY_TOOLS`, never in a model's tool
+      list, and `runPipeline` calls it only on the router's `confirm` with a
+      proposal open. `/api/agent/v1` lets it through on the booking switch +
+      `writes`, not on `toolsFor`.
+    - ⚠️ **No model array reaches a query** (`tools.schema.test.ts`): the
+      new list arguments — `remember_customer`'s usage/apps/preferences/about
+      and `propose_reservation`'s serials — are comma-separated strings.
+    - The lead: router score ≥ threshold sets `leadAt` (agent role); staff's
+      `leadStaffAt`/`leadClearedAt` on the profile; a sale writes
+      `leadClearedAt` in the orders adapter. `isLead` is the one reading.
+    - **The /chat screen is four tabs** — Chat · Knowledge Base · Evaluation ·
+      Settings — and this REPLACES the 2026-08-26 "inbox and knowledge base as
+      two tabs". Chat is three columns (`ThreadList`, the conversation with
+      `ReplyRating` 👍/👎, `CustomerProfilePanel`); Settings holds the switches,
+      Testers, the pipeline, the lead threshold, the three agents' personas and
+      the `Simulator` (a dry run: no reserve, no profile, no run row). The old
+      "Fix this", the Context panel, the banners and stacked task cards are
+      gone; an open task is one line under the header (`ActionItems`).
+      ⚠️ Removed with them: the staff **directive** box (the column and the
+      worker's use of it are unchanged — nothing on the screen writes it now)
+      and the "customer since / orders" block.
+    - Server side: `apps/api/src/routes/inboxV2.ts` (read, lead, profile,
+      facts, media) and `chatV2.ts` (evaluations, agents, settings,
+      simulate); `.context/chatbot-v2-api-contract.md` was the contract.
+    - ⏳ **Step 7 (measure) needs a Console API key** —
+      `docs/chatbot-v2-design.md` §10 has the procedure and the SQL.
+  - ⚠️ `apps/web/test/transactionsPage.test.tsx` hard-coded `SI-2026/09-…`
+    codes and broke on 1 October: the demo seed numbers documents by their
+    month, relative to today. It finds seed sales by number now
+    (`seedCode`); write new seed-code assertions that way.
+
+- **Rules first, AI last — 2026-10-15 (later), and this is the DEFAULT bot.**
+  *"If the process can be rule based or automated, do not use AI. Use AI only
+  to do something that the rule base cannot do. But keep the interface."*
+  `AppSetting chatbot.pipeline` is now `rules` | `v1` | `v2`, and **absent
+  means `rules`** (`loadChatbotSettings`). v1 and v2 are unchanged and one
+  click away in /chat → Settings.
+  - `packages/agent/src/rules/`: `understand.ts` reads intent, product query,
+    budget range (incl. "12-15jt"), serial, "yang kedua", name ("atas nama
+    Budi"), visit time ("besok jam 2" → 14:00, a weekday, "20/10"), usage,
+    apps, preferences and occupation — pure, `test/rulesUnderstand.test.ts`.
+    `replies.ts` are templates that print only what a lookup returned (so no
+    `checkReply` is needed). `run.ts` (`runRules`) is the bot: `routeMessage`
+    hand-overs as before → remember profile facts → greeting / thanks /
+    stock list / price / photos / booking proposal / code-confirm / decline
+    by template → a STRONG knowledge-base match sent word for word → the AI
+    fallback (`converse`, v1) only if a credential exists → else a person.
+  - ⚠️ **The worker answers with NO credential in rules mode.** `draftPass`
+    loads the settings before its dormancy check, and only v1/v2 go dormant
+    without a key. The simulator likewise needs one only for v1/v2.
+  - What a reply showed is kept on the answered row (`entities.units`) and
+    read back by `lastShownUnits` — that is what "yang pertama berapa?" and
+    "minta fotonya" resolve against. The trace records the router as model
+    `rules`, the reply as `template` (or the fallback's real model), cost 0.
+  - The Settings agent list shows each seat's `inRules` job while `rules` is
+    selected; the simulator says "No AI used" and sends `lastShown` back.
+  - ⚠️ Tests that exercise the AI agents pin `chatbot.pipeline = v1`
+    (`pinPipelineV1` in four worker test files) — the default moved under them.
+  - ⚠️ **One Claude Code subscription still cannot run the AI fallback** —
+    Anthropic refuses subscription OAuth outside Claude Code. Without a
+    Console key the rules bot runs and the fallback is simply a person.
+
+- **A hand-over is an outline, not a pop-up — 2026-10-15.** *"Do not
+  display [the task dialog], instead just highlight the unanswered chat (add a
+  shadow / outline, not a popup modal)"*, and, asked: remove the dialog AND the
+  one-line task strip. This REVERSES the 2026-09-29 "opens each one's dialog
+  once by itself" and its negotiation form.
+  - `ChatPage` outlines (2px `colorWarning` + a soft glow, no layout shift) a
+    customer bubble waiting on a PERSON: `PERLU_STAF`, or `BARU` while the bot
+    is off for that chat — not a BARU row with the bot on, which the bot
+    answers in seconds. One caption under it: "Needs your reply · {topic}".
+    `data-waiting` marks it for tests. ⚠️ Read the STATUS, not `m.handoff`:
+    the server keeps the note on rows staff have since answered.
+  - **Mark handled** moved into the conversation header, drawn only while a
+    hand-over or an OPEN task exists.
+  - **A staff reply now closes the thread's OPEN `ChatAction`s** in its own
+    transaction (`POST /api/inbox/:phone/reply`) — with Mark done gone they
+    would otherwise never close, and the 🧑 tag reads them.
+  - `ActionItems.tsx` keeps only `ActionKindTag`, `actionKindLabel` and
+    `budgetText` (the profile panel uses them). The offer/done API routes stay,
+    dormant; their web clients went.
+
+- **The bot always asks what the customer needs — 2026-10-15.** *"The goal of
+  the bot is to always ask about what the user wants/needs … if they have not
+  figured out the preferences, usage, they need to always ask."* In the rules
+  bot every reply that is not a hand-over, a booking read-back or a "what does
+  your booking still need" ends with ONE question about the first thing the
+  profile lacks — usage → preferences → budget → apps (`replies.nextQuestion`,
+  appended in `run.ts` `done()`, so no template can forget it) — asked a
+  second way when the bot's previous reply (`lastReply`) already asked it the
+  first way. `profileKnown` now reports `preferences`. Two new intents keep
+  answers to those questions off a colleague's desk: **`tell`** (only about
+  themselves — "buat kuliah desain", saved and thanked) and **`ack`** ("ok
+  kak" with no booking open). ⚠️ A QUESTION that mentions a fact
+  ("garansinya berapa lama?") stays a question (`QUESTION` in understand.ts).
+  The simulator derives what is "known" from the earlier turns of its
+  made-up conversation.
+
+- **Inventory's units are nested again, 2026-10-02.** *"Instead of showing
+  popup in the UI when a row is clicked, use nested column."* A click on a line
+  (or its chevron) opens its units UNDER it, several lines at once; the lines
+  themselves stay flat — one level, never the product → grade → serial tree
+  of 2026-09-08. The nested table dropped Grade and the warehouse (a line IS
+  one grade in one warehouse, so the row above says both) and its Where
+  became Rack, which is what lets it fit a 1440px screen with the nav open
+  together with `.inventory-lines` in global.css stripping antd's padding and
+  40px indent from the expanded row. The per-unit buttons are pinned right.
+  ⚠️ An expanding table keeps its grid on a phone (DataTable), so Inventory
+  is no longer cards there.
+- **A discount nobody has used can be deleted, 2026-10-02** (owner decision,
+  chosen over hiding one or a Delete that only switched it off). The row's
+  *Delete* sits beside *Edit*, behind a Popconfirm; one a sale has redeemed —
+  `used > 0` OR any order carrying its id, because the two can disagree — is
+  drawn disabled and points at the On switch. ⚠️ This is the app's **third
+  hard delete**, and on Postgres the first real one through the store (a
+  draft stock count is cancelled to `BATAL` there). `removeUnusedDiscount` in
+  `adapters/reference.ts` asks the DATABASE, not the browser's copy, and takes
+  the `DiscountSku` rows with it; `Order.discountId` is ON DELETE RESTRICT, so
+  a redemption racing the commit fails the DELETE rather than orphaning a
+  sale. Migration `20261002090000_discount_delete_unused` grants
+  `nusantara_app` DELETE on `Discount` and `DiscountSku` and nothing else. Do
+  not generalise it.
+- **Staging is a second install on the Mac mini, 2026-10-06.** *"Create
+  staging env … staging.pos.macbooknusantara.com."* It is
+  **`staging-pos.macbooknusantara.com`** (owner's choice once told why): the
+  zone's free certificate is `*.macbooknusantara.com`, one level, and a
+  two-level name needs Advanced Certificate Manager. `docs/staging.md` is the
+  runbook.
+  - `/opt/nusantara-stage`, API `:4001`, Caddy `:8081`, launchd
+    `local.nusantara-stage.{api,caddy}`, database `nusantara_pos_stage`, a
+    route on the same tunnel. A push to `main` deploys it; Run workflow on any
+    branch deploys that branch (`stage-release` needs `static`, not `test`).
+  - **Its data is a copy of the shop's** — `nusantara-deploy --stage refresh`,
+    as the cluster's superuser over the socket, which is the one login that
+    may drop and create a database. The workflow's `refresh_staging_data`
+    input runs it BEFORE migrating, because staging's code may be ahead of the
+    shop's schema.
+  - **One Caddyfile, one `ops/`, two installs.** The Caddyfile reads
+    `{$NUSANTARA_HOME|CADDY_PORT|API_PORT|CADDY_ADMIN}` with prod's values as
+    defaults (prod's parse is unchanged), and `ops/run` finds its install from
+    the `releases/` it sits in.
+  - ⚠️ **Staging never runs the worker or the webhook.** The copy carries
+    every customer's number and the shop's unsent Outbox. The installer loads
+    only api and caddy for it, and `ops/run` refuses both unless
+    `APP_ENV=prod`. Do not weaken either.
+  - ⚠️ **Staging refuses to go up without the shop-password gate file** — the
+    shop's own address does not, and on 2026-10-06 answered 200 without one.
+  - The `stage` key is pinned to `nusantara-deploy --stage` (installer 2,
+    `setup-deploy-access --stage`), so the key a branch can reach cannot name
+    the shop. Roles are cluster-wide, though: staging's owner password IS the
+    shop's.
+- **Two stores in one POS, and staging retired — 2026-12-04.** *"This is a
+  major change. So I need this to be just 1 web … when we click the Macbook
+  Nusantara logo in the top left, they can choose the store (drop down), no
+  need different subdomain"*; *"when they login we must automatically map that
+  account to the appropriate store"*. Gading Serpong (`main`, GS) and
+  Pagedangan (`store2`, PGD, no chatbot). The same day's
+  `dashboard.macbooknusantara.com` second install was built, deployed, never
+  published, and removed; so was the two-database build that followed it
+  (`v2026.12.04.2`, Pagedangan on `nusantara_pos_store2`).
+- **One database, two stores — 2026-12-04.** *"Make it just use 1 database
+  but different business unit"*. `docs/stores.md` is the runbook (incl. the
+  cutover), the spec is `docs/superpowers/specs/2026-12-04-one-database-stores-design.md`.
+  - Every store-owned table has `"storeId"` (`main` default, CHECK, never
+    updated); `packages/db/src/storeOwnership.ts` classifies EVERY Prisma model
+    (store / child / master / chatbot / account) — a new model must be added
+    there. The sync engine filters and stamps per collection
+    (`store/scope.ts`) and a commit gate refuses the other store's ids; a row
+    of the other store is "not found".
+  - Accounts: `Staff` is the person, `StaffStore` the role per store
+    (`SUPERADMIN | ADMIN`, Finance and Approve per store). The legacy
+    `Staff.role/canApprove/canViewFinance/homeStore/stores/canManageStores`
+    columns are written in step, never read, until a later release drops them.
+  - Serials, variant/discount/warehouse codes, phones, model identifiers are
+    unique PER STORE; Pagedangan's document numbers carry `-PGD-`.
+  - The chatbot reads Gading Serpong only (`CHATBOT_STORE`).
+  - ⚠️ Nothing reads `STORE2_DATABASE_URL` any more; `nusantara_pos_store2`
+    (renamed `…_retired` at the cutover) is refused as `DATABASE_URL`
+    (`RETIRED_STORE_DATABASES`). Ops repair scripts take `--store store2`;
+    `reset-transactions` refuses once Pagedangan has rows. Installer 6 refuses
+    an install or rollback of a release from before one database once
+    Pagedangan lives in it (`ONE_DATABASE_IN_USE_SQL`, tested by
+    `packages/db/test/rollbackGuard.test.ts`).
+- **Four asks, 2026-10-08.**
+  - **The till's catalogue is one row per variant AND grade** — *"per row is
+    per unit with same grade and same spec, then the grade is on the left
+    next to the unit."* This REVISES 2026-08-27's one-row-per-variant: a row
+    with a New, an A and a C quoted three shelves' prices in one range.
+    `shelfRows` groups on (sku, grade) and a row carries `key` and `grade`
+    (`grades` is gone); the grade sits in a fixed-width slot left of the name
+    (`.pos-shelf-grade`) so the names line up, counted products included. The
+    "last one skips the chooser" rule now applies per grade row, so more taps
+    go straight into the basket. The chooser has a **serial search**
+    (`serialMatchesQuery`, the search-box readings as a substring) focused on
+    open, and Enter takes the unit once it has narrowed to one.
+    ⚠️ It is focused by a `setTimeout` after open, not `autoFocus` (the
+    Modal's focus trap takes the caret to its first button) and not
+    `afterOpenChange` (it waits for an animation frame a background tab never
+    draws).
+  - **A discount applies to all, a category or a product**, asked as two
+    questions: a Segmented, then which one. `Discount.scope` is still the one
+    string the store and `scopeOf` read; `scopeKindOf` reads it back in
+    Postgres's order (category first). The list prints "Category: …" /
+    "Product: …".
+  - **The trade-in's product box is `SkuPicker`** — the shop code
+    (`AIR 13" 2020 I5 8/256`) in the box and the model under it, as Inbound
+    picks one. Tests pick by `sku.code`.
+  - **A warehouse prints its number: "01 · Gudang Utama"** — the shop has
+    used 01–04 for six years. `lib/warehouses.ts` (`warehouseLabel`) is the
+    one place; every screen that named a warehouse goes through it. The
+    number is `Location.code`, which already existed: the store contract
+    gained an optional `code`, the adapter projects and writes it, and
+    Settings → Warehouses edits it (a new one is offered the next free
+    number, a duplicate is refused). The adapter used to fill the column with
+    the id, so the go-live import left `wh-01`…`wh-04`; data-only migration
+    `20261008090000_location_code_is_the_shop_number` takes the number back
+    out of every code that is still that id copy. The importer
+    (`masters.py`, `documents.py`) now writes `code` itself, and the fixture's
+    codes are `01`–`04`. A code equal to the id prints as the name alone.
+- **Financial & Report is per person, 2026-10-16.** *"In the financial data
+  management, only Ersen and Dina is allowed."* `Staff.canViewFinance`
+  (migration `20261016090000_staff_can_view_finance`, owner-approved,
+  default false; the migration switches it on for every active OWNER and for
+  the login `dina`). **Not implied by OWNER** — Dina is staff, and making her
+  an owner would hand her everybody's passwords. Settings → Staff accounts has
+  the switch (audited per change); `staff --finance` is the CLI's.
+  - **The API is the control, not the menu.** The store sends the whole shop
+    to every browser, so `apps/api/src/auth/financeScope.ts` empties
+    `FINANCE_COLLECTIONS` (packages/store: expenses, incomes, settlements,
+    settlementLog, paymentLog) in the snapshot, strips them from every
+    change-feed and commit answer, and refuses (403) an edit, removal or
+    reorder of them. **An insert passes** — the return desk writes a refund
+    `Expense` and the customer drawer a `paymentLog` line for everybody.
+  - Sale payments live on the ORDER and are not withheld: the till and the
+    return desk cannot work without them. Supplier deposits and invoice
+    payments are not either (`/suppliers` and Inbound are not in the section).
+  - The menu leaves the section out (`navSectionsFor`) and every `/finance/*`
+    page answers `FinanceLocked` (`isFinancePath`, App.tsx).
+    `test/financeAccess.test.tsx` fails if a new finance leaf escapes it.
+- **A fresh start keeps the master data, 2026-10-16.** *"Empty the inbound &
+  its unit serial history, transaction, stock opname, service, discount,
+  pending payment, receivable, payable, income & expense so only the master
+  data is in."* `deploy/macmini/ops/reset-transactions` (`--dry-run` first)
+  TRUNCATEs every transaction table — units and their ledger and counted
+  stock included, plus reservations, returns, customers' B2Soft debts and the
+  opening cash/bank — and keeps products, suppliers, customers, staff,
+  settings, the audit log and all chatbot data. ⚠️ A one-off owner decision,
+  not a tool and not a precedent for the never-delete rule. It backs up first,
+  asks for the database's name, runs as one transaction, and uses no CASCADE —
+  a table it forgot that still points at one it empties makes PostgreSQL
+  refuse the lot. `ChatAction.unitId` is the one kept reference into it: the
+  script nulls it and lifts/restores that constraint, since TRUNCATE refuses a
+  referenced table whatever the values. Rehearsed on a seeded throwaway
+  database: FK restored byte-identical, no schema drift, the store loads and
+  commits after it, and every open till reloads (StoreChange restarts at 1).
+- **The faktur is B2Soft's, 2026-10-21.** *"Make the bill exactly like this
+  structure, with no extra text … other info could be misleading."*
+  `components/Invoice.tsx` is laid out after B2Soft's FAKTUR PENJUALAN: title
+  and shop / date and *Kepada Yth.*; No Faktur · Salesman · Tgl · JTp; No ·
+  Perincian · Qty · Harga · Diskon · Jumlah; print stamp, Ref, Keterangan
+  beside Total · Diskon · Ongkos · PPN · Lain · Netto; four signatures.
+  Figures print as `5,700,000.00`, the template's own format.
+  - **Gone**: the warranty and "sold as described" paragraphs, channel,
+    payment-method and salesperson lines, the pending / balance-due warnings,
+    and every unit's QC description. Do not add prose back to the paper.
+  - **The address and phone are constants** (`SHOP_ADDRESS`, `SHOP_PHONE`),
+    given by the owner; Settings' address and contact still hold seeded demo
+    text and no longer reach the faktur. The tagline (the opening hours) and
+    the name still come from Settings.
+  - Harga is the LIST price and Diskon the bargain off it, so Jumlah is what
+    was charged; Ongkos is a fee whose label reads as delivery, Lain the rest;
+    PPN is always 0. The serial stays beside the product — the template has
+    none, but a warranty claim is checked against it. *Cetak* and *Hal* are
+    not printed: nothing counts prints, and the browser cannot number pages.
+- **Set price regrades too, 2026-10-21.** *"Make them able to change the
+  grade in bulk together when they change the price."* Inventory's Set price
+  dialog (`PriceEditorModal`) has a Grade select per unit with its own Fill
+  down; Save writes price and grade in one mutation and one `DICATAT` per
+  unit naming what moved ("Grade A → C"). A regraded unit moves to that
+  grade's line, since a line is one grade. A grade-only edit leaves the price
+  — and a hand-typed marketplace price — untouched.
+- **One agent, and the bot decides the lead — 2026-10-21.** *"Keep it a
+  single agent on the chatbot and the user cannot choose / determine the
+  lead."*
+  - **No pipeline setting.** `chatbotSettings(hasCredential)` (packages/agent
+    v2context.ts) replaces `loadChatbotSettings`: the single AI agent (`v1`)
+    answers whenever there is an Anthropic credential, the rules without one —
+    a missing key degrades the bot instead of silencing it, so the worker is
+    never `dormant`. A stored `chatbot.pipeline` is ignored; `PUT
+    /api/chat/settings` is gone and GET is read-only. The three-agent pipeline
+    (`pipeline.ts`) is dormant, tested in packages/agent; its worker tests went.
+  - **The agent's voice is the Advisor seat's persona** — the one card left in
+    Settings → Agent. The worker used the active `Persona` for v1 and ignored
+    an edited Advisor; it reads `personaFor("ADVISOR", …)` now.
+  - **The lead is the bot's.** The staff switch on the profile, `PUT
+    /api/inbox/:phone/lead`, `setLead` and the lead threshold box are gone; the
+    threshold is `DEFAULT_LEAD_THRESHOLD` (60). `isLead` reads `leadAt` alone,
+    so a `leadStaffAt` left by an earlier build no longer counts. A single-agent
+    turn is scored by code — `leadScoreOf(understand(text))`, no model call —
+    and written with the reply, as the rules and v2 always were. A sale still
+    clears it. The 👎 dialog lost its "which agent" picker.
+- **A supplier or customer nobody's paperwork names can be deleted,
+  2026-10-21** (*"hard delete it as long as there are no transaction
+  linked"*). A bin on the /suppliers and /customers rows; disabled with a
+  reason once something names the party (`lib/partyLinks.ts`).
+  `removeUnusedSupplier` / `removeUnusedCustomer` in `adapters/reference.ts`
+  re-check against the DATABASE — a customer with a chat thread counts as
+  linked too — and migration `20261021120000` grants `nusantara_app` DELETE
+  on `Supplier`, `Customer`, `CustomerAddress` only. The fourth hard delete;
+  do not generalise it.
+- **A product is described, not named — 2026-10-21.** *"The current product
+  making flow is very confusing."* The catalogue held one MacBook Air as
+  `MacBook Air 13" 2020`, `AIR 13" 2020` and `AIR 13" 2020 I5`: Add product
+  took a free-typed short name and had no processor field, so `i5` went into
+  the name and became a product.
+  - **Product names are in full** (owner decision): `MacBook Air 13" 2020`,
+    `MacBook Air 13" M2`. **SKU codes stay short** (`AIR 13" 2020 I5 8/256`,
+    `lib/skuCode.ts`). `lib/modelName.ts` reads any name to its identity —
+    line, size, year or (Apple silicon) chip, plus extras like `TB` — and
+    an **Intel processor is a variant, never part of the product**.
+  - **Add product** (`lib/newProduct.ts`) asks category (line for iPads),
+    size, year, Apple chip OR Intel processor options, RAM, SSD, and builds
+    the name. A category with no line (accessories) keeps a name box and one
+    variant. **The same product already there gets the missing variants**,
+    and is renamed to the full name; the dialog says which before Save.
+  - **Delete product** (row bin) archives the product and its variants, and
+    only while nothing has ever been recorded against them — units, counted
+    moves, invoice or sale lines, trade-ins (`productInUse`,
+    `variantInUse`). "Stock is 0" is not enough: an archived variant is not
+    projected, so a past receipt naming it would name nothing. The server
+    checks the same in the skus adapter; the model archive waits in
+    `ctx.later` because models are written before skus.
+  - *Use full product names (n)* renames what is safe to rename; a name with
+    a processor in it, or a product that has a duplicate, is left for a person.
+  - `ops/fix-skus` (2026-10-21) archives same-product duplicate VARIANTS.
+- **Sell prices from a price list, 2026-10-21.** Inventory → *Import sell
+  prices* reads the shop's own *Export stock* sheet with a price column
+  ("Harga IG"), matches each row by the text the export wrote (`Sku.name` +
+  variant label) in the same warehouse, against the LIVE store, and previews
+  (`lib/priceImport.ts`). Only units past QC (`TERSEDIA`, `DIRESERVASI`,
+  `SERVIS`) get `Unit.price`, with a `DICATAT` naming the file; **a unit in QC
+  is never repriced** — its price is its inbound invoice's. `Sku.price`,
+  costs, invoices and the ledger are untouched (`priceImportPage.test.tsx`).
+- **Photos**: a row's photos are a thumbnail stack (`PhotoStackButton` —
+  first photo, second behind it, never more than two). S/N history takes new
+  photos for a unit the shop still holds; a sold unit's were purged by design.
+- **Opening balance on Income & Expense, 2026-10-21** (`OpeningBalanceModal`):
+  bank, cash and an "as of" day, into `AppSettings.openingCash/openingBank/
+  openingBalanceAt`. The running balance starts there and counts only money
+  settled ON or AFTER that day — the figure already holds what came before.
+- **The catalogue is facts, not names — 2026-10-21** (owner approved the plan
+  and its schema). Migration `20261021150000_catalogue_product_identity`,
+  ADDITIVE ONLY, nothing backfilled:
+  - `CatalogModel.family/chip/extra/productKey`, `Sku.mergedIntoId/variantKey`,
+    `ModelIdentifier` (AppleDB links), `ModelNotDuplicate` (pairs a person
+    said differ). Partial unique indexes on LIVE non-null keys.
+  - **Keys refuse a NEW duplicate and never an edit of an old one.**
+    `freeProductKey` / `freeVariantKey` (adapters/catalogue.ts): creating a
+    product or variant another live row already IS is refused; an existing
+    duplicate saves keyless. Import mode lets one through keyless. The
+    identity rules are `packages/domain/catalogIdentity.ts` — one copy for
+    browser and server.
+  - **Merge** (`lib/catalogMerge.ts`, Master Product → *Review duplicates*):
+    a variant the kept product lacks MOVES (same id — its units, invoice
+    lines and receipts follow); one it has JOINS: held units move with a
+    `DICATAT`, counted stock by a KOREKSI pair, and the variant is KEPT,
+    archived and `mergedIntoId`, because receipts name it. Never used →
+    removed. One variant that cannot be placed stops the whole merge.
+    "These are different" is remembered.
+  - ⚠️ **A merged variant is still in `db.skus`** (projected for history).
+    Every picker or list of variants filters with `isLiveSku`; a lookup by id
+    must not. New code listing variants must do the same.
+  - **AppleDB links instead of copying** (`matchAppleDb`): already linked →
+    skipped; the same product here (by facts or name, AppleDB's own wording
+    ignored) → identifier linked, missing RAM × SSD added; two candidates →
+    "Possible match", left for a person; else a new product named in full.
+  - Inbound creates no products (Master Product is the only door), so the
+    matcher and the server refusal cover it. ⚠️ The B2Soft importer runs in
+    import mode and is NOT matched — a re-import can still add a keyless
+    duplicate, which *Review duplicates* will then list.
+- **The bot runs on Haiku 5.5 and remembers more, 2026-10-22** (owner
+  decisions). Two halves: the model, and what the single agent can see.
+  - **`claude-haiku-5-5`** for the replies (`AGENT_MODEL`) and the summary
+    (`SUMMARY_MODEL`), overridable WITHOUT a release by `CHATBOT_MODEL` /
+    `CHATBOT_SUMMARY_MODEL` (worker.env; api.env takes `CHATBOT_MODEL` for
+    Draft and the simulator) — env only, no Settings switch. `costMicros`
+    prices it at $0.10 / $0.50 per MTok (cache reads 0.1×, writes 1.25×), and
+    at $0.50 / $2.50 for a prompt over 100K tokens.
+  - **`tool_choice: any` is kept** (Haiku 5.5 accepts it; a forced call skips
+    thinking). "Every turn ends in reply or handoff_to_staff" stays a
+    guarantee of the API rather than of the prompt, and the facts come from
+    the sources and `checkReply`, not from reasoning. Every call sends
+    `output_config.effort: "low"` and no `temperature` (a non-default one is a
+    400); `MAX_TOKENS` is 4,096 because thinking counts toward it; content is
+    read by `type` and the assistant turn goes back with its thinking blocks
+    unmodified; a `refusal` is a hand-over. ⚠️ No prefill, no `budget_tokens`
+    — both are 400s on this model.
+  - ⚠️ **The same text is ~30% more tokens** on Haiku 5.5's tokenizer. An
+    `AgentRun` token count after the switch is not comparable with one
+    before it; compare `costMicros`.
+  - **A burst is one turn** (`packages/agent/turns.ts`). A reply lands on one
+    row, so the history and the summariser used to read only the last line
+    of "halo / mau tanya / Air M2 ada?". Lines are tied to their reply by
+    `answeredAt` — every claim writes one instant onto all the rows it
+    answers — and walked in `(ts, id)` order within it. `recentTurns` (the
+    8-turn window) and the summary pass both read whole turns now.
+  - **The single agent reads the profile** (`profileLine`) and any open
+    booking proposal; only v2 did. Both ride in the prompt's VOLATILE half,
+    never the cached one.
+  - **The summary keeps what it knew**: 1,500 characters (was 700), and the
+    summariser is told to keep the name, budget, units quoted with their
+    prices, promises and bookings from the previous note and to drop small
+    talk, instead of rewriting from the last dozen turns.
+  - **Recall: `ChatMemoryChunk`** (migration `20261022120000`, owner-approved,
+    additive): one row per answered turn — `from` (the thread key; the
+    brief's `waId`), `fromMessageId` / `toMessageId` (FKs to `WaMessage`,
+    RESTRICT: the chunk is a copy of their words, so a purge must take it
+    too), `text`, and `embedding` BYTEA / `model` / `dims` / `embeddedAt`,
+    all four or none (CHECK). Written by `memoryPass` (apps/worker), after
+    the summary pass, never inside a transaction. At draft time, ONCE the
+    8-turn window is full, the 3 older turns closest to the customer's
+    message — after the thread's `/new` (`resetPointFor`) — go into the
+    volatile prompt as "Earlier with this customer (may be outdated)", dated.
+  - **Embeddings are Voyage AI through MongoDB Atlas** (`voyage-4-lite`, 512
+    dimensions, `int8`, `POST ai.mongodb.com/v1/embeddings`, plain `fetch`).
+    **BYTEA and cosine in JS, not pgvector**: pgvector is not on the Mac mini,
+    `CREATE EXTENSION` needs a superuser, and recall only ever scores ONE
+    customer's own chunks — dozens of rows. The query embedding has a 1.5 s
+    deadline; no key, an error or a timeout falls back to BM25 (retrieval.ts)
+    over the same chunks, so Voyage can delay a reply by the deadline at most
+    and never stop one. The knowledge base itself stays on BM25.
+  - ⚠️ **`VOYAGE_API_KEY` lives in worker.env and nowhere else** — never
+    api.env, a doc, a log or a test. `VoyageError` carries the HTTP status,
+    never the request. Unset, chunks stay text and recall is by keywords.
+  - ⚠️ Grants: `nusantara_agent` has SELECT, INSERT and UPDATE on the four
+    embedding columns only — it cannot rewrite a chunk's words or delete one;
+    `nusantara_app` has nothing (the API never reads the table). The deploy's
+    `t|f|t|f|t` query is untouched. `apps/worker/test/memory.test.ts` runs the
+    pass and recall AS nusantara_agent.
+  - ⚠️ **A test that deletes `WaMessage` rows must delete `ChatMemoryChunk`
+    first** (RESTRICT). Every existing cleanup does; `truncateAll` CASCADEs.
+  - ⚠️ `RECALL_MIN_SIMILARITY` (0.5) is a starting point, not a measurement —
+    no Voyage call was made building this. Tune it on real threads.
+  - `/new` is unchanged: it forgets the conversation (recall included, via
+    the reset point) and leaves the profile and the POS customer alone.
+  - **A Console login runs the bot** (owner, 2026-10-22): `ant auth login`,
+    run once as `_nusantara` with `HOME=/opt/nusantara/var`, leaves a profile
+    the SDK refreshes by itself; `antProfileOf` (packages/agent anthropic.ts)
+    finds it from the PASSED env and the client is built with `{ profile }`.
+    A key or token in the env still wins. `CHANGE_ME` (the env templates'
+    placeholder) is no credential — it used to count as one, so a worker.env
+    copied from the example sent every turn to a 401 and a hand-over.
+    ⚠️ **The owner runs it on an OAuth token** (`ANTHROPIC_AUTH_TOKEN` from
+    `claude setup-token`, 2026-10-22), and that token is a 429 on
+    `claude-haiku-5-5` while `claude-haiku-4-5` answers. So an OAuth token
+    defaults both models to `OAUTH_MODEL` (Haiku 4.5) unless `CHATBOT_MODEL`
+    says otherwise, and `effortConfig` sends `effort` only to a model that
+    takes it — Haiku 4.5 answers it with a 400.
+
+- **WhatsApp through a linked device, 2026-10-22** (owner decision): the
+  chatbot runs on WhatsApp via **Baileys** in production, linked by scanning a
+  QR inside the POS. This REVERSES the 2026-10-14 "Baileys is local testing
+  only; production is the Cloud API" — for the transport, not for
+  `tools/wa-local`, which stays a laptop tool outside the workspace.
+  `docs/whatsapp-baileys.md` is the runbook.
+  - **`apps/wa-gateway`** is one Baileys socket on `127.0.0.1:3002` behind a
+    shared secret (`x-wa-gateway-secret`): `GET /status`, `POST /link`,
+    `POST /logout`, and `POST /graph/{v}/{id}/messages|media` answering in
+    Graph's shapes. Inbound 1:1 messages (never groups, status, channels or
+    the number's own) are re-shaped into Meta's delivery and POSTed to the
+    REAL webhook, signed with its `APP_SECRET`. Only `baileysSocket.ts`
+    imports Baileys; the rules are in `session.ts` / `delivery.ts`, tested
+    with a fake socket and the real Graph client.
+  - **The worker is not forked.** `WHATSAPP_TRANSPORT=baileys` (+
+    `WA_GATEWAY_URL`, `WA_GATEWAY_SECRET`) hands the send pass
+    `gatewayFetch` (`@nusantara/whatsapp`) through the existing `fetchImpl`
+    seam: same request, origin moved, bearer token dropped, secret added. No
+    `WHATSAPP_TOKEN` is read in that mode. Unset or anything else is the
+    Cloud API, unchanged. Baileys mode half-configured is DORMANT, never a
+    fall-back to Meta.
+  - **ONE session.** Link is refused (409) while a session is connected or
+    connecting, rationed to **3 attempts an hour** (429, reported on the
+    card), and a session opened elsewhere (440) is left DISCONNECTED rather
+    than fought over. The POS card (Chatbot → Settings, **owner-only**) shows
+    a permanent warning: unofficial, can be banned, do not link/unlink
+    repeatedly, prefer a dedicated number, keep the phone online (~14 days).
+    `/api/whatsapp/connection` audits a link request as CREATE and an unlink
+    as DELETE (entity `WhatsApp`), after the gateway answered — no network
+    inside a transaction.
+  - ⚠️ **The QR is never logged**, anywhere. For its minute it IS the number.
+  - ⚠️ **SIGTERM does not unlink.** A deploy restarts the gateway; the session
+    is in `WA_GATEWAY_STATE_DIR` (`/opt/nusantara/var/wa-gateway`), outside
+    the release. Unlinking is the owner's Disconnect button or the phone.
+  - ⚠️ **Prod only**, twice: the gateway refuses `APP_ENV` other than `prod`
+    unless `WA_GATEWAY_ALLOW_NONPROD=1`, and `ops/run wa-gateway` refuses
+    before starting it. Staging must never run it — it would be a second
+    device on the shop's number.
+  - ⚠️ **An inbound photo's bytes are not downloaded.** It arrives as
+    `type: "image"` with its caption, exactly as from Meta, and the webhook
+    stores type and text only — no table holds customer media, and a
+    customer's photo is a hand-over anyway. Baileys' optional sharp/jimp are
+    left out of the release (`BAILEYS_OPTIONAL`), so a sent photo carries no
+    thumbnail.
+  - ⚠️ **Installer 3.** `nusantara-deploy` restarts, reloads and
+    health-checks `local.nusantara.wa-gateway`; a release cannot replace the
+    installed copy, so the owner must re-run `setup-deploy-access` on the Mac
+    mini once. The gateway, like the worker and webhook, is LOADED by hand
+    the first time (`docs/whatsapp-baileys.md` step 7).
+- **The activity log can be cleared, 2026-10-22** (*"a button to clear all
+  the activity history"*). Settings → Activity has an owner-only *Clear all
+  activity* behind a two-layer confirm — the dialog, then typing the word
+  shown (`CLEAR` / `HAPUS`), the draft-opname pattern. `DELETE
+  /api/kontrol/audit` (`requireOwner`) empties the table and writes ONE fresh
+  `AuditLog` row — entity `AuditLog`, action `DELETE`, who, when and
+  `{"rows": n}` — in the same transaction, so a cleared log always says who
+  cleared it. ⚠️ `AuditLog` stays append-only: no table-level DELETE, UPDATE
+  or TRUNCATE is granted; the one door is `audit_log_clear()`, a SECURITY
+  DEFINER function (migration `20261022150000_audit_log_clear`, the
+  `unit_event_drop_last` pattern) that takes EVERY row or none — there is no
+  form of it that removes single lines. Only `nusantara_app` may execute it.
+  Do not generalise it.
+- **Mistakes are corrected, not appended around — 2026-10-22.** *"The
+  transaction history should be editable … Do not implement append only. This
+  is an environment where they input amount / product / channel wrongly. So
+  all things should be recoverable and a mistake should not cost lots of
+  additional steps."* Four changes, owner-asked.
+  - **Edit transaction takes accessories and prices** (the owner's bug: a
+    MagSafe could not be added). A counted product is a line — product, qty,
+    price per piece — and a unit's price is a box on its line; the sale's
+    total is re-derived from the lines on save. More pieces is a `TERJUAL`
+    from the shelf, fewer (or the line gone) a `KOREKSI` putting them back at
+    the cost they went out at; a positive KOREKSI naming an order line takes
+    its cost off `OrderItem.cogs`/`Order.cogs` (adapters/stock.ts, and
+    `lineCost`). On Postgres a line taken off is CLOSED with `returnReason =
+    "Dikoreksi"` (`CORRECTED` in documents.ts) and projected nowhere; a unit
+    taken off has its `soldOrderItemId` cleared and its cost leaves the sale.
+    ⚠️ Filter with `NOT_CORRECTED` (an OR with null), never `NOT: {
+    returnReason }` — SQL's NOT drops every null-reason line with it.
+  - **A sale can be deleted** (Transaction History, a bin per row) — *"gone
+    completely"* (owner answer). `lib/saleDeletion.ts` is the rule: refused
+    in a closed month, after a return, with a trade-in, when a unit moved on,
+    with a marketplace payout or an Income & Expense line naming it. Units go
+    back to what their previous row says, counted pieces back by a KOREKSI,
+    a redeemed discount is freed. On Postgres it is `cancelSale`: `BATAL`
+    (projected nowhere), payments voided, lines closed — a deleted invoice's
+    footing. Checked server-side too, book close included.
+  - ⚠️ Retired 2026-10-27 — see below. **The book closes a MONTH at a time** (`endOfMonth`, a month picker) —
+    *"close transaction monthly so before that all the transaction can be
+    deleted"*. What is open can be edited and deleted; what is closed neither.
+  - **A unit's history row can be deleted** from S/N history's ⋯ menu — *"some
+    of the history is irrelevant"*. Any row (`removeEvent`), never the last
+    one standing, never the sold row of a sale that still carries the unit
+    (`historyRowBlock`) — that goes by deleting the transaction. The newest
+    row going restores the row before it; a middle row leaves the unit as it
+    is. The database's door is `unit_event_drop(text[])` (migration
+    `20261022140000`, SECURITY DEFINER, refuses only to empty a unit;
+    `unit_event_drop_last` kept for the release before). ⚠️ New rows number
+    from the highest `seq` + 1, not the count — a gap is normal now.
+  - Inbound's Purchase card shows **Total units purchased** (every line's
+    qty).
+- **One page for a sale's money — 2026-10-22, later.** *"Combine the
+  transaction history and the pending payment … it should just be transaction
+  history + upload the shopee balance"*, *"below the payment method Shopee, we
+  should be able to add deduction immediately"*, and four owner answers.
+  - **Pending Payment is gone.** Its nav leaf is removed and
+    `/finance/receivables` redirects to Transaction History; a sale waiting
+    on a payout is that list's *With a marketplace* payment status. The Shopee
+    upload is a button on Transaction History. `ReceivablesPage` and
+    `SettleModal` are deleted; their writer is `lib/payouts.ts`
+    (`recordPayouts` for the upload, `upsertSettlement` for one payment,
+    `netOfOrder` re-deriving `grossTotal`/`netReceived`).
+  - **Edit transaction holds the payout — in the payment grid itself**
+    (revised the same evening: *"add directly deduction on the rightmost … a
+    '−' button … a nested row below the Shopee row"*). `PaymentsPanel` takes
+    `deductions` / `onDeductionsChange` (Edit transaction only): a "−" on a
+    marketplace row nests a name + amount row under it, with "amount − kept =
+    received". The row's own Status IS the payout landing — Pending → Settled
+    dates it now. The reference sits BESIDE the method on one line. Deductions may be typed while it is still pending, so a
+    `Settlement` can now exist beside a PENDING payment; nothing reads a
+    settlement as "landed" any more. A payout no longer stops a sale from
+    being deleted.
+  - **The reference ID follows the channel** (owner answer: Shopee, Tokopedia
+    or TikTok). A marketplace payment keeps its own under its method; the
+    sale-level box is drawn only for a marketplace channel with no
+    marketplace payment (TikTok, or Shopee taken in cash); any other sale
+    keeps no reference — Shopee → Instagram + transfer strips it.
+  - **Additional charges are rows** in the dialog (`Order.fees`; `extra` and
+    `extraNote` re-derived), and the total follows.
+  - ⚠️ Retired 2026-10-27 — see below. **A closed month locks only what is finished** — *"close book to all the
+    payment that already settled (need to get X, received X, no pending),
+    and we can still add received amount even if it is closed"*.
+    `isSaleLocked` (bookClose.ts): inside the closed month AND fully settled,
+    nothing pending, nothing owed. Every door asks it — Transaction History,
+    Edit transaction, `PaymentsModal`, `DebtPaymentModal`, sale deletion,
+    return undo — and `cancelSale` on Postgres reads `Order.status = LUNAS`
+    the same way.
+- **Cash ↔ bank, and the two balances, 2026-10-22.** *"Take 2mil in bank to
+  cash, use the cash, and return the money again."* The adjustment dialog's
+  third type is **Cash ↔ bank**: *Pencairan Dana Bank* (bank → cash) or
+  *Setor Tunai ke Bank* (cash → bank), written as an `Expense` (kind
+  `TRANSFER`, from one pot) plus a `ManualIncome` (reason `TRANSFER`, into the
+  other) in one save — no schema change, each pot moves and the total does
+  not. Income & Expense shows a **Cash** and a **Bank** card (`balancesOf`,
+  from the opening balance on), following the Cash basis / Accrual switch —
+  accrual adds a pending payout to the bank — and both read **Rp ••••••**
+  until the eye is pressed (per visit, never remembered).
+- **Income & Expense's top row is the latest balance, and an adjustment can
+  be deleted — 2026-10-24.** Owner report: Transaction History said Rp
+  21.722.500 came in, two expenses (Rp 60.200 + Rp 40.100) were typed, and the
+  top row's Latest balance still read Rp 21.722.500 — so the shop counted
+  Rp 100.300 missing. The figures were right; the ORDER was not. A typed
+  adjustment carried a date and no time (it sat at noon UTC), so a day's
+  typed rows tied, and a stable newest-first sort kept them oldest on top.
+  - **Every row shows its hour and minute.** A typed row sits on the day
+    somebody picked at the clock time they typed it (`typedAt`, from
+    `createdAt`); noon only when there is no `createdAt`.
+  - `chronological` (CashflowPage) is a TOTAL order — instant, then when the
+    row was typed (`createdAt`), then key — and the Date column sorts on each
+    row's position in it (`ProColumn.dateValue` keeps the date filter on the
+    date). The running balance walks the same order backwards, so the view and
+    the walk cannot disagree again.
+  - `createdAt` is in the store contract for `expenses` and `incomes` now
+    (optional; the column always existed). The till stamps it and the server
+    keeps it — it orders a day's typed rows and nothing else.
+  - **Delete** is a bin on a typed row (`lib/adjustmentDeletion.ts`), behind a
+    confirm. A cash ↔ bank move goes as BOTH halves (matched by day, amount
+    and note — nothing links them). Refused inside a closed book, in the
+    browser and in the adapter. Migration `20261024090000_adjustment_delete`
+    grants `nusantara_app` DELETE on `Expense` and `ManualIncome` only —
+    nothing points at either table. The fifth hard delete; do not generalise
+    it.
+- **Edit transaction is ONE Items table, 2026-10-22** — *"item name first,
+  then serial or qty"*. Item (every live variant) · Serial / Qty · Price ·
+  remove, and one *Add an item*. The product picked decides the row: a
+  tracked one asks its serial, a counted one (`skuTracksSerial` false) a
+  quantity with a price per piece. ⚠️ A unit row with a product and no serial
+  is REFUSED on save ("Type the serial of …"); it used to be dropped without a
+  word, which is how an added MagSafe vanished in the owner's report.
+- **What was sent can be seen, edited and unsent — 2026-10-23.** *"Display
+  the photo that we sent as well. Can we edit or unsend from the web? I would
+  want to do that in case the AI is wrong."* Owner answers: add the columns;
+  ANY signed-in staff may do it, each action audit-logged with who.
+  - **`Outbox.providerMessageId`, `.retractedAt`, `.editedAt`** (migration
+    `20261023090000_outbox_sent_message_edit_unsend`, additive). The worker
+    keeps the id WhatsApp returned when it marks a row SENT (`markOutboxSent`
+    used to log it and throw it away), text and photo alike. No GRANT: both
+    writer roles already held table-level UPDATE on `Outbox`, and the
+    migration's DO block refuses if that is not so, or if either can DELETE.
+    The deploy's `t|f|t|f|t` reads no `Outbox` privilege and is unchanged.
+  - **`GET /api/inbox/:phone` carries `sent`** — the thread's newest 100
+    WA_REPLY / WA_IMAGE rows by `payload.to`, with `canEdit` / `canUnsend`
+    decided server-side (`routes/inboxSent.ts`). A reply bubble names its row
+    by `reply.outboxId`: the newest WA_REPLY whose `inReplyTo` is that message
+    and whose body is exactly its `replyText` (an edit rewrites both, so the
+    pair still matches). Every sent item no reply claims — a photo, the
+    "Berikut foto…" line, a bot reply a later staff reply overwrote on the
+    same row — is drawn as its own bubble at its time. A reply with no row
+    has no menu.
+  - **The limits are WhatsApp's**: unsend within 48 h of `sentAt`, edit a
+    TEXT within 15 min. Also refused: another phone's row (404), not SENT, no
+    id (sent before this release — and a `wamid.` Cloud API id or the
+    gateway's `wa-gateway-…` stand-in counts as none), already unsent, and
+    **any transport but Baileys** (409; the API reads that as
+    `config.waGateway` being set). Order: validate → `POST /messages/revoke`
+    or `/messages/edit` on the gateway (`gatewayClient.ts`, shared with
+    `/api/whatsapp/connection`) → ONE transaction stamping the row (an edit
+    also rewrites `payload.body`, and `WaMessage.replyText` only while it
+    still holds the old text) and an `AuditLog` row, entity `Outbox`, DELETE
+    or UPDATE with before/after.
+  - **The gateway addresses the chat the send went to** (`jidFor`: the LID a
+    customer wrote from, else `<n>@s.whatsapp.net`) — a delete aimed at the
+    other chat finds nothing.
+  - `/chat` draws a sent photo from `GET /api/inbox/:phone/sent/:id/photo`
+    (click for larger; "Photo no longer stored" on a 404 — a sold unit's
+    photos are purged by design), "Unsent" in place of an unsent item,
+    "Edited" beside an edited one, and a ⋯ (`SentItems.tsx`) with Edit and
+    Unsend (behind a confirm) only while the server says each is possible.
+  - ⚠️ An unsent row keeps `replyText` and its outbox row — nothing is
+    deleted, and *Write it for me* leaves unsent lines out of the turns.
+- **Service, supplier refunds, unpaid returns and the QC finder — 2026-10-26.**
+  Spec `docs/superpowers/specs/2026-10-26-service-returns-qc-design.md`, owner-
+  approved; migration `20261026090000_service_charges_and_supplier_refunds`.
+  - **Nothing finds "the bench" by `Location.kind` any more** — in the shop, 04
+    is *Gudang Masuk Belum QC*, and *Back in stock* defaulting to it while
+    excluding it is what drew a raw `wh-04`. `components/SendToServiceModal`
+    is the ONE dialog (QC row, an accepted row's ⋯, Inventory's unit ⋯): *Where
+    is it serviced?* (its own warehouse by default), courier fee only when it
+    travels, and per charge **Paid with** Bank / Other bank / Cash / Not paid
+    yet. QC and TERSEDIA only. Stock out is write-offs only, and its counted
+    picker lists variants with stock.
+  - **A paid charge is an `Expense` of kind `UNIT`** ("Unit expense",
+    `Expense.serviceFeeId`, unique; `automatic`, so Add adjustment never offers
+    it). It is already in `costOfUnit`, so P&L keeps it out of
+    `OPERATING_KINDS`. ⚠️ The CHARGE owns its expense ON THE SERVER: removing a
+    fee or its visit deletes it, an amount edit moves it — an account without
+    finance access is sent no expenses. `fees[].paid` is DERIVED (no column).
+  - **A charge, or a whole visit (dialog + serial typed back), can be
+    deleted** with the history rows it wrote (`lib/serviceActions.ts`, matched
+    by shared instants — `appendEvent` takes `at`). Refused once the unit
+    moved on, and in a closed book judged by the Jakarta day. ⚠️ The sixth
+    sanctioned hard delete: `nusantara_app` holds DELETE on
+    `ServiceVisit`/`ServiceFee` only. Do not generalise it.
+  - **A supplier return carries its money** (`components/SupplierReturnModal`,
+    `lib/supplierReturn.ts`, rule C — owner answer). The credit (`Unit.buy`,
+    editable, + the service charges on a button) first comes off what the
+    invoice's GOODS still owe, as a `RETUR_SUPPLIER` PoPayment (`inBalance:
+    false`, `returnId`; no pot by name, in no picker, not on Income & Expense);
+    the rest is a REFUND `ManualIncome` naming the return, or *Awaiting refund*
+    until **Mark received**. Undo removes the credit and KEEPS a received
+    refund. `returns[].refundReceived` is derived server-side for the same
+    finance-access reason.
+  - **"Unpaid, returned" / "Partly paid, returned"** (`salePaymentStatus`,
+    `returnedDebt` in lib/saleStatus.ts) replace a misleading Settled; Income &
+    Expense (Accrual) keeps one struck-through row that never counts. ⚠️ Reads
+    0 — the old word — for an exchange and wherever a marketplace was involved:
+    a cut held payment leaves no row to tell it from a debt.
+  - **Waiting for QC** on `/inbound` (`lib/qcWaiting.ts`): units in QC on an
+    invoice plus serial-less slots on an ARRIVED invoice; one search answers
+    "which invoice has this product" and "what is left on this invoice". The
+    list gained **To QC**, its search reads the invoice number, and the nav
+    leaf carries the count (`NavBadge`).
+  - **`ops/purge-unit SERIAL`** (dry run; `--apply` backs up and asks for the
+    serial back) removed the test unit FV29837462 and every row naming it,
+    audit lines included, writing no trace; the invoice line stays waiting for
+    a serial. A one-off like `reset-transactions`; do not generalise it.
+- **A chat can be cleared, or deleted for good — 2026-10-27** (migration
+  `20261027090000_chat_clear_and_delete`). **Clear chat** (any staff, the
+  header's ⋯) closes what waited and the open tasks — the Mark-handled close —
+  and writes `WaThreadMemory.clearedAt`/`clearedById`, staff-owned, UPDATE to
+  `nusantara_app` only (invariant 13). Nothing is deleted: `resetPointFor` is
+  the LATER of `/new` and the clear, so draft, recall, the summary and memory
+  passes and *Write it for me* forget it (`summarySince` hides the old note
+  the app cannot blank); /chat shows a row only if answered after the clear or
+  still waiting (`visibleAfter`), never by `ts`. **Delete conversation** (owner,
+  the number typed back) is `wa_thread_delete`, SECURITY DEFINER, EXECUTE to
+  `nusantara_app` only; it keeps the profile, the customer, every rating and
+  correction and exactly the messages/runs they name, behind a fresh clear.
+  ⚠️ The seventh sanctioned hard delete; do not generalise it. A sent bubble
+  says "Edited by / Unsent by {name}" from the `Outbox` audit rows. A 👍/👎 is
+  taken back by pressing it again (`DELETE /api/chat/evaluations/:id`, author
+  or owner, OPEN only); `nusantara_app` gained DELETE on `AgentEvaluation`.
+- **A picture from staff's own device, 2026-10-27** (migration
+  `20261027120000_chat_media`, owner-approved). The /chat 📎 offers a unit's
+  QC photos or a picture from this device (`SendPictureModal`: JPG/PNG/WebP,
+  ≤ 5 MB, refused before upload, preview, optional caption).
+  `POST /api/inbox/:phone/picture` checks type, bytes and the 24-hour window,
+  then writes **`ChatMedia`** (keyed by wa_id like `ChatMemoryChunk.from`),
+  the WA_IMAGE naming it (`chatMediaId`, exactly one of that or `photoId`) and
+  an `Outbox` CREATE audit line in ONE transaction; the worker sends it like a
+  QC photo. "Sent by {name}", Unsend works, Edit stays text-only. App SELECT +
+  INSERT, agent SELECT, DELETE for neither: `wa_thread_delete` removes them.
+  ⚠️ The Cloud API sends JPEG/PNG images only — WebP works through Baileys.
+- **The POS is the bot's source of truth; a hand-over no longer silences the
+  chat — 2026-10-27.** An UNSET switch now reads stock, price and photos ON
+  (`SHOP_CAPABILITIES`, bookings off; `AGENT_CAPABILITIES=parallel` is the old
+  default). ⚠️ This REVERSES 2026-09-18's "the worker HOLDS the thread": the
+  message needing a person stays PERLU_STAF with its task, newer ones are
+  drafted with the OPEN tasks named (`waitingTasks`) so the bot neither answers
+  nor contradicts them; only a staff reply by hand in the last 15 min
+  (`STAFF_ACTIVE_MS`) or `autoReply` off holds a thread. An empty
+  `search_stock` returns ≤3 in-stock `alternatives` (same category, nearest
+  price, within budget) plus a fitting `accessory`, and any pick may carry ONE
+  `stepUp` (≤30% dearer) — all `StockFact`s. ⚠️ As `nusantara_agent` (no agent
+  API) `StockMove` is unreadable, so no accessory. Tasks read
+  `Perlu cek harga — Air 15" M2 8/256` + a quote (`tasks.ts`); /chat maps old
+  `Balasan bot ditahan (CODE)` notes the same way (`lib/taskSummary.ts`).
+- **Sell, don't hold — 2026-10-27** (migration
+  `20261027150000_chat_sales_visits_and_stock_watch`, owner-approved). ⚠️ This
+  REVERSES bot holds: *"if reservation makes the stock decrease and reduce
+  sale, it is bad."* The bot books a VISIT — `book_visit` / the proposal
+  confirm → `createVisit`, a `Reservation` with no items, no `DIRESERVASI`;
+  the units to see ride on its confirmed `ReservationProposal`.
+  `create_reservation` is gone from every tool list; visits default ON. A
+  keep / DP / "saya ambil" / how-to-pay routes to a CLOSING task (new
+  `ChatActionKind`, `closingTask`); the bot never names a DP. It asks briefly
+  (usage → budget, then stops), recommends best fit + cheaper + one step up
+  with battery, says "tinggal 1 unit" only from `left` (`checkReply` refuses
+  any other count) and ends on one yes-question. `followUp.ts` reminds a visit
+  once (09:00, or 2 h before one before 11:00; past the window only on
+  Baileys) and nudges a quiet 🔥 lead once a week, both marked `payload.followUp`;
+  the reply to a reminder is read by code (`visitReplyTurn`). **`StockWatch`**:
+  agent S/I/U, app SELECT + UPDATE("closedAt"), in `wa_thread_delete`; `watchPass`
+  leaves one "Perlu kabari" task. Agent reads `StockMove`; Evaluation has a funnel.
+- **Reconciliation, daily and monthly — 2026-10-27** (owner "1B 2B 3B 4A";
+  `docs/superpowers/specs/2026-10-27-reconciliation-design.md`, migration
+  `20261027170000_reconciliation`), finance access only. "POS balance" IS the
+  Cash and Bank cards: Income & Expense's row projection moved to
+  `lib/cashflowRows.ts` so both screens read one (`balancesOfRows`).
+  **Daily** counts bank and cash; a pot that differs lists that day's
+  movements with editable amounts, and an edit corrects the REAL record by its
+  own screen's rules (`applyAmountEdit`/`editBlock`), logged before → after on
+  `ReconciliationEdit`. The Daily log is Date | Bank | Cash | Note | actions
+  (2026-11-23): a pot whose count equals the POS balance AS IT IS NOW is a ✓
+  and one amount, otherwise ✗ with POS and Actual — so a day edited after its
+  count simply reads ✗; the "Changed since reconciled" tag and the Status and
+  Who columns are gone (`changedSinceReconciled` stays, unused). Income & Expense
+  says "Today isn't reconciled" until both pots are. **Monthly** reads BCA's
+  PDF (`pdfjs-dist`, lazy-loaded) or KlikBCA's CSV by position and refuses one
+  that does not add up in SEN (`lib/bankStatement.ts`). ⚠️ A line stores the
+  rupiah as printed (truncated); sen are checked and shown, never carried.
+  `lib/bankMatch.ts`: EXACT and DATE_SHIFT ±3 match at once; SPLIT, MERGE,
+  TYPO, DEDUCTION (≤5%) are held SUGGESTED for Accept/Reject. ⚠️ Eighth hard
+  delete: statement lines and matches (re-upload). A non-OPEN reconciliation
+  blocks deleting an adjustment it names; reopened, `reconciliation_edit_drop`
+  takes the edit with it. Do not generalise either.
+- **The book close is retired — 2026-10-27.** *"Remove the close book button
+  in the transaction history, it will be the reconcile basically."* The
+  button, its month dialog and the closed-book banner with its Reopen left
+  Transaction History, and the LOCK went with them (decided with the owner):
+  without the banner's Reopen, a month already closed in the shop would have
+  stayed read-only for ever. Reconciliation (daily cash + bank, monthly
+  e-statement matching) replaces it — a reconciled period that is later
+  edited is FLAGGED there, not refused here.
+  - Made inert in ONE place per side: the browser's `booksClosedAt`
+    (`lib/bookClose.ts`) answers undefined whatever is stored, so
+    `isBookClosed` / `isSaleLocked` answer false everywhere; the server's
+    `booksClosedUntil` (packages/db `store/context.ts`) answers null for sale
+    deletion, adjustment deletion and service-charge deletion. Sale
+    deletion's `BOOKS_CLOSED` reason is gone; the other call sites
+    (PaymentsModal, DebtPaymentModal, EditTransactionModal, CustomersPage,
+    returnUndo, adjustmentDeletion, serviceActions) were left, inert.
+  - ⚠️ **`finance.booksClosedAt` is kept and ignored** — still in the store
+    contract and the settings singleton so a shop that closed a month still
+    loads; nothing writes it any more. No migration, no data deleted.
+    `endOfDay` / `endOfMonth` went with the dialog.
+- **A line sent while the bot is writing is not answered on its own —
+  2026-10-27.** ("Hmmm kemahalan" + "ada yg 15 jutaan gak ya" got two replies.)
+  The commit's LAST statement counts the thread's BARU rows not BARU at the
+  freeze (by id, not `ts`); any → rollback, nothing queued, the next pass
+  answers the whole burst. At most `MAX_SUPERSEDES` (2) drops in a row (an
+  in-process map), never past 60 s or when the turn wrote a booking.
+  `followUp.ts` queues nothing while a line is BARU. Debounce unchanged.
+- **Bank / marketplace fee is an expense category — 2026-10-27, later**
+  (`BIAYA_ADMIN`, migration `20261027190000_fee_expense_category`, additive).
+  An accepted DEDUCTION and a "BIAYA ADM"/"BIAYA TXN" debit (`guessCategory`)
+  file under it, not OPERATIONAL / BUNGA; Add adjustment offers it; Profit &
+  Loss counts it as operating, its own line after the running costs.
+- **A month closes only once every POS-only entry is paired or explained —
+  2026-10-27** (owner-approved; `ReconciliationAside`, migration
+  `20261027200000_reconciliation_aside`). Each "In the POS, not on the
+  statement" row has *Set aside with a note*; the note, who and when show on
+  the row with *Undo*. An aside is WITHDRAWN (`withdrawnAt`, the one column the
+  app may UPDATE), never deleted — by Undo, or by the movement being paired
+  later (`withdrawPairedAsides`) — and one active aside per movement (partial
+  unique indexes). `canCloseMonth(lines, posOnlyKeys, rec)` /
+  `monthBlockers`; *Mark the month reconciled* says what is open. MONTHLY only
+  (adapter). ⚠️ Deleting an adjustment an aside names: an active one on a
+  closed month refuses ("reopen it first"); otherwise it is withdrawn and
+  leaves through `reconciliation_aside_drop` (SECURITY DEFINER, withdrawn
+  rows only) — part of the eighth hard delete, do not generalise it.
+  Loss counts it as operating, its own line after the running costs. ⚠️ "POS-only
+  entries must be paired or explained before a month closes" is NOT built: no
+  table holds a note against a POS movement with no statement line — waiting
+  on an owner-approved schema.
+- **A DP holds a unit — 2026-10-27** (owner "yes to DP"; spec
+  `docs/superpowers/specs/2026-10-27-dp-holds-design.md`, migration
+  `20261027210000_dp_holds`). **Only a DP holds**: a reservation without one
+  leaves its units TERSEDIA (`SOFT`), tagged *Reserved for {name}, not paid*;
+  the till asks "Sell anyway?", takes the unit off that hold, and the server
+  leaves `Perlu kabari — {unit} sudah terjual ke pembeli lain`. Staff record a
+  DP after checking the bank (`RecordDpModal`): DIRESERVASI + ledger row,
+  `heldUntil` = DP + `sales.dpDays` (Settings → DP, owner; Rp500.000 / 7 d).
+  ⚠️ **Invariant 7 widened**: `Payment.reservationId` may be the ONLY parent
+  (the DP, its KELUAR refund) or sit beside `orderId` — the sale ADOPTS the
+  same row (`adoptDp`), so Income & Expense counts it once, on its day, as *DP
+  received*; revenue stays the sale's. Kept = that row read as *DP hangus*, P&L
+  other income at `heldUntil` — no `DP_HANGUS`, no second row. An open DP never
+  closes its hold: `expire.ts` (nusantara_agent, no Payment writes) releases it
+  at `heldUntil` and leaves `Perlu putuskan DP`; staff Refund or Keep;
+  `followUp.ts` reminds a day before. The bot now SAYS the rule (`dpKeepLine`,
+  reversing "never names a DP") and hands a paid one over as `Perlu verifikasi
+  DP`. Holds made before this release stay firm. A unit a DP is holding is
+  OFF the till for anyone else (`dpHeldSerials`): only a sale loaded from its
+  own reservation can take it — the release had left "Sell anyway" on it.
+- **Hand over only what needs a person; a clear forgets — 2026-10-27.**
+  `routeMessage` hands over a payment/DP proof, a real offer or bargain, a
+  commitment to a unit (`CLOSE`; `COMMIT_SHOWN` when `shown`), a hold (`KEEP`,
+  hold intent only) and a customer's photo — "mau beli", "cara bayarnya?",
+  "lebih murah?", "12 jutaan?", "tahan berapa jam?" are the bot's
+  (`test/routing.realchat.test.ts`). Replies are short WhatsApp lines as "aku":
+  condition words, "11,9jt" only when exact (`shortPrice`), one pick + one
+  cheaper + one step up; `holdingMessage` is one line per topic, never "admin
+  kami segera balas"; small talk cites `chat`. *Clear chat*, *Delete* and
+  `/new` call `forgetProfile` (learned columns incl. name nulled, BOT facts
+  `removedAt`; staff facts and the POS customer stay) and every reader ignores
+  a lead, score or fact older than `resetPointFor`. No schema change.
+- **The AI decides; a hand-over is the exception — 2026-10-27, later.** *"It
+  escalates too much."* "Buat nyatet aja sih" / "Kuliah" went to staff as "Not
+  in the answers": the fixed `HOLDING_LINE.other` is only sent by a forced
+  hand-over (a refused draft, or out of steps). Now: an answer to the bot's own
+  question (`answersOwnQuestion`) is saved by code (`profileFactsOf`) and never
+  handed over; a refused draft goes back ONCE with what was wrong and the shelf's
+  facts (`retryNote`), only a second refusal hands over; a hand-over outside
+  `HANDOVER_CASES` (payment proof, offer, closing, complaint, customer media,
+  asks for a person, unpriced unit) is sent back once; out of steps, one call is
+  forced to `reply`; the rules bot answers small talk. Stock facts carry
+  `photos` — "Mau lihat fotonya?" only where >0, else the visit question. A
+  hand-over line is labelled Bot (`botWroteReply`, `entities.handoff.reply`);
+  `realName` (domain) refuses/hides "unknown"-type names. Evaluation shows
+  *Handed over (last 7 days)* (`GET /api/chat/handovers`). No schema change.
+- **Negotiation is a person's; the summary is intent + next step — 2026-10-27,
+  later.** ANY bargaining word ("bisa kurang?", "ada diskon?", "bisa ditawar?",
+  "masih bisa nego?") or an offer on a shown unit routes to `negotiation`;
+  "lebih murah?" / "kemahalan" stay the bot's. `checkReply` refuses a draft
+  offering a discount (`DISCOUNT_OFFERED`, a "tidak/belum" before it is a no).
+  The summary is `Mau: …` / `Selanjutnya: …`, blank line, the bot's memory — in
+  Indonesian, never the shop's own facts; /chat shows only the two lines
+  (`staffSummary`, packages/domain), an old note its first 160 chars.
+- **A reconciliation can be deleted — 2026-10-27** (migration
+  `20261027230000_reconciliation_delete`). A Daily row's *Delete* (Popconfirm)
+  takes both pots of that day; a Monthly row's needs the month typed back.
+  `deleteReconciliation` / `reconciliation_delete(text)` (SECURITY DEFINER,
+  EXECUTE to `nusantara_app` only) remove the record, its edits, statement
+  lines, matches and asides, active or withdrawn; corrections already made to
+  transactions STAY, and the period reads as not reconciled. ONE `AuditLog`
+  row (entity `Reconciliation`, `{kind, pot, periodStart, rows}`) replaces the
+  generic lines (`ctx.ownActivity` / `quietActivity`). ⚠️ The ninth
+  sanctioned hard delete; do not generalise it.
+- **The bot never goes silent — 2026-10-27.** *"Improve the chatbot to not get
+  stuck."* Model calls go through `guardClient` (packages/agent liveness.ts):
+  25 s each, 2 jittered retries on 429/5xx/529/timeout, none past the turn's
+  90 s deadline (`CHATBOT_CALL_TIMEOUT_MS`, `…_RETRIES`, `WORKER_TURN_DEADLINE_MS`).
+  A failed AI turn is answered by the RULES; where none fits, `holdTheLine`
+  sends "Bentar ya kak, aku cek dulu 🙏" + a task — so does a turn past its
+  deadline, one that threw `MAX_DRAFT_FAILURES` (3) times, and any answerable
+  BARU the watchdog (`stale.ts`, `worker.draft.stale`) finds 3 min old. Each
+  pass of a tick fails alone. ⚠️ Only `staffTypedReply` holds the bot: Mark
+  handled on a hand-over row silenced it 15 min. A SENDING outbox row claimed
+  5+ min ago is requeued (`recoverStuckOutbox`; the claim stamps
+  `nextAttemptAt`). /chat captions why (`lib/botWait.ts`); so does the doctor.
+- **Reservations are requests a person approves — 2026-10-27.** The bot (rules
+  and AI) files a `ReservationProposal` for a keep or a visit
+  (`propose_reservation`, now in `RESERVATION_TOOLS`; `book_visit` and
+  `confirm_reservation` are called by nobody), says "Siap kak, aku catat ya 😊
+  Nanti tim kami konfirmasi" (+ `dpKeepLine` on a keep) and holds nothing;
+  `expiresAt` +3 days. With bookings on a keep is a request, not a closing
+  hand-over. Status is DERIVED (`requestStatus`, packages/domain): Pending (DP
+  proof sent / Waiting for DP / Visit only), Approved, Rejected, Replaced,
+  Expired. Browser: READ-ONLY store collection `reservationRequests`.
+  `POST /api/reservations/requests/:id/approve|reject` is ONE transaction
+  (packages/db `approveRequest`): a STAF reservation (with a DP: `Payment`,
+  `DIRESERVASI`, `heldUntil`), the proposal linked, booking/closing/DP tasks
+  closed, a WA_REPLY if the window or Baileys allows, an audit row (a reject's
+  reason lives there). Requests tab on /reservations + nav badge, a strip in
+  /chat, one dialog component. No migration (20261014 grants suffice).
+- **Unit details, cheapest-first offers, listing links — 2026-10-28** (spec
+  `docs/superpowers/specs/2026-10-28-unit-details-offers-links-design.md`,
+  owner-approved; migrations `20261028090000` + data `20261028090100`).
+  - **`Unit.neverServiced`** (null = not answered) is asked at QC — inbound
+    unit popup, waiting-for-QC card, Edit unit (`NeverServicedField`).
+    `servicedState` (packages/domain): a `ServiceVisit` says serviced whatever
+    QC said; blank is unknown and the bot says nothing.
+  - **The bot sees the QC description**, split by `splitCondition`: faults
+    (`UNIT_FAULT_PHRASES` — Layar ada garis, Keyboard aus, Engsel longgar,
+    Baterai lemah, Tanpa charger, Unit only) are said upfront; marks only when
+    asked (owner accepted). "belum pernah servis" whenever it is true.
+  - **Cheapest first** (`offerLadder`): `search_stock` leads with the lowest
+    grade, cheapest unit of the variant that fits, returns `otherGrades`, then
+    the one `stepUp`. ⚠️ REVERSES 2026-09-29: `find_unit_photos` now picks the
+    lowest grade, cheapest pictured unit, not the most expensive.
+  - **Not pushy**: photos are SENT with a recommendation (no "Mau lihat
+    fotonya?"), closed by "Gimana kakk? Kakak juga bisa lihat unitnya langsung
+    di toko kita 😊"; needs are asked only before the first recommendation;
+    filler openers (Okayy, Okee, Siapp…). Keep → "rencananya mau ke toko
+    kapan kak?" → request filed + DP rule → "Mau DP sekarang kak?".
+  - **Listing links per VARIANT**: `Sku.shopeeUrl/tokopediaUrl/instagramUrl`
+    (https only, CHECK + contract), edited on an Inventory line's *Listing
+    links*. Sent only on a buy-online question (`asksBuyOnline`, checked
+    BEFORE `CLOSE`, which reads "checkout" as committing). `checkReply`
+    refuses a link no lookup returned (`LINK_INVENTED`) and reads prices with
+    links stripped — a Shopee URL's digits are not an amount. The owner's
+    scrape is loaded by the data migration (58 variants, matched on
+    `Sku.name` + variant label exactly as *Export stock* writes them; the M1
+    Pro 16" row the scrape matched to a 2019 Intel listing is left out).
+    ⚠️ The planned *Import listing links* button was NOT built.
+  - **The approval line is the owner's template** (`approvalMessage`): "Okeyy
+    kak noted, kak {name} nanti akan kita siapkan {unit} nya yaa untuk {day}
+    jam {time}." + the address only when no earlier line in the chat carried
+    it (`placeForApproval`). The DP line is gone. `SHOP_ADDRESS` moved to
+    packages/domain.
+  - **Every staff bubble is named**: each staff send writes an `Outbox` CREATE
+    audit line (`recordSender`); a row with none and no `requestId` is the
+    worker's and draws as Bot (`fromBot`).
+  - **A hello is offered help, not questioned** (owner, same day: *"always
+    asks what can they help with, not this, too demanding"*). A greeting
+    gets "Halo kak 😊 Selamat datang di Macbook Nusantara. Ada yang bisa aku
+    bantu kak?"; a second one in the chat gets "Iya kak 😊 Ada yang bisa aku
+    bantu?" (never a second welcome). The needs questions (`nextQuestion`)
+    start only once they show interest (`interested` in rules/run.ts: a
+    model, a budget, a stock/price question, wanting to buy, telling about
+    themselves, or answering the bot's own needs question).
+  - **A price question is answered, never taken for an answer** (owner's
+    chat, same day: "rata rata harga brpan si kak" got "Okee kak, noted" and
+    the budget question again). Slang question words (`brpan`, `berapaan`,
+    `brapaan`, `kisaran`) are in `QUESTION`/`PRICE`; a price question naming
+    no model (`PRICE_WORD` + a question) is `ask_price` and gets the shelf's
+    range, cheapest to dearest. Not "berapa lama" — that is warranty.
+  - **Evaluation: the funnel counts testers and shows who** (owner, same
+    day, REVERSING 2026-10-27's tester exclusion). The hand-over table is
+    gone (`HandoversCard` deleted; `GET /api/chat/handovers` dormant). Each
+    funnel number opens the accounts behind it (`GET
+    /api/chat/funnel/:stage?days=7|30`, `funnelPeople` — the same threads
+    as `funnelFor`) with *Open chat*.
+  - **The template bot is strict, and says when it is the one answering**
+    (owner, same day: *"how do I know the AI is running?"*). It answers
+    battery questions from the unit's own reading (`asksBattery`,
+    `unitAskedAbout`, `batteryDetail`; none recorded → a person), sends an
+    approved answer word for word only when it is the SAME question
+    (`sameQuestion`, retrieval.ts — a strong match alone pasted the
+    spare-parts answer under a battery question), and hands "mau chat sama
+    admin" to a person (`asksForPerson` → topic `human`, "Siap kak, aku
+    sambungin ke admin ya 🙏"). `ops/run chatbot` exited silently in a
+    release (its guard only knew `chatbot-doctor`) and now also reports how
+    many of the last day's replies the AI wrote vs the templates.
+  - **Chats waiting for a person are announced** — a red notice in the
+    sidebar foot (phone: the top bar) and a count on the Chatbot leaf, both
+    from `GET /api/inbox/waiting` (PERLU_STAF, or BARU with the bot off),
+    one 30 s poll for the app (`useChatWaiting`); a press opens
+    `/chat?phone=` (ChatbotPage reads it). **Staff get a WhatsApp alert**
+    per NEW hand-over (`queueStaffAlerts`, apps/worker actions.ts, queued in
+    the task's transaction) to `chatbot.notifyNumbers` (Chatbot → Settings →
+    WhatsApp alerts, owner-only, `/api/chat/notify-numbers`); the bot never
+    answers those numbers (`quietCandidates`). Link base is
+    `POS_PUBLIC_URL` (env) or `https://pos.macbooknusantara.com`.
+  - **Chatbot → Settings is prompts, model & usage, and two number lists**
+    (owner, same day). The Agent card and the simulator are gone
+    (`Simulator.tsx`, `/api/chat/simulate` stay, unused). **The prompt in use
+    is the ACTIVE `Persona`** — several prompts, *Use this* switches;
+    migration `20261028140000` made the ADVISOR-seat row the active one so the
+    voice did not change, and grants DELETE on `Persona` (the tenth
+    sanctioned hard delete: never the active or built-in one). The worker and
+    the Draft button no longer read the ADVISOR seat. **The model** is
+    `AppSetting chatbot.model` (`CHATBOT_MODELS`), which outranks
+    `CHATBOT_MODEL` in the env. **Usage** is `GET /api/chat/usage`. Testers
+    and alert numbers carry a name: stored `number:name`, comma-joined
+    (`parseNumberEntries`); persona/model/number writes are owner-only.
+  - **Staff alerts fire on every hand-over**, at most once per chat per 15
+    minutes (`STAFF_ALERT_QUIET_MS`, `payload.alertFor`), not only on a new
+    task — the owner's test chat had a task open, so none came. An alert
+    number that is also a tester is answered by the bot.
+  - **The chatbot's health is checked every 2 minutes** (`chatHealth.ts`,
+    started in the API only when `APP_ENV=prod` and a gateway is set):
+    BOT_STALE (a customer waited 5+ min, not counting bot-off chats, a
+    colleague typing in the last 15 min, or alert-only numbers),
+    OUTBOX_STUCK, WA_DISCONNECTED. On a CHANGE it messages the alert numbers
+    straight through the gateway (not the Outbox — the worker may be what is
+    down); `chatbot.health.state` remembers the last state, and the first
+    check says nothing. The POS shows "Chatbot has a problem" in the sidebar
+    (`ChatHealthNotice`, `GET /api/inbox/health`, cached a minute). With
+    WhatsApp itself down nothing is sent. ⚠️ No heartbeat: a dead worker on a
+    quiet night is noticed when the next customer writes.
+  - Chip & spec guide for the Knowledge Base:
+    `docs/chatbot/chip-guide-2026-10-28.xlsx` (16 rows) — the owner imports it.
+- **Stock in transfers, and the export can go per serial — 2026-10-29.**
+  Owner report: C02CK4Y2ML7J in 03 could not be stocked into 05. The dialog
+  said "transfer or bring units into a warehouse" and the write already moved
+  a unit, but `batchProblems` refused every TERSEDIA/DIRESERVASI unit as
+  "already in stock". It now takes the IN batch's `locationId`: a unit on a
+  shelf ELSEWHERE is moved (status kept — a reserved unit stays reserved,
+  note "Moved 03 → 05"); only one already in that warehouse is refused. Also
+  refused now, both directions: a unit on SERVIS (Back in stock on the
+  Service page closes its visit); on IN, a TERJUAL unit (that is a customer
+  return). Export stock has a **Serial** column: one row per unit, Qty 1.
+- **A stock movement can be undone, and leaves the history — 2026-10-29.**
+  *"They should be able to undo the stock movement and it will be erased from
+  the history."* Stock Movement History has an *Undo* beside *Edit*, behind a
+  Popconfirm (`lib/stockUndo.ts`, `test/stockUndo.test.ts`). A unit's row
+  removes the `Adjustment` and its `KOREKSI` event (`removeLastEvent`), so the
+  unit goes back to the row before; a counted row removes its `KOREKSI` move.
+  Refused, with the reason on the button: `MOVED_ON` (a newer row exists —
+  undo that first), `CREATED_UNIT` (it brought the serial in; Stock out
+  instead), `RELEASED_HOLD` (an OUT that released a reservation),
+  `SHELF_SHORT` (the pieces have since gone). The batch now stamps the event
+  with the adjustment's own instant so the undo can pair them; older rows
+  pair within 5 s. On Postgres (migration
+  `20261029090000_stock_adjustment_undo`): `commit.ts` lets a CORRECTABLE
+  removal reach its adapter; `nusantara_app` gets DELETE on `StockAdjustment`
+  only, and a counted move goes through `stock_move_drop_adjustment(text[])`
+  (SECURITY DEFINER: KOREKSI with a reason and no order/invoice/opname link),
+  with the below-zero check run after. ⚠️ The eleventh sanctioned hard
+  delete; do not generalise it.
+- **Stock in / out by reason, and service in batch — 2026-10-30.** *"The
+  reason should be predefined … and each of that will have the corresponding
+  behavior."* The typed reason is gone from the batch dialog; a row of reason
+  buttons comes first and decides what is asked (`lib/stockReasons.ts`).
+  - **Out:** Internal use (written off, `HILANG`) · Stock transfer · Service ·
+    Return to supplier. **In:** Internal use (a written-off unit back on the
+    shelf) · Stock transfer · Service (back from service) · Return from
+    customer. Internal use and Stock transfer are written by the batch under
+    an `ADJUSTMENT` reason of that name (`STORED_REASON`, English and frozen;
+    the history reads it back translated via `fixedReasonOf`). A transfer
+    keeps the unit's status and releases no hold; a counted product transfers
+    as a −/+ `KOREKSI` pair with a *From* warehouse per line.
+    `batchProblems` takes `mode` and refuses what the reason cannot take.
+  - **Service and the returns HAND OFF**: picking one closes the batch and
+    opens `ServiceBatchModal` (send / back), `SupplierReturnModal` (now a
+    queue: `serials`, one return per unit, each its own credit) or
+    `CustomerReturnPanel` (mounted on Inventory, `prefillLookup`).
+  - **An unknown serial** may be created under Internal use (in) or a
+    transfer: the row asks product, specs, grade, sell price, cost. Grade +
+    price + a description where the grade needs one (`qcReady`) → `TERSEDIA`;
+    anything short → `QC`, found by the Waiting-for-QC card (poId null).
+  - **`ServiceBatchModal`** is the ONE service dialog: Stock out/in → Service
+    open it with a list; `SendToServiceModal` and the Service page's *Back in
+    stock* are it with `single`. A whole serial typed or scanned into its box
+    is added at once (the till's rule). One courier fee for the box: *Split
+    the courier fee into each unit's cost* (on) gives each travelling unit a
+    SHIPPING charge of `splitEvenly` (leftover rupiah to the first) — its
+    COGS; off writes ONE `Expense` of the new kind **`ONGKIR`** ("Shipping /
+    ongkir", migration `20261030090000_shipping_expense_category`, its own
+    P&L line) and "Not paid yet" is not offered. **No repair quote is asked
+    on any send** — the bill is *+ Charge* on the Service page. "What is
+    wrong with it" became *Description* (the visit's note).
+  - **Profit & Loss has one fee line**: what a marketplace kept (itemised
+    settlement fees) now sits inside "Bank & marketplace fees" with
+    `BIAYA_ADMIN`; the separate `marketplaceFees` line is gone.
+  - ⚠️ Settings → reasons still lists `ADJUSTMENT` reasons: stock opname's
+    *Add to inventory* still offers that typable list.
+- **What a marketplace kept is an expense, not a smaller sale — 2026-10-30.**
+  *"Why the Shopee deduction is not deducted?"* — a payout's deductions were
+  saved (`Settlement`) and read only by Profit & Loss, so Income & Expense put
+  the WHOLE payment in the bank and the Bank card ran ahead of the statement
+  by every Shopee cut. Owner answer: keep the sale at what the customer paid
+  and the deduction as an expense.
+  - `cashflowRows` gives a marketplace payment `deducted` (its settlement's
+    `gross − received`) and emits a derived row beside it — `feeOf` = the
+    payment row's key, `BIAYA_ADMIN`, "Kept by Shopee · {typed names}", same
+    instant, method, state and `inBalance` — so the balance moves by what
+    landed; a payout ABOVE the fees nets to an INCOME row (`SELISIH`). No
+    record behind it: corrected in Edit transaction, never deletable.
+  - **Reconciliation matches the payout NET**: `signedAmount` subtracts
+    `deducted`, and Monthly leaves `feeOf` rows out of its movements, so a
+    Shopee credit pairs EXACT rather than as a DEDUCTION suggestion whose
+    Accept would write the fee a second time. Daily lists the fee row,
+    read-only.
+  - Transaction History's Received shows what LANDED (settled − kept) in bold
+    and, under it, "Deducted {amount} by Shopee" in place of "of {total}"
+    (owner, same day: *"simpler"*). P&L is unchanged — it already counted the
+    fees.
+  - A deduction counts only while its payment is still a MARKETPLACE part
+    (`p.channel` set): a part corrected to cash keeps its id, and its old
+    settlement used to keep a fee on it.
+  - **A return's money was counted twice, fixed the same day (audit).** The
+    return desk recorded a refund on the sale (`Order.refunds`) or an
+    exchange's top-up payment AND, since 2026-09-21, a REFUND `Expense` /
+    `ManualIncome` beside it — the same rupiah twice in the drawer or the
+    bank. The desk writes only the sale's own records now, the payment
+    reference on the refund's note or the top-up's `ref`; `returnDuplicates`
+    (cashflowRows.ts) hides the ones already written — no order, no supplier
+    return, same method, and an amount equal to what that same save put on
+    the sale. A Refund adjustment a person types against a sale is untouched.
+  - An exchange that moves a payment keeps its `inBalance: false`.
+  - ⚠️ Still open (owner decisions): a Shopee payout is dated when it is
+    recorded and counted as BANK, though it sits in the Shopee seller balance
+    until a withdrawal — so one withdrawal on the statement faces many POS
+    payouts the matcher cannot pair (SPLIT stops at 6 within a day).
+- **A trade-in worth more than the bill is bought, not netted — 2026-10-31.**
+  *"1 person buying 1 unit 12,5, but trade in 27 … record the 12,5 as income
+  and 27 as expense."* The till clamped the total to 0, recorded no payment,
+  and the Rp14,5jt handed back left the drawer with no row. Now
+  (`totalAfterTradeIn`, `tradeInPurchase` in lib/pos.ts): `Order.total` is
+  the FULL bill, paid in full by one SETTLED payment through the payout's pot,
+  and Income & Expense derives a `TRADE_IN` expense ("Trade-in purchase") for
+  the whole trade-in from that pot — so the pot moves by the difference. The
+  till's payment chips become *Pay the customer* (Cash / Transfer only). The
+  expense rides on its payment the way a marketplace deduction does
+  (`deducted` / `feeOf`), so a reconciliation pairs the one figure the bank
+  shows; it is not a P&L operating cost (the unit is stock at that cost). A
+  trade-in worth less than the bill still comes off it, unchanged. The orders
+  adapter checks and projects `Order.total` by the same rule. No migration.
+  Transaction History's **Received** is net of it too (2026-10-31, later):
+  settled − what a marketplace kept − a trade-in bought outright, so that
+  sale reads **−Rp 14.500.000** in red with "Rp 12.500.000 sale −
+  Rp 27.000.000 trade-in" under it; a trade-in that only came off the bill
+  says "After a Rp X trade-in". The selection total and the CSV follow.
+- **A trade-in is QC'd once, at the till; Waiting for QC opens units in
+  place — 2026-10-31 (later).**
+  - **The Trade-in dialog asks Inbound's unit questions**: product, grade
+    (New / A / B / C — the grade IS the condition), serial, battery, the
+    description phrases, never serviced / opened, what the shop pays and the
+    sell price. Category, the condition switch and the note are gone; the
+    invoice label is the product's name. The answers ride on the till's line
+    as `TradeInLine.qc` and are STRIPPED before the order is written (the
+    `TradeIn` row has no column for them); the minted unit gets them, and
+    passing `qcReady` it goes `DITERIMA` → `QC_SELESAI` → TERSEDIA in the
+    sale's mutation — never into Waiting for QC or `OrphanQcCard`.
+  - **The payout says where it went**: *Paid to* under *Pay the customer*,
+    written as the sale payment's `note` and appended to the Trade-in
+    purchase row's description.
+  - **Inbound has two tabs**: Invoices and **Trade-in (n)**
+    (`TradeInUnitsTable`) — one row per unit a sale took in, with the popup's
+    columns plus Bought for and Status. Read-only.
+  - **Waiting for QC is one row per invoice × product with a Qty**
+    (`groupQcWaiting`), and its *QC (n)* button or a row click opens those
+    units' popup over the list. It is `InboundDetailPage` itself with
+    `embedded` (`InboundUnitTarget`): the page renders only the popup (and the
+    photo / service / return dialogs), unlocked, rows filtered to the targets
+    across the invoice's lines — so the bench's rules cannot drift. A unit on
+    no line gets a dialog pointing at the invoice.
+- **Every trade-in is recorded GROSS, and a unit can be bought with no sale —
+  2026-10-31 (evening).** This REVISES the two trade-in entries above (the
+  net "comes off the bill" rule for a smaller trade-in is gone for new sales).
+  Owner answers: *"every trade-in should be recorded the same way"*; buying
+  from a customer is "+ Trade-in" on Inbound → Trade-in, its own document,
+  name AND phone required, no KTP, paid in full on the spot; Edit transaction
+  edits a trade-in's value, adds and removes one; a return credits the full
+  sale price as money (the shop keeps the traded unit), restocking fee
+  applies; and the payout keeps its TRANSFER REFERENCE. `lib/tradeIn.ts` is
+  the rule. Migration `20261031120000_trade_in_gross_and_customer_purchase`
+  (owner-approved, additive).
+  - **A gross sale** (`Order.tradeInGross`): `total` is the whole bill; one
+    payment of method **TUKAR_TAMBAH** ("Trade-in", `inBalance: false`, no
+    pot, no picker) is what the trade-in paid of it; money handed back is a
+    real **`Expense` of kind TUKAR_TAMBAH** naming the sale, with `note` (paid
+    to) and **`Expense.ref`** (the transfer reference) — reconciled like any
+    expense, not deletable on Income & Expense, its reconciliation edit
+    blocked (`TRADE_IN`). Income & Expense derives the offset expense (the
+    trade-in payment's amount, out of no pot), so income = bill and expense =
+    trade-in, and the pot moves by money in less the payout.
+  - ⚠️ **The invariant: trade-in payment = credit − payouts**, kept
+    INCREMENTALLY (a change of credit or payout moves the payment by the same
+    amount), never re-derived from expenses — a till without finance access is
+    sent none. `withTradeInPaid` writes it.
+  - **Legacy sales read as written**: `tradeInGross` false. A net sale (total
+    = bill − credit) is unchanged; one from v2026.10.31 (total = bill, paid by
+    transfer, no flag) keeps `tradeInPurchase`'s derived row; one from before
+    that netted a bigger trade-in to 0 still reads 0 (v2026.10.31.2 hotfix:
+    the projection reads `paidTotal`). Edit transaction shows a legacy sale's
+    trade-in read-only.
+  - **`CustomerPurchase` (BP-…)** + `CustomerPurchaseItem` (unit or counted
+    sku, value, qty) — `BuyFromCustomerModal`. Its units go through
+    `bookTradeIn` (QC from the dialog → TERSEDIA), its money is ONE
+    TUKAR_TAMBAH `Expense` with `customerPurchaseId`, and the unit's ledger
+    rows name it (`UnitEvent.customerPurchaseId`, resolved from refCode BP-).
+    Never removed; the units it bought are fixed. `nusantara_app` has SELECT,
+    INSERT, UPDATE, no DELETE. The Trade-in tab lists both kinds.
+  - Received on Transaction History for a gross sale = settled − the trade-in
+    payment − kept − payouts.
+  - ⚠️ Not handled: an exchange that moves a gross sale's trade-in payment
+    onto the replacement sale copies a TUKAR_TAMBAH payment with no offset row
+    there (balance unaffected — it is out of the balance); a counted trade-in's
+    value cannot be edited (its stock move is append-only).
+- **Finance and inbound lists scroll instead of paging — 2026-10-31.** *"For
+  almost all table in finance, inbound, income expense, transaction history,
+  use 1 page scroll only, but implement lazy loading."* `DataTable`'s `lazy`
+  (through `ProTable`): `LAZY_BATCH` (50) rows, the next batch when the foot
+  comes within 600px of the screen (IntersectionObserver), a "50 of 312" line
+  and a *Show more* button where nothing can watch the scroll. Set on every
+  `/finance/*` list, Inbound's invoices, Waiting for QC and the Trade-in tab.
+  This partly reverses 2026-08-26's pager decision; every other list keeps
+  its pager. ⚠️ A row past the drawn batch is not in the DOM — a test hunting
+  an old row presses *Show more* (jsdom has no IntersectionObserver).
+- **The 2026-11-03 fixes list, phase 1 — 2026-11-04.** The owner's PDF
+  (`.context/fixes-2026-11-03.md` has the phases and answers).
+  - **Labels print from a frame of their own** (`lib/labelPrint.ts`). The
+    named `@page label-sheet` sat on an ABSOLUTELY positioned root, and CSS
+    ignores `page:` on an out-of-flow box — so Chrome printed on A4 and the
+    thermal driver shrank it (small QR, text sideways). The frame's document
+    holds only the stickers and an unnamed `@page { size: 50mm 30mm }`. The
+    **serial is printed under the QR again** (owner sketch; QR 22 mm),
+    reversing 2026-10-22's "no serial text". `docs/label-printer-windows.md`
+    is the shop's one-time driver setup and the `--kiosk-printing` shortcut.
+  - **A service charge is COGS, never the invoice** — already true, now pinned
+    in `test/serviceActions.test.ts`, including a unit sent at arrival.
+  - Inventory: one toolbar row, no *Import sell prices* (`PriceImportModal`
+    and `lib/priceImport.ts` dormant), no battery-band `?`; a line is *Set
+    price* + ⋯ (Print barcode, Listing links); unit rows show one photo and
+    "+n". Edit stock movement asks no battery. Service is two tabs, *In
+    service* and *Service history* (was a Show-finished switch). *Never
+    serviced* is a dropdown; battery suffixes are grey. A counted transfer
+    into the warehouse it comes from is refused.
+- **Inbound flow, phase 2 — 2026-11-04** (spec
+  `docs/superpowers/specs/2026-11-04-inbound-flow-design.md`, plan
+  `docs/superpowers/plans/2026-11-04-inbound-flow.md`). No schema change.
+  - **Paying in full nudges arrival** (`notArrivedCount`): "Mark all n units as
+    arrived?". **Close is offered only** when `readyToClose` — arrived, paid in
+    full, nothing in QC, no slot waiting — after a payment or the last Accept.
+    The Close button still never refuses.
+  - **Close freezes the money, not the bench.** `moneyLocked = closed ||
+    !editing` gates facts, lines, expenses, payments; `qcLocked = !editing`
+    gates QC, Accept, arrival and the scanner. A closed invoice shows *Edit
+    invoice* only.
+  - **Back in stock goes to QC** (`DICATAT` → QC), every visit. `backFromService`
+    (lib/service.ts) finds the visit; `canAddCharge` lets a charge land on it
+    while the unit is in QC; `components/ServiceChargeModal` is the Service
+    page's charge dialog, shared.
+  - **Inbound is six tabs + Trade-in** (`lib/inboundTabs.ts`): Needs QC (default,
+    per invoice, with `OrphanQcCard`), Back from service and Ready to accept (per
+    serial, `routes/inbound/SerialTabTable.tsx`), Arrived not paid, All, Closed.
+    The tab is kept on the device (`inbound.tab`). `QcWaitingCard` is unmounted
+    and dormant. The nav badge adds back-from-service units.
+  - **The unit popup holds its QC answers until Done** (`lib/popupEdits.ts`):
+    grade, description, never serviced, battery and sell price of a unit that
+    already has a serial, kept per field as plain data on this device
+    (`inbound.popup.<po>`). The page reads the store with them laid on top
+    (`withEdits`), so the cells, Accept and *Done & accept n units* see them;
+    Done (and a row's Accept, and *Accept all*) writes them in ONE mutation onto
+    the store as it is then, with one "Graded X" line only if the grade
+    changed. × with changes asks *Discard changes?*. **Scans, serials and row
+    decisions commit at once**, as before. ⚠️ A store-wide commit hold was
+    built first and REMOVED after review: carrying held edits as whole rows
+    over another till's change would have deleted that change on the server.
+  - **A Save is grey until something changed**: `useUnchanged` / `useOpenedWith`
+    (hooks/useUnchanged.ts) on Edit unit, Edit stock movement, Set price,
+    Listing links, Edit transaction and the payments dialog. ⚠️ Settings forms
+    not yet.
+- **Stock and service batches, 2026-11-04 (v2026.11.04.2).** A serial already
+  on a Stock in/out batch is flagged on its own row and offered to no other
+  row (a duplicate used to refuse the whole batch at Log). **Send to service
+  from one unit grows into a batch**: `ServiceBatchModal` always draws its add
+  box, and `single` only means "one unit's layout while it holds one"
+  (`asOne`) — Inventory's unit ⋯, an accepted row's ⋯ and the QC row could
+  send only that unit before.
+- **Stock Movement History recaps every movement — 2026-11-04 (v2026.11.04.3).**
+  Owner: a service trip to another warehouse was in no history. Beside the
+  editable adjustments, `ledgerMovementRows` (lib/stockHistory.ts) reads the
+  unit ledger — received, sold, customer/supplier return, sent to / back from
+  service, moved, written off, found — and every counted stock move that is
+  not an adjustment's. Those rows are READ-ONLY (no Edit/Undo; corrected where
+  they were made) and carry a *Where* (from → to). An event within 5 s of the
+  unit's adjustment is that adjustment's and is not listed twice. QC
+  acceptance and holds are not movements and stay out.
+- **A photo says how it went, and nothing stops the bench — 2026-11-07.**
+  Client report: *"dr 10x ada 1x yang gak ke simpan"*. The server had stored
+  every photo it was sent (924 photos, no gaps, no refused save since
+  2026-10-21); the missing one was skipped in the browser with a toast gone in
+  four seconds. Owner: *"they cannot wait"* — so no dialog. `UnitPhotos`
+  draws a tile per photo: a spinner while it is read and saved, a green tick
+  and a toast once the server has it, and a RED tile with the file's name and
+  reason (retry for a refused save, ✕ to dismiss) that stays. The count reads
+  "9 photo(s) · 1 not added"; in a table cell only the red count, opening the
+  list. What did not go in is kept by unit in `lib/photoIssues.ts` (memory
+  only), so the Units row's `PhotoStackButton` carries a red badge after the
+  popup closes. The camera is never disabled while a pick is in flight.
+  - **An iPhone HEIC is converted** (`isHeicFile`, `decodeHeic` in
+    `lib/photoShrink.ts`): Chrome cannot open one (checked in Chrome
+    2026-11-07), Safari can and never loads the converter. `heic-to` (libheif
+    in WebAssembly, LGPL-3.0, owner-approved dependency) is a separate ~790 KB
+    gzipped chunk fetched the first time a HEIC is picked. A file that cannot
+    be opened even so is refused, never stored as a broken thumbnail.
+  - The serial history shows EVERY photo, in its own full-width row — it was
+    the third column of the details grid, which wrapped the other values and
+    drew 8 of 13 with "+5".
+- **Labels, service batches and the price list — 2026-11-09/10.**
+  - Inventory's unit ⋯ has *Print barcode* for that one serial. The sticker's
+    name is 3.2 mm, the SKU code 2.8 mm, the serial under the QR up to 3.2 mm.
+  - **Service has *Add to service*** — the send dialog opened empty; its
+    *Choose from list* (`components/ServiceUnitPicker`) offers every unit on a
+    shelf or in QC on an invoice, with search, a warehouse filter and
+    select-all. It writes through the store like every send.
+  - **The bench is grouped into batches** (`lib/serviceBatches.ts`): the same
+    minute sent, from one warehouse, to one warehouse. Nothing is stored — the
+    "to" is the warehouse the visit's SERVIS event put the unit in. A batch
+    with more than one open unit has *Back in stock (n)*.
+  - **Export stock has a price list to copy**: units on sale with their OWN
+    sell price, lowest – highest per variant, under the dialog's filters.
+    `priceListLines` / `priceListText` (packages/domain) are the one format.
+  - **The bot sends the day's price list** (`asksPriceList`, `priceListAsk`,
+    `priceListTurn` in rules/run.ts) by code, before the AI, whichever bot is
+    on — the same lines through the `price_list` tool (`GET
+    /api/agent/v1/price-list`, never offered to a model; allowed on the price
+    switch). Filtered to the line asked for (MacBook Air / Pro, iPad…, chip,
+    size, a budget); nothing named → it asks which line, naming those on sale,
+    never the whole shop. Over 40 lines it asks for a chip or size.
+- **A service batch has a title and opens in a popup — 2026-11-11.** *"Add
+  title / description per service so it's more identifiable … it's not a
+  drop down, it's a popup modal … click Back in stock and it will ask the
+  costs per unit … Back in stock (x) … they can also fill down the rows."*
+  - **`ServiceVisit.title`** (migration `20261111090000_service_visit_title`,
+    additive, nullable; asked for by the owner). *Add to service* asks a
+    Title once and writes it on every visit of the send; it is a fourth
+    batch axis in `serviceBatches` (minute, from, to, title) and the bench's
+    first column. Renamed in the popup — written on every visit of it.
+    `note` stays each unit's own description.
+  - **A batch row opens a popup** with all its units (the old nested table:
+    charges, per-unit Charge / Back in stock / delete) and a footer *Back in
+    stock (n)* for the open ones. Nothing on the bench expands any more.
+    `data-serials` on a batch row is how tests find it.
+  - **Back in stock asks each unit's Repair cost** (`ServiceBatchModal`
+    BACK, every door — the popup, a row, Inventory's Stock in → Back from
+    service): a box per row with *Fill down*, and only rows with a cost typed
+    go back — the button reads *Back in stock (x)*. 0 is a cost (a free
+    repair); empty is "not back yet". A cost above 0 is a LABOUR charge
+    "Repair" on the visit (COGS) plus its SERVIS → SERVIS timeline line, paid
+    per *Repair paid with* (Not paid yet by default, else a UNIT expense).
+- **The service bench, one button per job — 2026-11-13.** *"Per row should
+  have a back in stock button … now it is confusing, redundant, and unclear on
+  which one to click."* Every batch row on `/stock/service` carries **Back in
+  stock (n)** (one width, 168px, whatever the count) and a **Details**;
+  **a click on the row opens Back in stock with the caret in the first cost
+  box** (owner: *"they can open that, immediately start typing, done"*), and
+  Details is the popup below; an unnamed batch reads as its units ("MacBook Air 13 2015 … +1
+  more"), not "None"; Quoted is **Charges**. The popup has ONE green button —
+  *Back in stock (n)* in its foot, no Close — and a unit's row is *Add charge*
+  (plain) plus a bin; the row's own Back in stock is gone. The batch name is
+  the popup's heading, typed into in place, with sent · route · units under
+  it. **Back in stock asks only each unit's cost (Fill down) and Paid with**,
+  then the warehouse and the courier when it travels; the "What was done" box
+  is gone, and from the bench (`fixed`) there is no add box or remove — a
+  blank cost stays at service. **The charge dialog is Amount + Paid with**:
+  no kind dropdown, no "What for"; a new charge is LABOUR "Repair", as Back in
+  stock files one, and a corrected one keeps its kind and label.
+- **Edits and deletes of money need an approver — 2026-11-13** (design
+  `docs/superpowers/specs/2026-11-13-approvals-today-marketplace-design.md`,
+  Part B; migration `20261113100000_change_requests`). `Staff.canApprove` is
+  no longer implied by OWNER and only the account `widatech` may flip it
+  (`APPROVAL_ADMIN_USERNAME`, routes/staff.ts; Settings → Staff accounts →
+  *Can approve edits*). For anybody else `/api/store/commit` answers 403 to
+  what `approvalNeeded` (packages/store `approval.ts` — one copy, read by the
+  browser too) names: a sale removed, or its date/channel/customer/discount/
+  charges/trade-ins changed, or a unit or line on it repriced or taken off;
+  an invoice cancelled, its pieces at a price fewer or their discount moved
+  (compared per unit price, never by id — `normaliseLines` re-ids), an
+  expense's amount or a payment changed/removed; an `expenses`/`incomes` row
+  edited or removed. Payments, refunds, returns, exchanges ADDING units, QC,
+  a DRAFT invoice, pricing an unpriced piece, deposit/return payments and
+  service-charge expenses pass (`test/approvalGateFlows.test.tsx` reruns the
+  return desk and debt payments through the rule).
+  - In their place a ⋯ with *Request edit* / *Request delete*: the SAME
+    dialog, Save reads *Send request* and asks *Why?*; `proposeChange(fn)`
+    (mock/store.ts) runs the mutation on a copy and `sendChangeRequest` posts
+    the changeset. **`ChangeRequest`** (CR-…, the seventh JSON exception:
+    `changeset`, wire form, taken under the user's go-ahead) — at most one
+    target, expense/income SET NULL; app SELECT/INSERT/UPDATE, no DELETE.
+    Approve commits it AS THE APPROVER (`approveChangeRequest`); a 409 or a
+    refusal makes it STALE. One AuditLog row per decision.
+  - Financial & Report → **Approvals** (`/finance/approvals`, approver-only,
+    nav badge): *To approve* / *History*. `usePendingChangeRequests()` is the
+    one poll (Today's card, the badge and the "Change requested" tags; mock it
+    in tests and call `__pollChangeRequestsInTests()`). `useCanApprove()`
+    defaults TRUE without a provider, so page suites stay on the approver's
+    flow.
+  - ⚠️ The CLIs (`staff`, `accounts`) still set canApprove with OWNER — the
+    bootstrap door. ⚠️ Income & Expense has no edit dialog, so only *Request
+    delete* there; the inbound list offers *Request delete*, the invoice page
+    *Request edit* on its Purchase card (`InvoiceMoneyRequestModal`).
+- **A marketplace is a balance of its own — 2026-11-13** (Part A of the same
+  design; migration `20261113090000_marketplace_withdrawal`). *"The status is
+  no longer 'Held by marketplace' or 'Received', but only save the total amount
+  and the deduction … each transaction goes to the Shopee balance"* — because
+  the shop withdraws in bulk from Shopee's site and no withdrawal names a sale.
+  A Shopee or Tokopedia payment is in that channel's balance FROM THE SALE
+  (`marketplacePotOf` → `CashflowRow.marketplace`, always SETTLED on Income &
+  Expense); `movesBalance` / `potOfRow` keep it out of the Cash and Bank cards,
+  Latest balance and both reconciliations. Balance = Σ(amount − deductions) −
+  withdrawals (`marketplacePots`), one *Shopee balance* / *Tokopedia balance*
+  card each. A withdrawal is Add adjustment → Income → *Shopee/Tokopedia
+  withdrawal* (`IncomeReason` `PENARIKAN_SHOPEE` / `PENARIKAN_TOKOPEDIA`):
+  bank up, balance down, never revenue (P&L and charts skip it). No screen
+  offers or reads Pending/Received for marketplace money: PaymentsPanel has no
+  Status column, the Shopee upload writes deductions only (payment state and
+  date untouched), Transaction History reads such a sale "Paid · Shopee
+  balance" and counts it as received, *Mark as settled* is gone. ⚠️ The till
+  still STORES a marketplace part as PENDING — `applyReturnCredit` cuts it on a
+  return, which is what shrinks the balance — so `Order.settled` stays false
+  for these sales. ⚠️ `AppSettings.marketplacePotFrom` (`finance.marketplacePotFrom`,
+  written once by the migration): a payment stored SETTLED before it stays
+  bank; absent = no exception. ⚠️ Money already in the Shopee balance at the
+  cutoff has no opening figure, so withdrawing it double-counts the bank — an
+  owner decision. Same day: Transaction History exports what its filters show
+  (`ProTable` `extra`'s second argument), P&L has *Profit per invoice*
+  (`invoiceProfits`, number → faktur), and the faktur prints A4 landscape.
+- **Add back in stock, staff reserve a product, and Today — 2026-11-13
+  (Part C of `docs/superpowers/specs/2026-11-13-approvals-today-marketplace-design.md`).**
+  No schema change.
+  - **Service → *Add back in stock*** opens `ServiceBatchModal` BACK empty with
+    `bringAll`: a serial scanned or typed is checked (`backInStockBlock`,
+    lib/service.ts) and one that cannot come back says why on its OWN row;
+    every listed unit that can goes back in one press, a blank cost is no
+    charge (the bench's own Back in stock keeps "only costed rows"). The bench
+    is Batch name (sent date under it) · Total units · Warehouse (where it is
+    serviced) · Cost · actions.
+  - **Add reservation** asks name OR phone (`hasContact`), date + time, a
+    PRODUCT (each live variant's name and "n in stock", no serial; *A specific
+    unit* is a switch away) and the DP, prefilled from `dpRule` and written by
+    `recordDp` in the same save (0 = no DP). A product line is
+    `ReservationItem.skuId` with no unit — store contract `items[].skuId`, the
+    adapter projects and writes it and refuses neither/both. It holds nothing:
+    `unitItems` / `productItems` (lib/reservations.ts), `isVisit` = no unit
+    lines, so the till loads it like a visit (customer + DP, pick off the
+    shelf) and its DP holds until `heldUntil`. ⚠️ `expire.ts` finds only holds
+    with DIRESERVASI units, so a product-only DP gets no "Perlu putuskan DP"
+    task — the page shows Decide DP once `heldUntil` passes.
+  - **Today (`/today`)** is the first nav item, for `canApprove` only
+    (`navSectionsFor`, `TODAY_SECTION_KEY`; the page refuses anybody else
+    itself). Cards: *Needs restock* (`lib/restock.ts`: sold in 30 days, shelf
+    TERSEDIA + counted pieces below what sold), *Bank balance today*
+    (`balancesOfRows`, dotted until the eye; reconciled = `unreconciledPots`;
+    finance access only) and *Waiting for your approval* (`TodayApprovalsCard`,
+    from `usePendingChangeRequests()`). Below, every held unit
+    (`lib/todayStock.ts`) as a ProTable — warehouse, category, status facets —
+    with counted products as quantity rows.
+- **Shopee's deduction: the fixed lines, and the rest is Others —
+  2026-11-15.** *"Record what's fixed and add the other as Others."* Four
+  November Rincian Penghasilan (docs/shopee-fees.md) reconcile to the rupiah
+  with `lib/shopeeFees.ts`: admin 5,25%, proses Rp1.250, Gratis Ongkir XTRA
+  **1% capped Rp40.000** (the September 0,5% uncapped "half-rate" has ended),
+  Promo XTRA 4,5% capped Rp60.000/unit, Premi 0,5% and **PPh 22 0,5%** (new).
+  Komisi AMS and Biaya Transaksi are not estimated: on a stated payout they
+  are the remainder, `OTHER_FEES_LABEL` = **"Others"** (was "Biaya Lainnya",
+  which is also Shopee's own group holding Premi). The SPayLater and
+  affiliate switches on the upload are gone, and `ShopeeSaleFacts` lost
+  `shopeeVoucher`/`spayLater`/`affiliate`/`publishedShipping`. A stated
+  Gratis Ongkir above Rp40.000 warns Ukuran Khusus.
+- **A Shopee sale is in the Shopee balance once its payout is recorded —
+  2026-11-15.** *"At first when they make a transaction from Shopee, it is not
+  even in their Shopee account. But when they add a deduction or mark as
+  received or import an excel file, it will be added to the Shopee
+  balance."* This REVISES 2026-11-13's "in the balance from the sale".
+  - `marketplacePotOf(p, potFrom, released)`: a Shopee/Tokopedia payment is
+    the pot's when it has a `Settlement` (or is stored SETTLED); otherwise
+    `awaitingChannelOf` — `CashflowRow.awaiting`, PENDING, in no balance, not
+    the bank even on Accrual. Transaction History reads **Waiting for
+    Shopee**. The upload dates each payout at Shopee's own release time
+    (`releasedInstant`, Jakarta wall clock → UTC, `SettlementDraft.at`).
+  - ⚠️ **Only the upload records a payout** (owner, later the same day:
+    *"remove the Mark received … the best way is to upload an export, and
+    not to add the deduction manually, but can edit"*). *Mark as received*
+    shipped in v2026.11.15.2 and is gone; Edit transaction's "−" is drawn
+    only on a payment the upload recorded (`PaymentsPanel.canDeduct`), so a
+    deduction is corrected by hand and never started. "Recorded" is
+    `isRecordedPayout` — a settlement WITH a non-zero deduction. A zero-fee
+    settlement (what Mark as received wrote; there is no settlement delete)
+    releases nothing, the upload offers that sale again and replaces it.
+    ⚠️ Editing every deduction of a payout to zero sends it back to waiting.
+  - **The Shopee balance starts from Shopee's own figure**:
+    `AppSetting` `finance.shopeeBalanceBase` = 99287458 at
+    `finance.shopeeBalanceBaseAt` = 2026-11-15T14:50:37Z (21:50:37 WIB, the
+    last row of the owner's 15 Aug–15 Nov seller-balance report), written by
+    data migration `20261115090000_shopee_balance_base`. `marketplacePots(rows,
+    potBasesOf(settings))` = base + payouts RELEASED after it
+    (`CashflowRow.releasedAt` = the settlement's instant; the row itself stays
+    on the sale's day) − withdrawals after it. So re-uploading that report
+    counts nothing twice. Ad top-ups (Isi Ulang Saldo Iklan) are still recorded nowhere
+    (owner: ignore), so the balance drifts by them.
+  - **Pembayaran Tambahan is hidden on the upload** (owner, same day). It
+    appears because the till records a Shopee sale at the STORE price and
+    Shopee sold it at its own (261109TXYB12A2: about Rp6.243.750 in the POS,
+    Rp6.800.000 on Shopee, Rp6.273.750 paid out). The negative line is still
+    WRITTEN — it is what lands the real payout in the balance — but the
+    preview neither names nor flags it, and the row is ticked
+    (`PayoutReview` lost `ABOVE_RATES`; `shownFees`). Only an "Others" line
+    makes a row yellow now.
+  - **The Opening balance dialog is gone** (owner ask): `OpeningBalanceModal`
+    and its header button. The stored `openingCash`/`openingBank`/
+    `openingBalanceAt` still start the Cash and Bank cards.
+- **Profit per invoice is on the Statement — 2026-11-16.** *"Statement and
+  Profit per invoice should be combined (widen this and make the transaction
+  number clickable, add a column to see the profit per invoice)."* The
+  *Profit per invoice* tab is gone. On the Statement the transactions panel
+  is the wider column (xl 14 of 24); a transaction number that is a sale
+  opens its faktur, and an **Invoice profit** column (profit, margin under
+  it, from `invoiceProfits`) spans each sale's lines once — so the list
+  keeps an invoice's lines together and has no pages (one 560px scroll).
+- **A sale's own P&L is on its faktur — 2026-12-08.** *"Add a feature to see
+  the PnL per invoice."* A full small statement for one sale
+  (`saleProfitLoss`, lib/profitLoss.ts): revenue at the asking price,
+  discounts, charges, returns; HPP per piece and pieces back; gross profit;
+  the costs naming the sale (its payout's marketplace fees in BIAYA_ADMIN,
+  expenses with its `orderId` — ONGKIR, KOMPENSASI…); net and margin.
+  `profitLoss`, `invoiceProfits` and it share one set of pieces
+  (`saleContext`, `addSale`, `returnItem`, …), so Invoice profit IS the
+  sale's gross profit (it no longer reads `billAfterReturns`; differs only
+  on pre-2026-10-31 netted trade-ins and taken-back returns).
+  `InvoiceModal` shows *Invoice | Profit & loss* only when
+  `useStaff()?.canViewFinance` (outside the shell: never); the view is
+  `no-print` and outside `.invoice-print-root`, and the sheet stays mounted
+  (`.invoice-screen-hidden`, `@media screen` only) so Print is unchanged.
+  `test/saleProfitLoss.test.ts`, `test/invoicePnl.test.tsx`.
+- **P&L per invoice and per inbound — 2026-12-08.** *"Have a tab to see the
+  inbound and invoice in the PnL page, then in inbound, and then in sales
+  transaction only."* No schema change.
+  - Profit & Loss gained **Per invoice** (`invoiceProfits`, now also carrying
+    the sale's costs, net profit and net margin from `saleProfitLoss`; the
+    number opens `InvoiceModal` on *Profit & loss* via its new `initialView`)
+    and **Per inbound** (`inboundProfits`, lib/inboundProfit.ts). ⚠️ This
+    brings back the per-invoice TAB that 2026-11-16 folded into the Statement
+    — the owner asked for it again; the Statement's Invoice profit column
+    stays as it is.
+  - **Per inbound's period rule:** a purchase invoice RECEIVED and DATED
+    (`Po.date`) in the period, with every sale of its units TO DATE — "in
+    stock" is today's shelf, so the sales beside it are today's too. Said on
+    the tab.
+  - `/inbound/:id` has *Invoice | Profit & loss* for `canViewFinance` only
+    (`InboundProfitLossView`): net realised profit (profit on the units sold
+    − their write-downs − counted losses), margin, earned back (revenue of
+    the units sold ÷ total cost: buy + shipping/tax share + repairs + counted
+    lines at arrival cost); then sold / in stock / returned to supplier
+    (credit shown, not profit) / lost, and the counted lines.
+  - A sold unit is its LAST sale since its last buy-back, unless a standing
+    customer return follows; revenue = price − its discount-code share
+    (`netOfCode`, Profit per unit's split), cost = the Statement's
+    `costAt`, so its profit IS its gross profit there. A sale's charges and
+    marketplace fees are NOT split per unit (they stay on the sale's own
+    P&L). Losses come from `unitLosses` (the units' half of
+    `stockWriteOffs`, `countsAsLoss`-aware).
+  - ⚠️ **Counted products are not attributed**: the moving-average stock
+    model cannot tell which purchase a sold piece came from, so a counted
+    line shows bought / cost each / back to supplier / on hand (all
+    purchases) at average cost, with a note, and is in no realised figure.
+  - `test/inboundProfitLoss.test.ts`, `test/inboundPnl.test.tsx`.
+- **Made and making on both P&Ls — 2026-12-09.** *"The P&L should show, per
+  invoice: what they buy, how much they are making, and how much they have
+  made … both for invoice and inbound"*, and *"make the copywriting more
+  professional"*. Decided: **made = realised profit, making = projected
+  profit**. No schema change.
+  - **Inbound:** realised = the net realised profit as before; projected =
+    realised + Σ over units in stock of (asking − cost now), asking =
+    `priceOf(unit, Sku.price)` (lib/unitPrice.ts). A unit in stock whose
+    asking is 0/none is OUT of the projection and named (`unpriced`, a
+    warning on the view). Projected margin = projected ÷ (sold revenue +
+    priced stock at asking). Capital recovered = the old *earned back*.
+    Counted products stay out. ⚠️ "In stock" includes units at QC, service
+    or adjusted out for internal use (as the table always did).
+  - **Sale:** projected = net profit; realised = net profit − outstanding
+    (`saleProfitLoss.realisedProfit`), outstanding = `customerDebtOf` capped
+    at the bill after returns (`saleCollection`) — so collected = settled net
+    of refunds + money a marketplace holds + the trade-in's TUKAR_TAMBAH
+    share. Equals projected once paid; below zero while mostly unpaid.
+  - Both views open with a KPI row (`PnlKpiRow`, components/PnlStatement):
+    Purchase cost · Realised · Projected · Capital recovered, and Sale value
+    · Realised · Projected · Outstanding ("Collected X of Y"). Per invoice
+    gained *Realised profit (collected)* (margin now under Projected); Per
+    inbound gained *Projected profit* (date now under the code); both exports
+    carry every figure as its own column. Copy: Laba terealisasi, Proyeksi
+    laba, Modal pembelian, Nilai penjualan, Modal kembali, Sisa tagihan,
+    Sudah dibayar, HPP, Posisi persediaan, Dihapusbukukan.
+  - **A sale has its own page** (owner, same day: *"click it in the history
+    of transaction, and it will actually open up a new page like inbound,
+    not like a popup"*): `/finance/transactions/:orderId`
+    (routes/finance/SaleDetailPage.tsx) — back arrow + code, Print invoice
+    (the faktur popup, printing unchanged) and Edit transaction / Request
+    edit (`EditTransactionModal`, `requestMode` as on the list); *Invoice |
+    Profit & loss* for `canViewFinance`, `?view=pnl` opens on the P&L. The
+    order number in Transaction History is a `SaleLink` (a real anchor); the
+    receipt icon still opens the popup, and a phone card tap still opens the
+    full-screen sheet. The inbound page's P&L links its sales to the page
+    (`saleLinks`); the P&L page's Statement lists and Per invoice tab KEEP the
+    popup — navigating away would drop the period and tab being read.
+  - `test/inboundProfitLoss.test.ts`, `test/saleProfitLoss.test.ts`,
+    `test/inboundPnl.test.tsx`, `test/invoicePnl.test.tsx`,
+    `test/saleDetailPage.test.tsx`.
+- **Collected, with a note of what a marketplace holds — 2026-12-09.**
+  Owner: *"Collected, but give note still in Shopee balance."* Collected and
+  realised profit are UNCHANGED (they keep counting marketplace money); a
+  secondary line says how much of it is not in the shop's cash or bank.
+  - `saleMarketplaceMoney(db, order)` (lib/marketplacePot.ts), per channel:
+    `inBalance` (released — `marketplacePotOf`; only "went into" the balance,
+    withdrawals are pooled) and `awaiting` (`awaitingChannelOf`). Same inputs
+    as `cashflowRows`: cutoff `settings.marketplacePotFrom`, released =
+    `isRecordedPayout` of the payment's settlement, `inBalance` false in no
+    pot, DUE skipped. Gross payment amounts (the part of Collected), not net
+    of the fee. Settled before the cutoff = bank = no note.
+  - Shown on the sale P&L's Realised profit and Outstanding cards
+    (`PnlKpi.more`), under Collected on the sale page's Payments card, and
+    under the realised figure on Per invoice (short form); Per invoice's
+    export gains *In marketplace balance*, and *Awaiting release* when any
+    shown row has some. Copy via `useMarketplaceNotes` (PnlStatement).
+  - `test/marketplacePot.test.ts`, `test/invoicePnl.test.tsx`,
+    `test/saleDetailPage.test.tsx`, `test/inboundPnl.test.tsx`.
+- **P&L tabs: Statement · Sales · Inbound · By month — 2026-12-09 (later
+  that day).** Owner, with Olsera's "Laporan Laba Rugi" export as the model:
+  *"not complicated, no 6 liners per invoice, just the sales … from who and
+  when, what's the cost, revenue, profit … the potential profit if not sold
+  yet"*, then *"not on the same page — Statement, Sales (the per invoice one),
+  Inbound, By month"*. No schema change.
+  - **Sales** (`SalesProfitTab show="sales"`): one row per invoice — date,
+    invoice, customer, items sold (`InvoiceProfitRow.items` / `itemsText`,
+    returned pieces left out), revenue, cost, profit = revenue − cost (the
+    gross figure, like Olsera; selling costs stay on the Statement). Totals
+    under the heading and in a total row. **Inbound** (`show="inbounds"`):
+    per purchase dated in the period — sold n / bought, revenue, cost,
+    profit of what sold to date, units not sold yet and *potential profit*
+    (`InboundProfitRow.potentialProfit` = projected − realised: unsold priced
+    units at asking − cost). Each has its own Download (.xlsx numbers so
+    Excel sums them; .pdf in Rp) with a Total row. Each tab's body is drawn
+    only while it shows.
+  - **Removed tabs:** Profit per unit, Per invoice, Per inbound (their
+    realised/projected/collected columns live on each sale's and inbound's
+    own P&L). `unitProfits` stays in lib (tested) with no screen.
+  - **By month:** three KPI tiles (Revenue, Gross profit, Net income of the
+    picked month, ▲/▼ % vs the month before), then `MonthlyColumnChart` —
+    grouped columns (slots 1–3 blue/orange/aqua, validated light and dark),
+    ≤24px, 2px gap, 4px rounded data end, a loss below the zero line,
+    hover/focus a month for all six figures — then the six-figure table.
+    Months before the first with any figure are left out (was twelve months
+    of lines along zero). `TimeSeriesChart` stays for Income & Expense.
+  - **Sale P&L:** the six-line Summary is removed (*"no 6 liners per
+    invoice"*): KPI strip, item table, selling costs.
+  - `test/salesProfitTab.test.tsx`, `test/inboundPnl.test.tsx`,
+    `test/invoicePnl.test.tsx`, `test/profitLossSummary.test.tsx`,
+    `test/profitLossInvoices.test.tsx`.
+- **Six lines first on every P&L but the inbound's — 2026-12-09.** Owner:
+  *"Make sure the PnL covers these: Revenue, COGS, GP, Opex, EBIT, Net
+  income — in order. Then the detail can be seen below these 6 lines."* No
+  schema change; figures unchanged.
+  - `pnlSummary` (lib/profitLoss.ts) gives the six from a period's totals —
+    revenue, COGS, gross profit, operating expenses, EBIT (=
+    `operatingProfit`), net income — each with `ofRevenue` (signed; a cost
+    negative). `salePnlSummary` does one sale: its selling costs (`costs`)
+    are its Opex and EBIT = net income (both shown, so it reads as the main
+    P&L). `PnlSummary` (components/PnlStatement) draws them: amount (COGS
+    and Opex bracketed), *% of revenue*, GP/EBIT/Net bold over a rule, a
+    loss bracketed + error colour + "Loss". ⚠️ Net income − EBIT is the
+    non-operating result: NOT a seventh line, an info tip on Net income.
+  - **Statement tab:** the six, then *Details* — the full statement in the
+    same order, sections named as the six; non-operating is one section
+    (*Non-operating income & expenses*) parted by two `subheading` rows.
+    Lines still pick their transactions. The Statement export writes the six
+    (with % of revenue) and then the details. **By month:** six columns in
+    that order; the graph has six series with COGS and Opex off by default
+    (`TimeSeriesChart` `defaultHidden`; slots 5–6 magenta/green, validated
+    both modes). **Sale P&L:** the six under the KPI strip, ABOVE the item
+    table; the costs table is headed *Operating expenses*; the old gross →
+    net block is gone. Inbound P&L unchanged (no Opex).
+  - Labels EN / ID: Revenue / Pendapatan · Cost of goods sold (COGS) /
+    Harga pokok penjualan (HPP) · Gross profit / Laba kotor · Operating
+    expenses / Beban operasional · EBIT / EBIT (laba operasional) · Net
+    income / Laba bersih. "Net operating income"/"Pendapatan bersih
+    operasional" and "Net profit" are gone from the statements; "Biaya …
+    operasional" → "Beban …".
+  - `test/profitLoss.test.ts`, `test/saleProfitLoss.test.ts`,
+    `test/profitLossSummary.test.tsx`, `test/invoicePnl.test.tsx`.
+- **Photos on request, a short list of hand-overs, and lists answered per
+  question — 2026-11-16** (owner). Three changes, both bots.
+  - **Photos go only when the customer asks** (`asksForPhotos`, policy.ts).
+    This REVERSES 2026-10-28's "photos are SENT with a recommendation": the
+    rules bot no longer fetches them for a recommendation, the conduct rule
+    and prompt say "only when asked", `converse` sends a draft that attaches
+    photos unasked back once (`PHOTOS_UNASKED`) and then drops them, and
+    draft.ts queues no WA_IMAGE unless the burst asked — whichever bot wrote it.
+  - **A person takes exactly these** (`routeMessage` → `handoverCase`, before
+    any model): asking for an admin (`asksForPerson`, now also "Chat admin",
+    "hubungi admin", "sambung ke admin", "minta nomor admin", "cs nya
+    mana"); negotiation and closing (unchanged); a video call, a video of
+    the unit or a phone call (new topic `video_call`); a unit's defects —
+    minus, lecet, dent, whitespot — (`unit_details`, rule `defect`) and, once
+    this chat has had photos (`photosSent`, an unretracted WA_IMAGE since the
+    reset point), more detailed photos (`photo_detail`); a delivery ADDRESS
+    (`shipping_quote`, rule `address` — see the follow-up below); and servicing (new topic `service`), a past purchase (`service`, rule
+    `past_purchase`), complaints and **every warranty question**
+    (`warranty_claim`, rule `warranty`). ⚠️ Warranty REVERSES "answered from
+    the approved answers", and defects REVERSE 2026-10-28's "marks only when
+    asked" — the bot never lists QC's marks now (faults are still said
+    upfront, and "belum pernah servis" still is). Each has its own holding
+    line (`RULE_LINE`) and task head (`Perlu atur video call`, `Perlu urus
+    servis`, `Perlu cek pembelian lalu`, `Perlu kirim foto detail`).
+  - **The bot never brings up an admin.** The admin line is the owner's
+    "Oke kak, aku sambungkan ke admin ya", and only the `human` topic says
+    it; a reply naming an admin/CS is sent back once (`ADMIN`) and then loses
+    the sentence, and a hand-over line naming one is replaced by the topic's
+    fixed line (`mentionsAdmin`).
+  - **A numbered list is answered per question** (`questionList.ts`): "1." /
+    "1)" / "1 -" lines, bullets, or "1. … 2. …" inline, 2–6 items. Each item
+    is routed and answered ALONE — the AI with the list in its note
+    (`itemFocusNote`), the rules by `runRules` itself — and put back as the
+    question, its answer, a blank line (`formatItemAnswers`; a closing line
+    two answers share is said once). An item a person takes gets its holding
+    line under it. The first hand-over is the row's; the rest are
+    `extraHandoffs`: each its own `ChatAction` (one OPEN per kind still
+    holds) and listed on the row as `entities.handoff.also`. A failed AI item
+    fails the turn and the rules answer the whole list. The rules bot also
+    answers the other questions of a non-list burst before the holding line
+    (`answerBesideHandover`).
+  - ⚠️ Open owner questions: the approved COD answer still quotes a fixed
+    Rp180.000 Jabodetabek; "pernah diservis?" about a shelf unit now goes to
+    a person although QC recorded the answer.
+  - **Delivery: the bot gives general info, a person estimates — follow-up
+    the same day** (owner: *"they can offer the estimation, and ask for the
+    address, but the moment the customer gives a real address it should be
+    escalated"*). A cost question (`asksDeliveryCost`: "ongkir ke surabaya
+    brp?", "cod ke bekasi biayanya brp?") is the BOT's: the owner's
+    delivery/COD answer when one shares the customer's word, then
+    `reply.deliveryInfo` — the team works out the exact cost, send the full
+    address (kecamatan/kota). An ADDRESS is a hand-over (`ADDRESS` in
+    policy.ts: a street, kel/kec/kota with a name, "kode pos 40115", a maps
+    link, sharelok, "alamatku: …", a district like "Bekasi Timur" or
+    "Jaksel", or a WhatsApp location message) but only in a delivery context
+    — the bot's last reply asked for it (`askedForAddress`) or the message
+    itself is about sending (`DELIVERY_TALK`); "aku tinggal di Bekasi Timur"
+    is small talk and "luar kota" is not a place. Its line is "Siap kak,
+    alamatnya aku teruskan ke tim untuk dihitung ongkirnya ya". The AI is
+    told the same, `shipping_quote` left `HANDOVER_CASES`, and
+    `deliveryFigureUnvouched` sends back a draft whose delivery sentence
+    carries a figure no cited approved answer (or shelf price) states, then
+    drops that line. "Bisa cod?" alone is unchanged.
+  - **/chat files waiting chats by category** (same day): Photo / defect
+    detail, Complaint / service, Video call request, Delivery fee estimate,
+    then Negotiation, Ready to buy, Admin request, Booking, Price / stock,
+    Payment / DP proof, Trade-in, Customer sent a file, Other.
+    `lib/chatCategory.ts` reads them off the hand-over topic, its `also`,
+    and each open task's topic (`openTopics`, new on `GET /api/inbox`), a
+    task's kind only when no topic says anything; an unknown topic is Other.
+    No schema: `ChatActionKind` is unchanged, so `video_call`, `service`,
+    `shipping_quote` and warranty are all kind OTHER and share ONE open
+    task per chat — the categories come from the topics, not the kinds. The
+    thread list draws a coloured `CategoryTag` (always with words) per
+    waiting chat and a row of chips above it, "All" first, with counts; the
+    waiting bubble's caption is "Needs your reply ·" plus the same tag.
+- **Stock In / Stock Out are one form each — 2026-11-16.** *"Switching
+  between modals is confusing."* This SUPERSEDES the 2026-10-30 hand-off
+  (Service and the two returns closing the batch and opening a dialog of their
+  own). Each button opens ONE dialog, titled **Stock In** / **Stock Out**, with
+  the type picked by a labelled radio row at the top; picking one swaps the
+  form below **in place**, and no second dialog opens for it.
+  - **Out:** Internal use (write-off) · Send to service · Return to supplier ·
+    Stock transfer. **In:** Stock transfer · Return from customer · Back from
+    service (`reasonsFor`). ⚠️ Stock In's *Internal use* (a written-off unit
+    found again, or counted pieces from nowhere) is no longer offered; the
+    batch's IN/INTERNAL path and `batchProblems` are kept, unreachable from
+    here. A written-off unit comes back through a stock count's
+    `OPNAME_DITEMUKAN`.
+  - **The bodies are the screens' own forms, embedded**: `ServiceBatchForm`
+    (`ServiceBatchModal` is the same component in its own dialog),
+    `SupplierReturnForm` (gained `onCancel` for a dialog-style footer) and
+    `CustomerReturnForm` (`CustomerReturnPanel` with `embedded`). Every other
+    door — the Service page, the QC row, Returns — opens exactly what it did.
+    `components/EmbeddedFooter` draws an embedded form's buttons where a Modal
+    would, and the dialog's own footer is drawn only for the batch types,
+    whose button now names the type (*Log 1 transfer*, *Log 1 write-off*).
+  - **A switch keeps each type's draft**: an embedded form, once opened, stays
+    MOUNTED (`hidden` + `inert`) while the dialog is open, and the batch grid
+    keeps its rows on this device as before. Closing the dialog drops the
+    service and supplier drafts (they were never kept); the customer return
+    keeps its draft under the Returns page's keys, as it always did.
+  - A scan with no field focused goes to the type showing: the service form's
+    add box, the customer return's lookup (`scanRef`); Return to supplier says
+    to search its box. `focusScanTarget` skips a box inside `[hidden]` /
+    `[inert]`, or the kept-but-hidden forms would claim the re-arm.
+  - **On a phone the two buttons are words**, in a `FooterToolbar` at the foot
+    with an icon Export beside them — no float fan on Inventory any more.
+    ⚠️ Moved under the app bar, Export behind More, the same day — see "The
+    phone, redesigned".
+- **Instagram — DMs in /chat, a Comments tab, the bot on both — 2026-11-16**
+  (owner-approved, new tables included; spec
+  `docs/superpowers/specs/2026-11-16-instagram-design.md`, owner's guide
+  `docs/instagram-connect.md`, migration
+  `20261116120000_instagram_dms_and_comments`). Straight to Meta with the
+  **Instagram API with Instagram Login** (`graph.instagram.com`, scopes
+  `instagram_business_basic|manage_messages|manage_comments`), same app, same
+  public `/webhook`, Graph **v25.0** — the one shared constant.
+  - **The thread key IS the channel: `ig:<IGSID>`** (`packages/domain`
+    `chatChannel.ts`). An Instagram DM is a `WaMessage` (`waMessageId` =
+    `ig:` + mid) and every chat table keyed by `from` — memory, tasks, profile,
+    runs, recall, watches, proposals, `ChatMedia` — serves it unchanged, so the
+    draft pass, hand-overs, categories and alerts are WhatsApp's code. No
+    channel column (a second truth the key already holds); a wa_id has no colon,
+    so nothing keyed by one can match an Instagram thread.
+    `ChatMedia_shape`, `ReservationProposal_from_waid` and `wa_thread_delete`
+    take the key (the delete also drops that sender's `IgRawEvent` envelopes).
+  - ⚠️ **An `ig:` key is never a phone.** `phoneForms` returns `[]` for one
+    (no customer, order or booking is read through it), `toE164` throws, the
+    bot creates no `Customer` for an Instagram sender (the profile holds the
+    name), phone-keyed booking tools answer `NO_PHONE_BOOKING`, and an approved
+    Instagram request books with `phone` and `customerId` null. The agent API
+    token's `waId` is the thread key — still no route takes one from a request.
+  - **The outbox kind follows the recipient.** `enqueueOutbox` stores a
+    `WA_REPLY` / `WA_IMAGE` addressed to an `ig:` key as **`IG_DM` /
+    `IG_IMAGE`** (`outboxKindFor`), so none of the fifteen writers needed a
+    branch; readers of "what was sent to X" filter `REPLY_KINDS` /
+    `IMAGE_KINDS`. `claimOutbox(…, {only|except})`: the WhatsApp pass claims
+    everything but `INSTAGRAM_OUTBOX_KINDS`, `apps/worker/src/igSend.ts` only
+    those (`IG_DM`, `IG_IMAGE`, `IG_REPLY`, `IG_PRIVATE_REPLY`, `IG_HIDE` — the
+    last three new enum values). A DM is cut into ≤ 1000-UTF-8-byte parts
+    (`splitForInstagram`) and its progress kept on the row, so a retry sends
+    only the rest.
+  - **Instagram's window, everywhere:** 24 h for anybody; a STAFF reply up to
+    7 days tagged `HUMAN_AGENT` only with `IG_HUMAN_AGENT=1` (api.env, once
+    Meta approves the feature); nothing past that (`igReplyMode`,
+    `routes/threadWindow.ts`). The bot hands over past 24 h as on WhatsApp's
+    Cloud API; follow-ups and request approvals never treat an Instagram thread
+    as Baileys. Sent Instagram items are never editable or unsendable.
+  - ⚠️ **Pictures go by URL** — Instagram fetches, it takes no upload — and the
+    only public origin is the funnel, which publishes `/webhook/*`. The worker
+    writes a random `payload.mediaToken` onto the `IG_IMAGE` row and hands Graph
+    `IG_MEDIA_PUBLIC_URL/<row>/<token>`; the webhook serves those bytes only
+    for that row, while queued/sending/sent, not unsent, under 24 h
+    (`apps/whatsapp-webhook/src/media.ts`). JPEG/PNG only.
+  - **Inbound** (`apps/whatsapp-webhook/src/instagram.ts`): raw first, DMs
+    (echoes, deletions and the account's own skipped; a postback reads as its
+    title), comments in BOTH documented shapes with an `IgMedia` stub
+    (`fetchedAt` = the epoch = never fetched). `IgSettings.autoReply` (OFF until
+    the owner switches it) answers a person's FIRST top-level comment on a post,
+    once, with the public template and the private-DM template.
+    ⚠️ `IG_APP_SECRET` is a second signing key accepted for `object:
+    "instagram"` bodies only — Meta does not say which secret signs Instagram
+    Login webhooks; `webhook.ig.signed_with` logs which one did.
+  - **The worker's sync pass** (`igSync.ts`): an `IgContact` per sender (User
+    Profile API; the name also fills the thread's unnamed rows), posts'
+    caption/picture/link (refetched daily while commented on), `/me` hourly into
+    **`IgConnection`** (singleton), a staff WhatsApp alert per NEW comment (once
+    per author per 15 min), and the **token refresh every 7 days**, written back
+    into `IG_TOKEN_FILE` (temp + rename, 600). ⚠️ The token lives in
+    worker.env ONLY — never api.env, the database, a log or a doc; Instagram's
+    Graph calls take `igFetchImpl`, never `fetchImpl` (that one is rewritten to
+    the Baileys gateway). Grants: agent SELECT/INSERT/UPDATE on `IgContact` and
+    `IgConnection`, column UPDATEs on `IgMedia` (the fetched columns) and
+    `IgComment.replyCommentId`; app SELECT/INSERT/UPDATE on comments, media and
+    settings; DELETE for neither.
+  - **API:** `/api/inbox?channel=instagram` (absent is WhatsApp, the list it
+    always was), every `/api/inbox/:phone` route takes an `ig:` key
+    (`threadParam`), threads carry `channel`, `username`, `humanAgentOnly`;
+    `/waiting` adds `instagram` and `comments`. `/api/instagram`: comments
+    (filter, search), reply, the one private reply (7 days), hide/show, done —
+    each its outbox row and `AuditLog` line in one transaction — settings (PUT
+    owner) and the owner's connection card. ⚠️ `/waiting` adds `instagram`
+    and `comments` only when asked `?instagram=1` — an existing test pins the
+    plain answer. Delete conversation on an Instagram thread is confirmed by
+    its @username (or IGSID).
+  - **Web:** Chatbot → Chat has a WhatsApp | Instagram `Segmented` above the
+    thread list (`?channel=`), the same three columns, an Instagram thread
+    named `@username` and never by its key, and reply-box copy for the
+    7-day/closed windows; `/chat?phone=ig%3A…` opens the Instagram inbox.
+    **Comments is a tab** (between Chat and Knowledge Base, `CommentsPanel`;
+    `/chat?tab=comments`), not a nav leaf: the Chatbot leaf is where the badge
+    already sends people. Settings has the owner-only `InstagramCard`. The
+    sidebar notice and the Chatbot badge add NEW comments
+    (`lib/instagramApi.ts`, `hooks/useChatWaiting.ts`).
+  - Not built: edit/unsend on Instagram (no API), reactions, story features,
+    `/new` for Instagram testers, a `Customer` from an Instagram chat.
+- **The bot stops making people wait, and stops repeating itself —
+  2026-11-16, later** (owner: *"the shop still answers with full stops which
+  is rude, and it is too demanding. It keeps repeating itself, especially when
+  the store is not open … If we have a bunch of questions and we know nothing,
+  just say ONCE … Don't repeat yourself unless the user asks for it."*). This
+  REVERSES three earlier rules: 2026-10-27's "Bentar ya kak, aku cek dulu"
+  hand-over lines with the closed-shop sentence on every one ("The bot never
+  goes silent" keeps its safety net, not its wording); 2026-10-28's fixed
+  "Gimana kakk? Kakak juga bisa lihat unitnya langsung di toko kita" on every
+  recommendation; and the first cut of 2026-11-16's lists, which put a holding
+  line under every item a person takes.
+  - **One last step for every reply** — `finishReply` (packages/agent
+    `voice.ts`), called by the worker on the AI's and the templates' replies,
+    the never-silent line and the follow-ups: the emoji rule, then
+    `casualPunctuation` (packages/domain — no full stop ends a line; a
+    mid-line sentence end becomes a line break; numbers, "10.00", "Jl.",
+    "a.n.", "..." and URLs keep their dots; the approval and rejection
+    messages use it too), then no repetition against the shop's earlier
+    replies in this conversation (`earlierReplies`, 40, since the reset
+    point): any sentence (3+ words) nearly repeating one of the last SIX
+    replies goes, unless the customer asked to hear it again ("tadi
+    berapa?", "ulang dong") or it is a figure they are asking about; each
+    half of the closer once per conversation; the closed line once per
+    closed period (`closedSince`, from 20:00 Jakarta); empty → a short
+    fallback no recent reply used. Deterministic, `test/voice.test.ts`.
+  - **The team confirms a thing ONCE, and the chat goes on.** Every
+    hand-over line is now `Untuk {X} nanti tim kami {verb} ya kak`
+    (policy.ts `HOLDING_LINE`/`RULE_LINE`; old wordings stay in
+    `OLD_HOLDING_LINES` so /chat still labels them Bot). Said again it
+    becomes "Soal X masih dicek tim kami ya kak", then nothing; several in
+    one reply are ONE line, "Untuk garansi dan ongkirnya nanti tim kami
+    konfirmasi dulu ya kak". The closed-shop line (`CLOSED_LINE`) is its own
+    line. Beside an informational hand-over (stock, unit details, price,
+    photos, video call, other, a warranty QUESTION — `keepsTalking`) the
+    reply ends with one light needs question (`reply.keepTalking`: usage →
+    budget → preferences, "Oh iya kak, …"); the rules add it in `done()`, the
+    worker adds it to an AI hand-over that asks nothing. Never after a
+    complaint, a payment, a bargain, closing, a file, an address or an admin
+    request. `passedOnToo` is called by nothing now. Tasks and categories
+    are filed exactly as before.
+  - **A list names what the team confirms once, at the end**
+    (`formatItemAnswers`): an item whose whole answer was a confirm line is
+    left out, its subject joins the one line under the answered items, and
+    the closed line follows once.
+  - **"Ok", "hmm", "makasih" are never a hand-over** (`isFiller`,
+    `isHesitant` in rules/understand.ts). The rules answer them without the
+    AI and without the "still checking" nudge; `converse` turns a hand-over
+    of one into a brief reply. "Hmm" gets room to ask ("Santai aja kak …"),
+    never "Siap kak".
+  - **The never-silent line rotates** (`safetyLine`): after a holding or
+    confirm line the customer gets a light question instead of a second
+    "bentar ya".
+  - **Less demanding**: at most one question per reply (`done()` adds none to
+    a reply that already asks); a need asked in any of the last three replies
+    is not asked again — the next one is, or nothing (`nextQuestion`
+    `recent`). "Ramah di kantong", "budgetnya gk banyak", "yang murah"
+    (`Understanding.cheap`) show the cheapest units and ask the budget range
+    gently (`reply.lowBudgetAsk`); "Sebutin aja tipenya" is gone. The AI is
+    told all of it (conduct.ts `punctuation`, `repeat`, `questions`,
+    `listen`, `team_confirms`), sees its last six replies (was three) with a
+    stronger "never repeat" rule, and its turn window is 14 turns (was 8):
+    ~400–900 more uncached input tokens a call.
+  - The model is unchanged (`AppSetting chatbot.model`, else
+    `CHATBOT_MODEL`; an OAuth token defaults to Haiku 4.5).
+- **A return's units are picked in the form, not a popup — 2026-11-16**
+  (owner: "yes"). This REVISES 2026-09-25's picker dialog. After the
+  transaction number / marketplace order number / serial is looked up, the
+  sale's units appear INLINE under the box (`pickerBlock` in
+  `CustomerReturnPage.tsx`): name, serial, price, grade, all ticked, counted
+  lines whole, *Add n units* to put them in the return table and an × ("Not
+  this sale") to drop the list. One transaction at a time and the exchange
+  table are unchanged. Shared by Returns and Inventory's Stock In → Return
+  from customer, so the embedded form no longer opens a dialog over a dialog.
+- **/chat opens at the latest escalated request — 2026-11-16** (owner: *"if
+  the chat is escalated, it should automatically open up to the latest
+  request"*). With no `?phone=`, the inbox opens the thread whose newest
+  message is waiting for a PERSON (`newestWaitingThread`, `lib/chatOpen.ts`:
+  a hand-over, or a pending message in a chat with the bot off — the
+  sidebar count's rule), on a phone too; with none waiting, the old
+  behaviour (desktop: first unanswered, phone: the list). Once per visit
+  (`autoPicked`), so a poll never moves somebody off a chat they chose.
+  Opening any thread — click, `?phone=`, or that auto-pick — centres its
+  LATEST `data-waiting` bubble and flashes it (`data-flash`, 2.4 s); with
+  nothing waiting it lands at the bottom, as before.
+- **The phone, redesigned — 2026-11-16** (owner-approved mockup
+  `.context/mobile-design/`, spec
+  `docs/superpowers/specs/2026-11-16-mobile-redesign-design.md`). Everything is
+  gated on `compact` (below `md`); the desktop and the 768–991 tablet drawer
+  are unchanged.
+  - **Bottom tabs Sell · Stock · Sales · Chat · More** (`layouts/BottomTabBar`,
+    real `<Link>`s, icon + word, the chat waiting count on Chat). Sales is
+    drawn only with `canViewFinance`. **More** is a route, `/more`
+    (`routes/MorePage`): the account card, the sider's own sections from
+    `navSectionsFor` minus the four tab leaves, appearance, language, the
+    scanner chip and Sign out. The phone header with the hamburger is gone;
+    `StaffContext` (`hooks/useStaff`) hands the signed-in staff to pages.
+  - **The app bar** (`PageContainer`, compact): back, title, ONE labelled
+    action (the first `primary`, or the only one) and **More ▾**, an
+    `ActionSheet` of text rows holding the rest plus the page's `phoneMenu`.
+    The FloatButton fan is gone. `test/pageActions.ts` presses the button or
+    opens "More actions". A fixed `FooterToolbar` sits above the tabs via
+    `--nusantara-content-bottom`.
+  - **Lists** (`ProTable`, compact): search · **Filters (n)** · **Sort** on one
+    row; `FilterSheet` (chips with counts given the other filters, date
+    presets from `lib/datePresets.ts`, a draft applied by *Show n results*)
+    and `SortSheet` write the SAME `filters`/`ranges`/`sort` the desktop
+    headers do. A page's own filters ride in the sheet as `phoneFilters`
+    (applied as tapped). The stacked selects are gone.
+  - **Cards** (`DataTable`, compact): a `card` model (lead, title, tag,
+    subtitle, facts, body, meta, amount, amountNote, actions), a chevron on a
+    card that opens something, `cardGroup` sticky headings (+
+    `cardGroupAside` over the whole filtered group). An `expandable` table
+    opens inside its card and a `treeData` one lists its children under a
+    *Show n* toggle — **nothing scrolls sideways**; `cards={false}` is still
+    honoured. ⚠️ A test that clicked `.ant-table-row-expand-icon` on a phone
+    presses *Show details* / *Show n* on the card now.
+  - **Dialogs**: `ThemeProvider` puts `nusantara-sheet-full` on every Modal
+    and side Drawer while compact (full screen: ✕ left, body scrolls, footer
+    pinned, primary widest; `.ant-modal-confirm` and bottom sheets exempt),
+    and sets `controlHeight` 44 (48/32). Money boxes carry
+    `inputMode="numeric"`. `components/ScanButton` (phone only) reads with the
+    camera through `BarcodeDetector` and `deliverScan`, or focuses the scan
+    box for a handheld where there is none (iPhone Safari).
+  - **Screens**: Inventory — Stock In / Stock Out as two labelled buttons,
+    Export behind More, a card per line with `GradeTile`, the line full
+    screen with a card per serial and Set price · Print label · Edit unit.
+    Stock In/Out — the type as 2×2 labelled tiles (`role="radio"`), Scan.
+    Transaction History — cards under day headings with the day's received,
+    the sale full screen with Edit transaction + Print invoice pinned, Delete
+    at its foot; Upload / Export rows behind More (`ShownRows` hands the
+    filtered list up). Chat — auto-reply and *Waiting for you* strips, the
+    composer's tools as labelled chips. QC — grade as four big buttons, Scan
+    in the unit popup. Till — Scan beside the search, the grade tile on the
+    catalogue rows. P&L's tables are DataTables.
+  - ⚠️ Not done (owner decision or follow-up): the QC row's secondary
+    decisions (service, reject, not arrived, delete, photo) are still icon
+    buttons; the chat list keeps its own filter UI; raw antd `<Table>`s inside
+    dialogs (reservations, returns, reconciliation…) still scroll sideways.
+- **A sold unit can be bought back — 2026-11-17.** *"After a unit is sold
+  they can buy it back lah, we don't lock it."* The trade-in dialog (till,
+  Inbound → Trade-in, Edit transaction) refused any serial the shop knew; it
+  now refuses only one still in the shop (`canBuyBack`, lib/buyBack.ts — only
+  `TERJUAL` passes). Not a return: the sale stands. **Inbound & QC takes it
+  too** (owner report the same day, C02ST1HXGYFH on PI-2026/11-000013): the
+  serial box, the loose scan and the order form all ask `canBuyBack`, and
+  every door writes through `receiveInto`, so the unit moves onto the new
+  invoice as the same row. A line on the OLD invoice then reads SOLD.
+  **A sold serial typed OVER a unit already recorded** (the owner's half-typed
+  "C02ST1HX", 2026-11-18) does not rename it — that would make two units with
+  one serial. The typo unit goes (row and history, as Delete takes them) and
+  the sold unit is bought back in its place with the typo's product, cost,
+  grade, description, battery, price and invoice line.
+  - **The SAME unit row comes back** (`bookTradeIn`): this purchase's QC,
+    price and cost replace the last owner's; rack, marketplace override and
+    supplier invoice are cleared (`poId` null — and on Postgres `poItemId`
+    too, which the projection falls back to). One `DITERIMA` out of
+    `TERJUAL` — a new arrow in `packages/domain/unitState.ts`; matched on
+    (from, type) it cannot read as the genesis.
+  - **Cost is this round's only**: `boughtBackAt` (lib/service.ts) — repairs
+    from before the latest buy-back are the last sale's, not this unit's.
+  - The old invoice reads the line as **SOLD**, not waiting for a serial
+    (`receivingRows`). On Postgres the old receipt line closes with
+    `returnReason` `BOUGHT_BACK` ("Dibeli kembali", the events adapter), the
+    sold row is deletable from S/N history (`historyRowBlock`), and the old
+    sale can no longer be deleted (`cancelSale`, and the browser's
+    UNIT_MOVED).
+  - Edit transaction will NOT remove a trade-in that bought back a unit: it
+    would delete the unit's earlier purchase and sale. Its value can still be
+    corrected.
+  - ⚠️ Open: Profit & Loss costs a sold unit at its CURRENT cost, so after a
+    buy-back the first sale's margin is computed against the new buy price.
+    Fixing it needs a cost snapshot per sale line in the store contract.
+- **A story image of the price list, 2026-11-17.** Export stock → *Make a
+  story image* (`components/PriceStoryModal.tsx`): a 1080 × 1920 Instagram
+  story of the units on sale, in design E ("Modern", owner's pick of six
+  mockups; spec `docs/superpowers/specs/2026-11-17-price-list-story-design.md`).
+  - **Same units as the price list to copy** beside it: on sale, admitted by
+    the dialog's three filters, with an own sell price (`storyStock`,
+    lib/priceStory.ts); one row per variant with its lowest–highest price.
+    Units with no sell price are counted and reported, not shown.
+  - Per variant, kept on this device: a **before** price struck through
+    (empty = only the price now; one not above the price now is warned about,
+    never refused), the **NEW** tag (defaults on when every unit is `NEW`),
+    and leaving the row off. **Every word is editable** (Text tab); a field
+    never edited follows its default, so the promo dates move by themselves.
+    **Save as default** (2026-11-18) keeps the words for EVERY device in
+    `AppSetting` `story.*` (`AppSettings.story*`, one key per field, no
+    migration) — only words that differ from the built-in ones, so an
+    untouched promo period keeps moving. Precedence: this device's edits,
+    then the shop default, then the built-in words.
+    The shop's own photo can replace the laptop.
+  - Drawn on a canvas — the preview is the file (`priceStoryPaint.ts`); where
+    things go is pure and tested (`priceStoryLayout.ts`, a fake `measure`).
+    Pages are cut by card height and a product is not split across pages
+    unless it alone is taller than one. The laptop is the product photo the
+    owner supplied ("use this"), white cut away (`assets/story/laptop.png`).
+  - **On a phone** (below `md`) the dialog is preview-first: ‹ Page n of m ›
+    (and a swipe) over the picture, then *Rows on this page* as cards — an ×
+    takes a row off at once, *Removed (n)* puts it back — and a Text tab.
+  - Assets: the owner's `Logo Horizontal.png` (white lettering — it only works
+    on green) and Plus Jakarta Sans (SIL OFL, licence beside it) in
+    `src/assets/story/`.
+- **A balance column per pot, and a supplier payment has a date —
+  2026-11-18.** Income & Expense's *Latest balance* (cash + bank in one
+  figure, which read as a mismatch against the Bank card whenever there was
+  cash in the drawer) is two columns: **Cash balance** and **Bank balance**.
+  A row fills only the column of the pot it moved, with that pot's balance
+  after it; a row that moves neither (a seller balance, out of the balance,
+  voided, not settled) shows nothing. The top cash row equals the Cash card,
+  the top bank row the Bank card. The inbound invoice's payment dialog asks
+  **Payment date** (no future days): `PoPayment.at` is that day at the clock
+  time it was entered (`paymentInstant`; an edit on the same day keeps its
+  instant), and Income & Expense dates the row by it. The server already
+  writes `paidAt`/`recordedAt` from `at` on every edit — no migration.
+- **The chatbot audit — 2026-11-18** (Widatech only; spec
+  `docs/superpowers/specs/2026-11-18-chatbot-audit-design.md`, migration
+  `20261118120000_chatbot_audit`). Every night 01:00–05:00 WIB the worker's
+  `reviewPass` (apps/worker) sends each WhatsApp chat with bot replies it has
+  not read to **Sonnet 5.5 on the shop's own token** and stores what it flags
+  — seven categories (`ReviewCategory`), `BAD`/`IMPROVE`, the quoted words, a
+  one-line suggestion — in `ChatReviewRun` / `ChatReviewThread` (also the
+  cursor: `reviewedTo`) / `ChatReviewFlag`. The prompt is pure
+  (`packages/agent/src/review.ts`: the rulebook, shop facts, units named as
+  they read NOW). Two chats a tick; never while a line is BARU or a thread is
+  leased (ten minutes of that ends the night); a 429/overload STOPS the
+  night; a refused token FAILS it and **no weaker model is tried**.
+  - `/audit` (own full-screen layout, linked from the account menu) and
+    `/api/audit/*` are behind `Staff.canViewAudit` (`requireAuditor`). It is
+    on for `widatech` only, never in `/api/staff`, and set by the migration
+    or `ops/run staff --username <u> --audit on|off` — the owner can neither
+    see nor change it. The app may only dismiss a flag (column grant).
+  - `ops/run chat-review [--days N]` runs it now, any hour (prod only, the
+    worker's env); `pnpm --filter @nusantara/worker review` locally.
+  - ⚠️ `wa_thread_delete` takes a conversation's review rows with it
+    (`ChatReviewFlag.messageId` is RESTRICT). Server-side `fallbacks` on a
+    refusal is NOT sent — the shared `AgentClient` is the non-beta
+    `messages.create`; a refused chat is recorded with no flags.
+  - ⚠️ A test that deletes `WaMessage` rows must delete `ChatReviewFlag` and
+    `ChatReviewThread` first, as it does `ChatMemoryChunk`.
+  - **The reviewer's model is picked on /audit (2026-11-20).** The shop's
+    `claude setup-token` token is a 429 on Sonnet 5.5, so the first two
+    nights FAILED and reviewed nothing. `AppSetting chatbot.reviewModel`
+    (`packages/agent/src/reviewModel.ts`, `GET/PUT /api/audit/model`, the
+    *Reviewer* card; `AuditLog` line per change; no migration), read when a
+    run STARTS — a run keeps the model it began with (`ChatReviewRun.model`).
+    The list is Sonnet 5.5 (default), Opus 4.5, Haiku 4.5 — models that take
+    `output_config.format`; `reviewEffort` sends effort only where taken
+    (Haiku 4.5 400s on it). Sonnet 4.5 is left out (retires 2026-11-30).
+    This relaxes "no weaker model is tried": none is tried behind anybody's
+    back, but a person may choose one.
+  - **"Run the review now" is a button on /audit (2026-11-20)** — the
+    button form of `ops/run chat-review --days N` (1, 7 or 30 days).
+    `POST /api/audit/run` files `AppSetting chatbot.reviewRequest`
+    (`<days>|<ISO>`, an `AuditLog` line; 409 while one waits) and the
+    worker's `reviewTick` runs the pass outside the window on its next tick.
+    ⚠️ The API cannot run the review itself (the `ChatReview*` writes are
+    nusantara_agent's) and the worker cannot clear the request (it holds
+    SELECT only on `AppSetting`), so a request is ANSWERED, never cleared:
+    `pendingReviewRequest` is true until a run that STARTED after it has
+    ENDED. No grant, no migration.
+  - **/audit shows what needs attention, the rest is folded (2026-11-20,
+    owner: *"I only want to see the one I need to pay attention to"*).** Last
+    review (one line, red only when the LATEST run failed, with Run now) →
+    *Needs your attention (n)*: open flags, BAD first, a Dismiss per row,
+    one sentence when there are none → *Settings and history* folded: the
+    model, the 30 nights, every flag incl. dismissed. The fold opens by
+    itself when the latest run failed, because the fix is in it.
+  - ⚠️ **Every hand-over line must say what happens next (2026-11-23).**
+    `handOver` (converse.ts) let the model's `customer_message` through
+    unchecked whenever the turn had looked up stock (`answersTheRest`), and
+    that only proves the line invents no figure — an echo has none. So the
+    shop's chat got its own question back ("Kak, unitnya masih bawaan semua
+    atau udah bongkar?") and a job seeker a bare "Siap kak", both on
+    correct hand-overs. `saysWhatHappensNext` now applies to every line;
+    the lookups still vouch for a burst's figures.
+  - ⚠️ **`readReview` is lenient (2026-11-20).** Haiku 4.5's first real run
+    wrote ~5,000 output tokens over 2 chats and saved 0 flags: a fenced or
+    padded answer failed `JSON.parse` whole, and a handle written back as
+    `[m3 bot …]` matched nothing. It now takes the outermost `{…}`, reads
+    `m3` out of any spelling (`M3`, `3`), and normalises `missed sale` /
+    `Bad` to the codes. A chat already read keeps its cursor, so a chat
+    reviewed with its flags lost is not re-read unless its
+    `ChatReviewThread` row is removed.
+- **The bot sells without pushing — 2026-11-17/18** (owner: *"too know it
+  all"*, *"too aggressive … when it asks information it is too demanding"*).
+  - **"Mau cari macbook" is asked, not answered**: a query naming no model
+    (`genericQuery` in rules/run.ts) gets the usage question, then the budget,
+    once each, then a recommendation; a named model is answered at once.
+  - **The recommendation is the owner's shape** (`reply.recommend`): *"Oow
+    okee kalau untuk [need], yang cocok [unit] kakk, soalnya [reason]. Kalau
+    kakak mau yang [lebih mulus / spek lebih tinggi / lebih hemat], lebih
+    cocok yang [unit] kak, kakak tertarik yang manaa?"* The reason is unit
+    FACTS only (within budget, cheapest, chip) — no table says which specs
+    suit which use, so none is claimed. ONE other option: the cleanest grade,
+    else the step up, else a cheaper grade.
+  - **Never "Mau aku cariin?"** — something to go on → recommend; nothing →
+    "Siap kak". Questions say why ("Boleh tau kak, … biar aku carikan yang
+    cocok"), only use and budget are asked, and **nothing is asked beside a
+    hand-over or after "ok"** — `keepsTalking` answers false, REVERSING
+    2026-11-16's keep-talking. `conduct.ts` (`discover`, `recommend`) tells
+    the AI the same.
+  - Also: "buat edit video" is a use, not a photo request; "budget 20an" is
+    20jt; "berapa harganya?" after a recommendation prices that unit.
+- **The price list is the day's whole shop — 2026-11-18** (owner: *"don't
+  overshare the stock, just reveal it if only have <3"*). Nothing named →
+  every category (REVERSING "asks which line"), a line per variant AND
+  condition, `(tinggal n unit)` only below `PRICE_LIST_FEW_LEFT` (3), as chat
+  text, capped at `PRICE_LIST_MAX_LINES` (60). `priceListLines` takes an
+  optional `grade` and counts; Export stock passes none and is unchanged.
+- **A stock take is three tabs, and a typo is matched — 2026-11-19.** The
+  counting table is *All · Found · To check* (a `Segmented`, not antd `Tabs`:
+  Tabs' CSS made one jsdom role query in that page take a minute). *To check*
+  puts **Expected here, not scanned** beside **Scanned, not expected here**,
+  with a "Last scan" line under the scan box so a scan landing in another tab
+  is still seen. A serial keyed wrong reads as one row in each half;
+  `lib/opnameMatch.ts` (`suggestMatches`: OSA distance, `O`/`0` and `I`/`1`
+  equal, the `S` marker ignored, ≤2 slips on 8+ characters) lists likely
+  pairs above them, and *Match* — only on a NOT-IN-SYSTEM scan, never on one
+  that belongs elsewhere (two real units) — asks which serial is on the case:
+  the scanned one corrects the unit in place (`lib/unitRename.ts`, shared with
+  Edit unit, plus a `DICATAT` naming both serials, no `refCode` — a draft's
+  code may still be provisional and an unknown document refuses the commit),
+  the system's one just replaces the scan. No schema change; a draft still
+  moves no stock. **The sticker's serial line never clips**: `SerialLine` is
+  SVG text squeezed by `textLength` into the QR's width + 2 mm when bold
+  capitals would overrun it (12 characters used to lose one).
+- **A sale on the wrong serial is swapped at the stock take — 2026-11-19,
+  later.** *"The one that is actually sold is FVFFP4P3Q6L7 (wrong input as
+  FVFFP4LZQ6L7), so when SO, one is not in warehouse and 1 is missing."* Two
+  REAL units, so not a typo: the receipt's unit is on the shelf and reads
+  *Belongs elsewhere · Sold*, the one that left reads *Not scanned*. A scanned
+  unit the system calls `TERJUAL` gets **Swap** (and joins the likely-pair
+  card by the same distance rule); the dialog picks the missing unit (same
+  product first) and `lib/saleSwap.ts` does what Edit transaction does with a
+  changed serial: `takeUnitOffSale` on the scanned one (back where it was
+  picked from), the sale's serial and price move, the missing one gets a
+  `TERJUAL` under the sale's code noting the count. Refused when the scanned
+  unit moved on since its sale or the other is not `TERSEDIA`. No schema
+  change; `packages/db/test/store.test.ts` commits it as `nusantara_app`.
+- **The bot answers stock itself, and a hand-over line says what happens
+  next — 2026-11-20** (owner's test chat: *"why does it repeat itself"*, *"how
+  come you escalate stock to admin, you have access to it"*). Every stock
+  hand-over of that night was the CODE refusing the bot's own draft, never
+  the stock switch (it was on).
+  - **A budget never makes a unit "out of stock".** `search_stock` with a
+    `maxPrice` that filters out every unit the query matched now returns those
+    units anyway, cheapest first, with `overBudget: true` and a note saying
+    they ARE in stock (alternatives within the budget beside them). Before, the
+    Air M1 at 8jt under a 6jt budget came back empty with "not in stock right
+    now", the bot said "Air M1 belum ready", and `checkReply` refused it.
+  - `OUT_OF_STOCK` reads "belum / gak / tidak ready|tersedia" as a negative,
+    and only what follows the negation is checked as a claim — "Air M1 masih
+    belum ready kak" was read as the claim "ready".
+  - **A twice-refused price or "ready" is answered from the shelf**
+    (`shelfAnswer`, converse.ts) when the turn looked the shelf up: the units
+    found, the named one first, at most three, in the code's words. Only an
+    empty lookup still hands over. This replaces "Soal stok unitnya masih
+    dicek tim kami" / "Siap kak", which was voice.ts dropping that line as a
+    repeat.
+  - **The count is the owner's rule**: left 1 or 2 → the number ("tinggal 2
+    unit"); 3 or more → never a number, "stoknya masih lumayan banyak".
+    `checkReply` refuses a count of 3+ (`SCARCITY`, `STOCK_COUNT`) and a
+    "masih lumayan banyak" for a unit with fewer than 3 (`PLENTY`); the
+    prompt, `LEFT_NOTE` and the rules templates say it the same way.
+  - **A hand-over line must say what happens next** (`saysWhatHappensNext`):
+    a checking / confirming / passing-on word, and not 80% the customer's own
+    words. Otherwise the topic's fixed line goes out — the model had been
+    writing the customer's request back to them ("Boleh minta cycle count /
+    battery health untuk Air M1 yang sudah dibahas ya kak"). And a REPLY
+    that is mostly the customer's question said back (`echoesCustomer`: 60%
+    of its words theirs, no figure they did not give) is escalated to a
+    person instead of sent (owner, same day).
+  - **A battery question is the bot's** — a `unit_details` hand-over of one is
+    sent back once (`BATTERY_ON_SHELF`); only a PHOTO of the battery screen
+    stays a person's.
+  - `sanitiseReply` turns a copied JSON escape back (`13\"` → `13"`).
+  - voice.ts never thins a LIST (2+ bullet lines): the price list lost
+    near-identical lines as "repeats", leaving empty product headings.
+- **A visit is reminded twice — a day before, then an hour before
+  (2026-11-23).** *"Following up a visit 1 day before that or 1 hour before
+  the appointment."* This REPLACES 2026-10-27's one reminder at 09:00 on the
+  day. `dueReminder` (apps/worker followUp.ts): `visit_reminder` from 24 h
+  before, at the visit's own clock time ("besok jam 15.00 … Apakah jadi
+  datang kak?"), and `visit_reminder_hour` from 1 h before (the time and
+  `SHOP_ADDRESS`). Each once per visit (`payload.followUp` +
+  `reservationId`); a visit booked less than 6 h before its day-before
+  moment gets only the hour one, and one booked after a moment never gets
+  that one. The answer to EITHER is read by code (`remindedVisitFor`).
+  Same window rule as before: past 24 h only through the linked device.
+  Also from the owner's test chat that night: the shelf answer is only for a
+  question about the shelf, and "okkkk" is filler.
+- **Instagram on a Unified-login token, 2026-11-23.** Meta no longer offers
+  a new app "API setup with Instagram login" — only **Unified login**, whose
+  token is a Business Integration System User token starting `EAA`. The
+  shop's app is a new one (`Macbook Nusantara POS`, 1881665036340787, owned
+  by the Macbook Nusantara business; the WhatsApp-era app 2157052578394015
+  belongs to another login). `@nusantara/instagram` tells the two apart by
+  prefix (`isBusinessToken`): an `EAA` token goes to `graph.facebook.com`
+  with the same edges, reads the account as `GET /{IG_USER_ID}?fields=…`
+  (its `/me` is the system user), is never refreshed, and the worker
+  subscribes the account to the app's webhooks once per start
+  (`subscribeApp`, `POST /{IG_USER_ID}/subscribed_apps`). Deliveries are
+  signed with the NEW app's App Secret — `IG_APP_SECRET` in webhook.env.
+- **The Shopee balance is a place money is paid from, and it syncs from
+  Shopee's report — 2026-11-23** (owner: *"we can only keep one, both for
+  shopee, bank, and cash … add shopee as a payment method … the final balance
+  should be Rp188.175.685"*). Migration
+  `20261123120000_shopee_balance_method_and_base` (data only).
+  - **One place for balances**: Income & Expense's Cash, Bank and Shopee
+    balance cards. Transaction History lost *Paid in cash & bank* and *Paid
+    into Shopee & Tokopedia balance* — they summed every listed sale ever and
+    never a withdrawal, so they could not agree with a balance.
+  - **`SALDO_SHOPEE` ("Shopee balance")** is a payment method for Income &
+    Expense adjustments (`ADJUSTMENT_METHOD_CODES`; never on a withdrawal).
+    `accountOfMethod` gives it no cash/bank pot BY NAME;
+    `sellerPotOfMethod` (marketplacePot.ts) puts the row in Shopee's pot with
+    `releasedAt` = its own instant, so `marketplacePots` takes it off (an
+    expense) or adds it (an income) after the base like any other movement.
+  - **The upload records the balance's own movements**
+    (`lib/shopeeBalanceMovements.ts`): each *Isi Ulang Saldo Iklan/Koin
+    Penjual* row → a MARKETING expense paid through `SALDO_SHOPEE`; each
+    *Penarikan Dana* → a `PENARIKAN_SHOPEE` income by TRANSFER. Only rows
+    AFTER the base, and per kind + Jakarta day + amount the report's count
+    less what the POS already holds, so a repeat upload writes nothing.
+    `createdAt` is Shopee's own instant, so `typedAt` puts the row at the
+    hour it happened — which is what the base is compared with. Written in
+    the same `mutate` as the payouts.
+  - **The base moved to Rp188.175.685 at 2026-11-23 13:54:42 WIB**
+    (`2026-11-23T06:54:42Z`, the owner's report's last row). The POS had
+    Rp189.063.685: the 15 Nov base plus the seven payouts since, exactly
+    Shopee's, and the Rp888.000 gap was the eight ad top-ups since 15 Nov,
+    which nothing could record before this.
+  - **November's ad top-ups are rows** (owner, same evening): migration
+    `20261123150000_shopee_november_ad_topups` writes the report's 23 top-ups
+    (1–23 Nov, Rp2.553.000) as MARKETING expenses through `SALDO_SHOPEE`, ids
+    `e_shopee_ad_<YYYYMMDD>_<HHMMSS>` (WIB), attributed to `widatech`. All
+    before the base, so the Shopee balance does not move; they are for the
+    record and Profit & Loss. ⚠️ Guarded on `finance.marketplacePotFrom =
+    2026-11-13T09:36:32.537Z` — the instant migration 20261113090000 stamped
+    with now() on the shop — so no other database gets them. October's 27
+    (Rp2.997.000) were already in as one expense, "IKLAN SHOPEE OKT 2026", by
+    TRANSFER; the owner chose to leave it as bank.
+- **The audit scores the bot — 2026-11-23** (owner: *"how many percent we get
+  good, detail it / break it down"*). `GET /api/audit/score?days=7|30` and the
+  *How the bot did* card: conversations reviewed split Good / Could be better
+  / Bad with their shares, the share of bot replies with no problem, and per
+  category its flags, bad ones and % of conversations reached. A window is
+  one conversation as one night read it; a DISMISSED flag does not count.
+  `reviewScore` (packages/agent review.ts) is the arithmetic; the bot-reply
+  count is one SQL join (WaMessage `answeredByAgent` inside each window).
+- **The MR01 re-test, 2026-11-23/24.** The owner's 3 Nov review (176
+  questions) replayed against the live code on a local copy of the shop, then
+  six rounds of fixes: 48% correct → 83%, wrong replies 45 → 7
+  (`.context/Chatbot re-test 2026-11-23 (MR01 replay).xlsx` in the
+  brazzaville workspace). `packages/agent/test/retest.realchat.test.ts` holds
+  the failures as tests. What changed:
+  - **The reply check stopped refusing good drafts.** "Ada" is a stock claim
+    only before a machine, stok/unit/ready, a particle or the clause end ("Pro
+    ada kipasnya" is a feature); configurations read from labels in all three
+    spellings (`labelSpecs`: "8GB · 256GB" is 8/256); "terbatas" is urgency
+    only about stock; "bisa dikirim foto" and "tim kami ready bantu" are not
+    stock; "tidak ada garansi resmi" is not a warranty claim.
+  - **A draft refused twice keeps what is vouched for** (`trimToVouched`,
+    `TRIMMABLE`): the objecting sentences go, never an opening sentence that
+    names a machine. The forced hand-over line follows the question — photos,
+    or other — and says "stok" only for a stock or price question.
+  - **New refusals:** `STAFF_NOTE` (a note about the customer in the third
+    person), `STOCK_DENIED` ("kosong / tidak ada" for a model the lookup saw,
+    or with no lookup at all), `PROMISE_UNFILED` ("tim kami bantu foto /
+    kirim / kabarin / siapkan" with no task, or for photos no photo task —
+    `openTasks`/`openTopics` from the worker), battery life of Intel units,
+    "M1 Pro Max", Tahoe for Intel, an Apple/resmi warranty, cycle count as %.
+  - **A visit request is filed on the customer's words** (`visitRequestGate`,
+    in converse BEFORE dispatch because `/api/agent/v1` carries no
+    conversation): they asked to come and gave a day or time; a name only if
+    they wrote it ("Budi" was an example in tools.ts). A proposal before the
+    reset point is not shown (`openProposalLine(…, since)`).
+  - **Broad searches list every model** (`models`, `modelsNote`, read into
+    stock facts) — the 12 cheapest of 159 made the bot say Apple silicon was
+    "kosong". The processor and RAM/SSD the customer named stay in a
+    search_stock / find_unit_photos query.
+  - **Hand-overs:** a second hand-over outside the owner's cases gets one
+    forced reply (`FORCEABLE`: other, stock, price, recommendation, human);
+    "human" only when they asked for a person; the code's route topic wins.
+  - **Shop facts:** Apple's macOS support list (`MACOS_SUPPORT`), inter vs
+    iBox (`INTER_IBOX`), units reset before sale.
+  - **Smaller:** a repeated question is answered even if the answer repeats
+    (`finishReply`); a request word ("share", "kirim") counts as asking; an
+    emoji at a line start leaves no full stop; a stray closing quote goes;
+    "sharelok" is the location question; "aku cek dulu" is filler and "aku
+    tunggu" is not a name; a hello in reply to a question is retried once;
+    photos asked again are sent again (owner, 2026-11-12, ported here from the
+    unreleased photo work).
+- **A conversation has no fixed length; older messages load as you scroll up
+  — 2026-11-23.** Owner report: after *Mark handled* "that chat and below it
+  gone". Nothing was gone: `GET /api/inbox/:phone` read `ts asc` with
+  `take: 200`, so it kept the FIRST 200 messages, and a 210-message test chat
+  never showed its newest ten. Owner: *"no need limit but you can do a lazy
+  loading for the oldest chat"*.
+  - The route takes `?limit=` (default `CONVERSATION_PAGE`, 60) and returns
+    the NEWEST that many, oldest first, plus `hasOlder`. Sent items are read
+    from the first message on screen onward (`sentItemsFor`'s `from`), with no
+    count cap — `SENT_ITEMS_SHOWN` is gone.
+  - /chat draws *Load older messages* at the top of the log while `hasOlder`;
+    it fires by itself when scrolled into view (IntersectionObserver, only
+    after the thread has landed) and keeps the reader's place across the
+    prepend (`useLayoutEffect`, distance from the bottom).
+  - ⚠️ "Load older" is a LARGER LIMIT, not a cursor: `useInbox` keeps polling
+    at the grown size, so a message arriving between two pages cannot open a
+    gap. Another thread starts again at one page.
+- **"Ada yang lain?" shows another unit — 2026-11-12, shipped 2026-11-25.**
+  `find_unit_photos` with `another: true` (by `query` or by a shown `serial`
+  — same `CatalogModel`) leaves out every unit whose photos this chat already
+  has (the Outbox). On the last one of a model it answers `onlyOne` with the
+  closest units within the customer's budget (`outOfStockAlternatives`, now
+  taking an `exclude`) plus one step up, each with its `photoIds`; the AI
+  picks by use case, the template bot by price. Nothing in budget →
+  `noAlternatives`, a `recommendation` hand-over ("Perlu pilihkan unit — …")
+  that `converse` does not push back. Other units with no photos → a photos
+  hand-over. ⚠️ Photos still go out only when asked (2026-11-16): "ada yang
+  lain?" counts as asking only when this chat has already been sent photos
+  (`asksForAnotherUnit`, read beside `asksForPhotos` in the worker), and the
+  template bot reads it as a photo ask only right after a unit was shown.
+- **A keep is the DP flow — 2026-11-25** (owner: *"when they say want to
+  keep, supposed to be ask for DP — it is DP flow"*). This REVERSES
+  2026-10-28's "keep → when → DP": "mau keep unit ini" is answered at once
+  with the DP rule (`dpKeepLine`) and "Mau DP sekarang kak?"
+  (`reply.keepDp`; "Sekalian unit yang mana ya kak" when no unit was shown),
+  never "rencananya mau ke toko kapan kak?". The unit, a time and a name still
+  ride on `nextBooking`, so a request is filed once all three are known. A
+  yes to "Mau DP sekarang kak?" is a closing hand-over (`dpAsked` in
+  rules/run.ts, `reply.dpYes`: "Nanti tim kami kirim nomor rekening untuk
+  DP-nya ya") — the account number is a colleague's to send. The AI prompt
+  (prompt.ts §6) says the same.
+- **A held unit's value can be written down — 2026-11-24, "Penurunan harga
+  barang"** (owner: *"it might decrease by 500k because it has been broken
+  while they still store it … it will not decrease any bank balance … but it
+  will get into the PnL"*; spec
+  `docs/superpowers/specs/2026-11-24-unit-write-down-design.md`, migration
+  `20261125090000_unit_write_down`, owner-approved). Inventory → a unit's ⋯ →
+  **Lower COGS** (`components/WriteDownModal`): amount, reason, date (never
+  after today). `UnitWriteDown` is its own table and the store collection
+  `writeDowns` — **not** an `Expense` and **not** a finance collection, because
+  COGS must be one figure for every account and no money moves.
+  - `costBreakdown` / `costIndex` take `UnitCost.writeDown` off the total
+    (since the last buy-back, as repairs), so Inventory, the "i", the till's
+    margin and the recommender all follow. The "i" lists each write-down
+    (`writeDownsOf`); a written-down COGS carries a red ↓.
+  - **P&L:** line `writeDown` ("Penurunan harga barang") in Biaya lain-lain,
+    in the month of the row's `date`. Past events are costed with only the
+    write-downs made BEFORE them (`writeDownAt`, `costAtFor` in profitLoss.ts)
+    — sale HPP, a customer return, a loss — so a unit bought back and written
+    down again never changes an earlier month.
+  - **Editable and deletable while the unit is held** (owner choice A) and no
+    exit (`TERJUAL`, `HILANG`, `KOREKSI_KELUAR`, `RETUR_SUPPLIER`) follows the
+    row (`rowLocked`) — a unit that left and came back keeps its earlier rows
+    locked. The adapter (`writeDowns` in adapters/units.ts) checks the same
+    against the database. ⚠️ The twelfth sanctioned hard delete:
+    `nusantara_app` has DELETE on `UnitWriteDown` only; `nusantara_agent`
+    nothing. Do not generalise it.
+  - Any staff may record one (my call — Edit unit is open to all); counted
+    products are out (their cost is a moving average). Every serial rename
+    (`renameUnitSerial`, Inbound's `renameUnit`) carries the rows.
+- **An invoice's discount can be taken back; the sticker moved in — 2026-11-25.**
+  PI-2026/11-000023 was placed with its Rp 53.290.000 payment typed into the
+  order form's invoice **Discount** box (total Rp 0), and no screen could undo
+  it: the invoice page only DISPLAYED `Po.discount`. Now an approver edits it
+  on the Purchase card while editing ("Invoice discount", capped at the
+  goods), and *Request edit* carries it for everybody else (the approval rule
+  already covered `pos.discount`). The order form asks before saving a
+  discount that wipes out the goods. Labels: the shop's thermal printer lands
+  ~2 mm left of the page and the serial line began 1 mm in, so its first
+  characters fell off; the layout now starts 4 mm in (`LABEL_LEFT_MM`).
+- **WhatsApp goes official through Chakra, phone app kept — 2026-11-30**
+  (owner: *"use chakra"*; Meta business verified 2026-11-29 by domain).
+  `docs/whatsapp-chakra.md` is the go-live runbook. This SUPERSEDES the
+  2026-10-22 Baileys transport for production; Baileys must be unlinked first
+  and never linked again (two senders on one number).
+  - **Send**: `WHATSAPP_TRANSPORT=chakra` + `CHAKRA_PLUGIN_ID`,
+    `CHAKRA_API_KEY`, the real `PHONE_NUMBER_ID`. `chakraFetch`
+    (packages/whatsapp) moves the same Graph request to Chakra's Meta
+    pass-through (`api.chakrahq.com/v1/ext/plugin/whatsapp/{plugin}/api/{v}/…`)
+    with Chakra's key — the `gatewayFetch` seam, nothing forked. Half
+    configured is DORMANT, never another transport. Follow-ups obey the
+    24-hour window (only Baileys could pass it).
+  - **Receive**: `X-Chakra-Signature-256` (bare hex, a `sha256=` prefix also
+    taken) with `CHAKRA_WEBHOOK_SECRET`, beside Meta's header/`APP_SECRET`;
+    either key, never neither. Not for Instagram bodies.
+  - **A reply typed on the shop's phone** (`smb_message_echoes`, owner
+    answer: show it and pause the bot) becomes, in one transaction
+    (`apps/whatsapp-webhook/src/echoes.ts`): a SENT `Outbox` row with
+    `payload.source = "phone"` and the echo id as `providerMessageId` (the
+    dedup, under an advisory lock), the chat's BARU/PERLU_STAF rows up to it
+    marked DIJAWAB_STAF, its OPEN tasks DONE. /chat draws it "Sent from the
+    phone" (`fromPhone`); `phoneRepliesSince` puts it in the worker's 15-min
+    staff hold and `botWait.staffActive.viaPhone` captions it. No migration.
+  - ⚠️ Lost with Baileys: Edit/Unsend, and the chatbot-health WhatsApp alerts
+    (`chatHealth.ts` sends through the gateway and starts only with one).
+  - **Photos go by public link** (Chakra support: `/media` does not pass
+    through): `chakraFetch` answers `/media` with Chakra's
+    `upload-public-media` and hands back `chakra-link:<url>` as the media id,
+    which the `/messages` body becomes `image.link`. Chakra confirmed HMAC
+    signing and coexistence echoes. Prod sets `GRAPH_API_VERSION='v24.0'`
+    (Chakra's examples; v25 unconfirmed). Chakra never retries a webhook.
+  - ⚠️ **An accepted send is never resent** (go-live incident 2026-11-30: one
+    reply reached a customer SIX times). Chakra answers a send with
+    `{ "_data": { "whatsappMessageId": "wamid…" } }`, not Meta's
+    `messages[0].id`; `sendText` read the 2xx as a failure and the outbox
+    retried it. `chakraFetch` now reshapes every 2xx into Meta's shape
+    (`findMessageId`), with a `chakra-unconfirmed:` stand-in when no id can
+    be found — a missing id is harmless, a second copy is not.
+  - **A reply over 4,096 characters goes out in parts** (`splitForWhatsApp`,
+    packages/whatsapp; the bot's whole-shop price list was 4,251 and the
+    Cloud API refused it with a 400 — Baileys never had the limit). Split at
+    a blank line, then a line break, then a space, at 4,000. Only the FIRST
+    part's failure retries the row; once a part has gone, the rest is
+    enqueued as a new row so nothing is sent twice. A Chakra refusal now
+    carries Chakra's own words into `lastError`.
+  - **A customer's picture shows on /chat, fetched LIVE and never stored**
+    (owner, 2026-11-30 — chosen over keeping them). `GET
+    /api/inbox/:phone/media/:messageId` (`routes/inboxMedia.ts`) finds the
+    media id in that message's `WaRawEvent`, asks Chakra's `GET
+    /v1/whatsapp/{v}/media/{id}` for a signed URL and streams the bytes;
+    Chakra's key goes to Chakra's host only. Needs `CHAKRA_API_KEY` in
+    api.env; without it, or after WhatsApp's ~30 days, a 404 and the bubble
+    says to open it on the shop's phone. "No table holds customer media"
+    stands.
+  - **Only a `messages` change makes a customer message** (`extractMessages`):
+    the coexistence history sync (`history`, up to 180 days) and
+    `smb_app_state_sync` must never reach the bot.
+- **"Intel" finds the Intel units — 2026-11-30.** *"Why does it say don't
+  have intel? We have intel units, i3 i5 i7."* No product is NAMED Intel: an
+  Intel unit has its year in the name and its processor leading the variant
+  label (`i5 · 8GB · 512GB`, `m3 · 8GB · 256GB · RETINA` for a Core m), and
+  Apple silicon carries its chip in the NAME. So the word "intel" in a stock
+  search matches a label starting `i3`/`i5`/`i7`/`i9`/`m3 `/`m5 `/`m7 `, and
+  "core" is a stopword ("core i5" = "i5"). `skuTermOr` (packages/agent
+  tools.ts) is the one per-word filter for all three catalogue searches.
+- **"Boleh liat <unit>?" asks for photos; a list is never promised empty —
+  2026-11-30** (owner's test chat). `asksForPhotos` also reads a SEE word
+  (liat/lihat/liatin/intip) beside a named unit, never beside a visit
+  ("langsung", "ke toko") or a list ("khusus", "pricelist", "yang ada apa
+  aja", "harga"). And a reply whose figures were trimmed as unvouched is no
+  longer sent when it still announces a list (`promisesMissingList`: a line
+  ending ":" with no item, price or figure after it) — it stays refused; the
+  retry note now orders a `search_stock` first when nothing was looked up.
+  Later the same day: "penampakan" / "wujud" ask for photos outright, and a
+  SEE word with NO unit named counts when a unit was just shown
+  (`asksForPhotos(text, { unitInFocus })`, fed `lastShown.length > 0` by the
+  worker and the rules bot) — "boleh liat unitnya?" after a quote now sends
+  its photos, REVERSING 2026-11-16's maybe-a-visit reading.
+- **Apple silicon by nickname and by year — 2026-11-30.** No Apple-silicon
+  name carries a year (`MacBook Air 13" M1`), so "macbook 2020 m series" went
+  to a person. `appleSiliconWords` (tools.ts) turns "M"/"m series"/"chip M"/
+  "apple silicon" into `@apple` (any M chip, matched on the model NAME — a
+  Core m3's chip is in its label), and a year beside them into that year's
+  chip (2020/2021→M1 … 2025→M5). "khusus", "series", "chip", "yg", "aja"
+  are stopwords. "macbook 2020" alone still means the Intel 2020.
+- ⚠️ **No staff note ever reaches a customer — 2026-11-30 (go-live
+  incident).** Two hand-over lines were sent as written: "Maksudnya apa min?
+  (Pelanggan bingung kenapa kami masih cek detail minus unitnya)" and "Itu
+  bodinya ada dekok dekok gitu ya min? (tanya detail kondisi bodi/lecet)".
+  `readsAsStaffNote` (policy.ts) is the STAFF_NOTE check now: "pelanggan/
+  customer/dia" + a wider verb list (bingung, komplain, nunggu…), the bot
+  calling anybody "min" (never "min 10jt"), and a bracketed note about the
+  asking. It runs in `checkReply` and the hand-over line's
+  `checkHoldingMessage`, AND as the worker's last gate after `finishReply`
+  (`worker.draft.staff_note_blocked` → the holding line). And a QUESTION
+  whose answer was thinned as said twice gets a short sorry
+  (`STILL_WAITING`, voice.ts), never "Siap kak".
+- **Instagram DMs are POLLED until App Review — 2026-12-01 (go-live).**
+  The app (1881665036340787, Unified login) is Live, the account is
+  subscribed (`messages`, `comments`) and the webhook verified, yet Meta
+  pushed no real DM: the permissions are "Ready for testing" = Standard
+  Access, and Meta pushes DMs only with Advanced Access (App Review). Reading
+  the shop's OWN conversations works with Standard Access (proved on prod),
+  so `igPollPass` (apps/worker/src/igPoll.ts) reads
+  `GET /{ig-id}/conversations?platform=instagram` every 15 s
+  (`listConversations`, packages/instagram) and stores each new customer DM
+  as the webhook would — `ig:<mid>`, `ig:<IGSID>`, BARU — deduped on
+  `waMessageId`, the shop's own replies skipped, and never the backlog (the
+  cursor starts at the newest stored IG DM or 5 min back). Keep it after
+  approval: the webhook and the poll store a DM once. ⚠️ Sending replies to
+  non-role customers under Standard Access is unproven.
+- **The owner's bad replies of 2026-12-01, fixed 2026-12-02.** No migration.
+  - **Instagram photos go by a Chakra public URL** (`chakraPublicLink`,
+    igSend `publicMedia`, kept on the row as `mediaUrl`): Meta's fetcher never
+    reached the funnel on :8443 — 33 of 33 `Upload failed`, `media_served` 0.
+    `IG_MEDIA_PUBLIC_URL` is the fallback without Chakra.
+  - **Tool markup never reaches a customer.** Haiku wrote
+    `<parameter name="sources">…` INSIDE `reply.message`; `unleakToolInput`
+    takes leaked parameters back out of every call and `sanitiseReply` cuts
+    from the first tag as a safety net.
+  - **Arithmetic is code** (owner: *"use tool use / code instead of AI"*):
+    `calculate` (calc.ts — the shop's `9,5jt`/`500rb`/`10%`, no `eval`), always
+    offered and run in-process; its result vouches for the figure in
+    `checkReply`. `search_stock` filters `minRamGb` / `minSsdGb` /
+    `appleSilicon` by code (`unitSpecOf`, `fitsSpec`; an unreadable spec never
+    passes), and `sort: "range"` is one unit per model cheapest→dearest
+    (`acrossTheRange`) for "Intel apa aja yang ready?".
+  - **Hours are said only by a hand-over** (owner): `finishReply` drops a
+    closed/opening-hours sentence unless `handover` is set or the customer
+    asked about hours (`isHoursLine`, `ASKS_HOURS`); the prompt tells the model
+    not to say it. The hand-over's `CLOSED_LINE` is unchanged.
+  - **The Shopee store link is the owner's, word for word** (`SHOP_SHOPEE_URL`
+    in systemFacts.ts, a shop fact the bot cites as `store`).
+  - **A click-to-WhatsApp ad is kept** on the first message's `entities.ad`
+    (headline, body, source URL; Chakra nests `referral` under `text`) and
+    given to the AI (`adLine`, `adBlock`). Meta's pre-filled "Hello! Can I get
+    more info on this?" is not a language signal (`withoutAdPrefill`). ⚠️ The
+    "Hi, ! Selamat datang…" greeting with no name is the AD's welcome message,
+    set in Ads Manager — not this app.
+  - **A conditional "kabarin kalau sudah ready" is not a stock claim**
+    (`withoutConditional`), a figure of money is not a unit count (`SCARCITY`
+    skips `9,3jt`), and a refused draft to a customer who is only wrapping up
+    (`isClosingAck`) gets `closingLine`, never a hand-over.
+  - New conduct rules: `specs_given`, `no_judging`, `range_list`,
+    `marketplace`, `ad`, `hours`, `math`.
+  - **/audit is ONE table** (owner): every AI reply with what it answered, its
+    verdict (Bad / Can be improved / Good / Not reviewed yet) and, for a flag,
+    why and what it should have said — `GET /api/audit/replies?days=1|7|30`,
+    derived from `ChatReviewThread` windows and undismissed flags. The
+    scorecards, trend and flag lists are gone; Run now and the reviewer model
+    are under *Review settings*.
+  - **/chat lists threads newest message first**, whatever their tags.
+- **A warehouse nothing has ever used can be deleted — 2026-12-05** (owner on
+  Settings → Warehouses & locations: *"should be able to remove it, like
+  CRUD"*). A bin on the row (`DeleteAction`, confirm "Delete warehouse 05 ·
+  SERVICE IBENK?"); disabled with a reason once a unit, ledger row, rack (on
+  or off), invoice, stock move, stock-in, stock count, service visit or the
+  account's own default names it (`warehouseInUse`, lib/warehouses.ts). A
+  used one keeps only its switch. `removeUnusedWarehouse` in
+  `adapters/reference.ts` counts all sixteen foreign keys into "Location" in
+  the DATABASE inside the commit — sales, shifts and other accounts' defaults
+  (`Staff` and, one-database, `StaffStore`) included, which the browser never
+  holds — and names what it found in the refusal; every key is ON DELETE
+  RESTRICT, so a racing use fails the DELETE. One database: a warehouse is one
+  store's row, so its uses are counted unfiltered (whatever names it keeps
+  it); the gate refuses another store's warehouse and the lookup/DELETE carry
+  the session's store again.
+  Migration `20261207090000_warehouse_delete_unused` grants `nusantara_app`
+  DELETE on `Location` only. ⚠️ The thirteenth sanctioned hard delete; do not
+  generalise it. `DeleteAction`'s disabled button now sits in a span so its
+  reason tooltip actually shows (React drops mouse events on a disabled
+  button).
+- **Customer returns save, 2026-12-17.** Every return since 2026-09-21 had
+  been refused in the browser ("Not saved — Unrecognized keys: beforeGrade,
+  adjustment") right after a "Return recorded" toast: the form wrote three
+  fields the store contract's strict `unitReturn` never had, and prod's
+  `UnitReturn` was empty. `ReturnRec` carries only contract fields now; the
+  grade a return changed is in its `RETUR_PELANGGAN` note (`returnNote` /
+  `gradeBeforeReturn`, lib/returnUndo.ts). ⚠️ Tests run the store locally and
+  never encode, so a field the contract lacks passes them: a test of a new
+  writer should `encodeChangeset(diffStore(before, after))` as
+  `customerReturn.test.tsx` does.
+- **A reconciled day is frozen — 2026-12-17.** *"The reconciliation should be
+  like freeze so the day before that cannot change anymore."* This REVERSES
+  2026-10-27's "a reconciled period that is later edited is FLAGGED, not
+  refused".
+  - **The rule is `frozenThrough`** (packages/domain reconFreeze.ts): the last
+    day BEFORE TODAY with both pots' DAILY reconciliation not `OPEN`, and
+    before any `OPEN` one. Today never freezes — the count is taken at
+    closing, and a sale rung up after it must still go in (the day then reads
+    ✗). Gaps behind it are frozen too; a day saved with a difference, or
+    reopened, keeps itself and every later day open. Months decide nothing.
+  - **Frozen = a SETTLED BANK or CASH movement dated that day** (sale payment
+    or refund, typed income/expense, supplier payment, deposit, an old-debt
+    payment, a deduction on a payout that landed in the bank) cannot be added,
+    changed or removed. Pending and owed money, the Shopee seller balance, a
+    marketplace part, another bank's transfer, a trade-in, and anything that is
+    not money stay editable — a Shopee payout recorded today for last week
+    still goes in.
+  - Three layers: the old book-close doors read it again (`lib/bookClose.ts`
+    — pass `db`, not `db.settings`); `mutate` refuses any other change via
+    `frozenViolation` (lib/reconFreeze.ts, comparing `cashflowRows`) and
+    throws `FrozenDayError` after a toast; the server refuses by collection
+    (packages/db store/freeze.ts, step 4½ of `commitStore`, live mode only).
+  - **Only a superadmin (Ko Ersen) reopens or deletes a frozen day's
+    reconciliation**, on the Daily log; staff see a lock and "Frozen". The
+    server checks it too.
+  - ⚠️ A monthly statement's corrections (Accept a TYPO / DEDUCTION) on days
+    already frozen by the daily count are refused like any other edit — reopen
+    the day first.
+- **Three bot replies, then a person; ten minutes, then Ko Ersen —
+  2026-12-20.** *"The chatbot will need to answer for the first 2-3 chat …
+  then escalate to staff. If the staff have not answer in 10 minutes, then it
+  will escalate to Ko Ersen (+62 813-9999-6795)."* Built without further
+  questions (owner: just build it).
+  - **`BOT_REPLY_LIMIT` (3) bot turns per conversation** — a conversation is
+    the last 24 h after the thread's reset point (`/new`, Clear chat), so a
+    customer back tomorrow is greeted again. A turn is one `answeredAt`
+    however many lines it answered; a colleague's reply does not count
+    (`botTurnsSince`, packages/agent replyLimit.ts). Past it the draft pass
+    (`handOverAtLimit`) calls no model: the waiting lines go PERLU_STAF with
+    `forcedBy: "limit"` and a "Perlu dibalas — bot sudah membalas 3 kali"
+    task, the customer hears `LIMIT_LINE` ONCE, later lines go over silently,
+    and the staff alert fires as for any hand-over. ⚠️ This REVERSES
+    2026-10-27's "a hand-over does not hold the thread" once the limit is
+    reached. /chat captions it "Bot has answered its 3 replies — your turn".
+    `DraftDeps.replyLimit` lets a long scripted test conversation through.
+  - **`escalatePass`** (apps/worker escalatePass.ts, every tick before the
+    send): a chat waiting on a PERSON — PERLU_STAF, or BARU with the bot off —
+    for `ESCALATE_AFTER_MS` (10 min) gets ONE WhatsApp line to
+    `ESCALATION_NUMBER` (6281399996795, `CHATBOT_ESCALATION_NUMBER` in
+    worker.env overrides) per waiting stretch (`payload.escalateFor`), looking
+    back 2 h at most. The bot and the watchdog leave that number's own chat
+    alone, like the staff alert numbers.
+  - ⚠️ On Chakra (the official API) a free-form line reaches only a number
+    that wrote to the shop in the last 24 h — Ko Ersen's alerts, like every
+    staff alert, are delivered only while he has. A Meta-approved template
+    would lift that; none exists yet.
+- **"M1 2020" is in stock, and a question naming no line gets both —
+  2026-12-22** (owner). An Apple-silicon product is named by its chip and its
+  year is `CatalogModel.year`, so `search_stock` required "2020" in a name and
+  told customers the M1 2020 was not in stock with 80 on the shelf. A year word
+  now also matches `model.year` (`skuTermOr`). A query with a chip or year and
+  no line word (`namesNoLine`) returns `otherModels` — the lead of up to two
+  other products — and the reply names them only: "Ada kak, Air 13" M1 sama
+  Pro 13" M1. Kakak tertarik yg mana?" (`reply.whichOne`; the AI is told the
+  same in `OTHER_MODELS_NOTE`). "M1 2020" without "macbook" also matches the
+  Mac mini M1.
+- **The address always goes with its Google Maps link — 2026-12-27.**
+  *"Whenever someone asks for address, please always send the google map
+  link."* `SHOP_MAPS_URL` (packages/domain shop.ts) is the owner's link from
+  the approved location answer. The prompt's shop facts carry it (and fall
+  back to `SHOP_ADDRESS` when no TOKO location has an address, instead of
+  handing over); the template bot answers a location question itself
+  (`reply.shopLocation`); and the worker's last step, after `finishReply`,
+  is `withMapsLink` (packages/agent shopLocation.ts): a reply to a customer
+  who asked where the shop is (`asksShopLocation` — not their own address,
+  not a link they sent), or any reply naming the address, gets the link, and
+  the address too if it lacked it. The approval line and the 1-hour visit
+  reminder carry it as well.
+- **The bot is A/B tested against staff — 2026-12-28** (owner: 25% of new
+  chats, at most 10 a day). No schema change and nothing stored per chat: the
+  group is DERIVED (`packages/domain/chatExperiment.ts` `assignArms`) — a
+  number's FNV hash salted with the test's start puts it in the bot's share,
+  then the day's cap (Jakarta day, in order of first message) turns the rest of
+  that share into OVERFLOW. Only numbers whose FIRST message ever falls inside
+  the test are in it; Instagram, testers, alert numbers and the escalation
+  number never are. Settings are `AppSetting` `chatbot.ab.start|end|pct|cap`,
+  written by `PUT /api/chat/ab` (owner only; start/stop, one at a time).
+  - **A STAFF/OVERFLOW chat gets no bot reply at all** — `abStaffThreads`
+    (packages/agent abTest.ts) joins the draft pass's `paused` list, the
+    watchdog treats it as bot-off (no "Bentar ya kak"), /chat shows it as
+    waiting on a person and its AI switch as off, and chat health ignores it.
+    Staff switching the bot ON for one (`autoReply` true with `autoReplyById`)
+    hands it back to the bot; the report counts it as *switched on*.
+  - ⚠️ The escalation to Ersen reads `autoReply = false`, which a staff-group
+    chat does not have, so control chats do NOT page him — deliberately.
+  - Chatbot → Evaluation's **A/B test** card (`AbTestCard`, `GET
+    /api/chat/ab`, `apps/api/src/abReport.ts`): per group, answered, first
+    reply, wrote again, left after one message, bot/staff replies per chat,
+    and who bought at the POS within 14 days of their first message (matched
+    by normalised phone), with a 95% interval on the buying-rate difference.
+    At ~10 bot chats a day it will read "not enough chats" for weeks.
+
+- **The 100-chat check, fixed — 2026-12-28.** A random 100 of the bot's
+  17–27 Dec replies were judged (67 Good / 23 Weak / 10 Wrong) and the themes
+  fixed; replayed on a prod copy they read 97 / 2 / 0 (one photo case not
+  judgeable without photos). By code, before the AI (apps/worker draft.ts):
+  - **`shelfOverviewTurn`** (packages/agent `shelfOverview.ts`): "Intel yang
+    ready apa aja?" — the Instagram ad's button — gets one line per family
+    with year range and floor, cheapest first (`asksIntelRange`); a bare
+    "harga?" with no model named gets Air/Pro × Intel/M1 floors and the top
+    price (`asksBarePrice`, not when a unit is in focus or another cost —
+    ongkir, DP, tukar tambah — is asked). Off with the price switch.
+  - **`mediaOnlyGreetingTurn`**: a chat that opens with only a sticker or a
+    picture gets the fixed Indonesian hello (the AI answered half in English).
+  - The price list prints a unit's FAULTS (`splitCondition`) instead of its
+    grade's words, and a faulty unit is its own line (`PriceListLine.faults`).
+  - `search_stock`: "touch bar" is one word matching `TOUCH_BAR_MODELS` ("tb"
+    is NOT an alias — it is storage), several YEARS are alternatives
+    (`wordClauses`: "2020 or 2021" found nothing), and an Apple-silicon pick
+    never gets an Intel step-up. `asksShopLocation` reads "dimn".
+  - Rulebook (conduct.ts): ad preset + a question answers the question only;
+    a sticker after a question answers the question; read garbled
+    voice-typing; "boleh lihat" is photos; a customer who bought elsewhere is
+    not sold to (⚠️ #57 still is — AI variance).
+  - The sheet is `.context/Chatbot test cases 2026-12-28 (before and
+    after).xlsx`; the replay script is in `.context/sample100-2026-12-28/`.
+- **Who answers each chat is on the screen — 2026-12-28.** *"Make sure we
+  separate handled by human and the chatbot so human knows which one they
+  should answer."* `chatHandler` (packages/domain chatHandler.ts) is the one
+  reading: STAFF when the chat is in the A/B staff group (`AB_STAFF`), the
+  bot is off for it (`BOT_OFF`), it is Instagram with the IG bot off, it is
+  past the 24 h window, it was handed over, the bot has used its
+  `BOT_REPLY_LIMIT` replies (`LIMIT`), a task is open, or a colleague typed
+  in the last 15 min; else BOT. `GET /api/inbox` and `/:phone` carry
+  `handler`/`handlerReason` (bot turns counted in SQL since the clear).
+  /chat's thread list opens on **Staff answers (n)** with *Bot answers* and
+  *All* beside it (kept per device, `chat.handlerView`), and every row and
+  the conversation header carry a `HandlerTag` (gold Staff / green Bot, the
+  reason in its tooltip). A thread the server did not classify counts as
+  staff's — the safe side. No schema change.
+- **The 100-account check, 2026-12-28.** 100 random WhatsApp accounts from
+  20–27 Dec, each judged on its whole conversation against the shelf AT THE
+  TIME (prices reconstructed from the unit ledger — today's would invent
+  wrong prices), then replayed twice against the fixed bot.
+  - **A typed QC phrase can be a fault** (`BROKEN_PART` in
+    `unitCondition.ts`): a broken or failing part (lcd/layar + garis, retak,
+    mati, rusak, "tidak bisa", engsel keras, batre servis…) is said upfront
+    like `UNIT_FAULT_PHRASES`, because QC types its own words and the bot was
+    calling "Camera off" units mulus. Screen spots (Pinkspot, WS, Standgate)
+    stay marks — the owner's classification.
+  - "pricelist cicilan" is an instalment question, not a price list
+    (`INSTALMENT` in `asksPriceList`). **Instalments are answered as staff
+    answer them** (2026-12-30, owner: *"follow the staff answers"*): credit
+    card, Kredivo or Spaylater, checked out on Shopee where the tenor is
+    chosen, then "already have a limit?" — the `cicilan` conduct rule. A
+    provider staff do not offer (Akulaku, Home Credit, Atome…), a tenor or a
+    0% rate is still refused (`UNVOUCHED_FACTS`). The KB's K4/K29 said "bring
+    a KTP to the shop" and are corrected by import, not in code.
+  - **An English reply to a customer writing Indonesian is refused**
+    (`WRONG_LANGUAGE`, `looksEnglish` in policy.ts), and "an" left
+    `EN_WORDS`: "1jt an" had turned a whole chat English.
+  - Conduct rules `noLeak` (never "Meta pre-filled message"),
+    `conditionPerUnit`, `cheapestNamed`, `salam`.
+- **A/B ready and the 7 PM review — 2027-01-01** (spec
+  `docs/superpowers/specs/2027-01-01-ab-readiness-nightly-review-design.md`;
+  migration `20270101120000_nightly_review_report`, additive). ⚠️ The A/B test
+  is **deployed but NOT started**; starting it is the owner's call.
+  - **The BOT group is the bot's** (owner: *"No limit in bot group"*). On prod
+    every chat reads `autoReply = false` (set on 16 Dec, and the column DEFAULT
+    changed to false by hand), so in the BOT group only a PERSON's switch-off
+    (`autoReplyById` set) counts — `botSwitchedOff`, `botGroupActive`
+    (packages/domain), `abGroups` (packages/agent) — and the reply limit does
+    not apply. Every reader of `autoReply` goes through it: draft, watchdog,
+    Ko Ersen's escalation, follow-ups, health, inbox, the doctor. It holds
+    while the test runs and, once stopped, until 14 days after the chat's first
+    message (`BOT_GROUP_GRACE_DAYS`). ⚠️ STAFF and OVERFLOW chats of a running
+    test now get no visit reminder, DP reminder or lead nudge either (*"Staff
+    is completely by human"*).
+  - **/chat is two tabs, Staff and Bot** (*All* is gone): by A/B group while a
+    test runs, else by `handler`. A bot chat needing a person stays under Bot,
+    tagged *Needs staff* and counted in the tab (`threadTab`, `arm` and
+    `needsStaff` per thread and `abRunning` on `GET /api/inbox` — the server
+    says whether a test runs; the list no longer guesses from the arms).
+  - **A phone on every sale outside the marketplaces** (*"All except
+    marketplaces"*): Shopee, Tokopedia and TikTok are exempt; 9+ digits after
+    `0…`→`62…` (`phoneOk`, `NO_PHONE`). The till's customer card takes a
+    number for a name-only customer and refuses one another customer holds.
+    Edit transaction refuses only when the channel or customer CHANGES into a
+    phone-less sale, so old sales still save. ⚠️ Browser-side only; the server
+    does not check it.
+  - **The purchase list** on the A/B card (`abReport.ts` `purchases`, .xlsx):
+    every Gading Serpong sale since the start (Pagedangan is not the bot's),
+    its chat's group, days from first message, bot replied, handed over, and
+    *converted by the bot* = BOT group, bought within 14 days.
+  - **The nightly review runs 19:00–05:00 WIB** (`reviewPass.ts`), three roles
+    each with a fresh context: Reviewer (also marks **GOOD** replies) →
+    **Checker** told to find where the reviewer is wrong → **Reporter**
+    (insights, went well, went wrong, proposals; whether applied ones
+    recurred). A GOOD flag and a checker-REJECTED one are never faults. The
+    code check rejects only a flagged quote that is a price and nothing else,
+    matching what the bot's lookup showed (`figureBackedByLookup`); anything
+    naming a unit or spec goes to the checker. Phone numbers are masked in the
+    checker's and reporter's prompts — so a proposed answer may hold the
+    literal `[number]`: Apply refuses it (409, the item stays open, the button
+    is disabled with a note), because the template bot sends an approved
+    answer word for word. The checker's model is `chatbot.checkModel`,
+    else `chatbot.reviewModel`. ⚠️ Only Haiku 4.5 answers on the shop's token,
+    so the review model must be Haiku 4.5 — the code default (Sonnet 5.5)
+    fails the run.
+  - **Live customers come first**: ONE chat a tick (`REVIEW_PER_TICK`), and
+    the loop skips the review's tick altogether while a customer line the bot
+    would answer is waiting or an Outbox row is due (`customerWorkWaiting`,
+    loop.ts; the watchdog's reading, only what is under 15 minutes old so a
+    stuck row cannot hold it off all night) — the shop is open from 19:00 and
+    the review's calls run up to 2 min. The reporter has its own 5-minute
+    limit (`REPORT_CALL_TIMEOUT_MS`). A chat with a waiting line or a lease is
+    read on a later tick; a 429 pauses 10 minutes. With only live chats left
+    the report is written after 30 minutes (`REVIEW_LIVE_GRACE_MS`, at once on
+    Run now) and they wait for the next night. A run the window closed on is
+    reported at the next tick, and given up after 3 tries or 12 h so it never
+    holds up tonight's.
+  - **/audit shows the night's report** (`NightReport.tsx`, `GET
+    /api/audit/report`), every line linked to its chats. **Nothing changes by
+    itself** (*"Proposed, you approve"*): Apply / Reject; a Knowledge Base
+    proposal is written to `AgentKnowledge` (a switched-off answer is updated
+    and stays off; its audit line and store change are Gading Serpong's,
+    `CHATBOT_STORE`, whoever presses); a Rule or POS note goes to *Mark done*.
+    A refetch that fails keeps the last report and the picker under the error.
+  - Tables `ChatReviewReport`, `ChatReviewItem`, `ChatReviewItemThread`, the
+    checker's three columns on `ChatReviewFlag`, severity `GOOD`. The agent
+    writes them; the app reads, and may UPDATE only `status`, `decidedAt`,
+    `decidedById`, `knowledgeId`; DELETE for neither (`wa_thread_delete` takes
+    a deleted chat's links).
 - ⚠️ **The web suite needs room.** `apps/web` has 69 test files of rendered React
   and the till's split-payment test alone takes ~45s (a 180 s budget, for CI's
   2-vCPU runner); at full parallelism on a laptop several time out and look
@@ -2384,9 +5430,12 @@ there is the comment/DM ingest this build has not written yet.
   fails 35 tests with errors that read like code bugs ("The column
   `Staff.defaultLocationId` does not exist").
 - `pnpm --filter @nusantara/api accounts --owner ersen` — a login for every
-  salesperson, on the initial password `password` with a forced change; Ersen
-  the owner. `… staff --username <u> --name '<n>' --role OWNER --initial` does
-  one account (or a password on stdin instead of `--initial`). The seed writes
+  salesperson (an admin of their store), on the initial password `password`
+  with a forced change; Ersen a superadmin of every store.
+  `… staff --username <u> --name '<n>' --role SUPERADMIN|ADMIN [--store main|store2] [--finance on|off] [--approve on|off] --initial`
+  does one account (or a password on stdin instead of `--initial`; ADMIN
+  needs `--store`; `--approve on` is widatech's alone); `… staff --list`
+  prints every account's role per store. The seed writes
   an unusable hash for every account, so one of these is the way into a fresh
   database. On the Mac mini: `sudo -u _nusantara /opt/nusantara/current/ops/run accounts|staff …`
 - `pnpm --filter @nusantara/api knowledge docs/chatbot/knowledge-2026-09-18.md --by ersen`
@@ -2395,7 +5444,10 @@ there is the comment/DM ingest this build has not written yet.
   commit to the Mac mini (`docs/deploy-pipeline.md`). `v2026.09.18` itself is
   taken (a failed run at `f6f5f3c`). Rollback in seconds, on the Mac mini:
   `sudo /usr/local/libexec/nusantara-deploy rollback`
-- Ports: web 3000, api 4000, webhook 3001, monitor 4100
+- A tag deploys the one database both stores live in (`docs/stores.md`);
+  there is no staging any more (retired 2026-12-04).
+- Ports: web 3000, api 4000, webhook 3001, wa-gateway 3002 (loopback), monitor
+  4100; on the Mac mini, api 4000 and Caddy 8080
 - Database: `nusantara_pos_rebuild` on `localhost:5432`, role `nusantara`
 - Meta: App ID `2157052578394015`, WABA `1701973881546032`,
   `PHONE_NUMBER_ID` `1200651716467039`, Graph **v25.0** (one constant, both

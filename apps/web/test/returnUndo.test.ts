@@ -12,6 +12,9 @@ import {
   applyReturnEdit,
   canUndoReturn,
   enteredPayments,
+  gradeBeforeReturn,
+  returnNote,
+  unitStillAsReturned,
   salesOfCodes,
   type UndoRec,
   type UndoSale,
@@ -119,15 +122,31 @@ describe("canUndoReturn", () => {
     ).toEqual({ ok: false, why: "MARKETPLACE" });
   });
 
-  it("refuses a sale inside a closed period", () => {
+  it("is refused once the sale's day is reconciled and frozen (2026-12-17)", () => {
+    const frozen = (status: string) => ({
+      reconciliations: (["BANK", "CASH"] as const).map((pot) => ({
+        kind: "DAILY",
+        pot,
+        periodStart: "2026-09-30",
+        status,
+      })),
+    });
     expect(
       canUndoReturn({
         recs: [rec()],
-        sales: [sale()],
+        sales: [sale({ settled: true })],
         units: shelf(),
-        settings: { booksClosedAt: "2026-09-30T16:59:59.999Z" },
+        settings: frozen("MATCHED"),
       }),
     ).toEqual({ ok: false, why: "BOOKS_CLOSED" });
+    expect(
+      canUndoReturn({
+        recs: [rec()],
+        sales: [sale({ settled: true })],
+        units: shelf(),
+        settings: frozen("OPEN"),
+      }),
+    ).not.toEqual({ ok: false, why: "BOOKS_CLOSED" });
   });
 
   it("refuses a row whose documents are all withdrawn already", () => {
@@ -191,7 +210,7 @@ describe("salesOfCodes", () => {
 describe("applyReturnEdit", () => {
   const full = { ...rec(), date: "2026-09-20", reason: "Rusak" };
 
-  it("corrects when, why and the condition", () => {
+  it("corrects when and why", () => {
     const out = applyReturnEdit(full, {
       date: "2026-09-21",
       reason: "Salah kirim",
@@ -199,18 +218,22 @@ describe("applyReturnEdit", () => {
     });
     expect(out.date).toBe("2026-09-21");
     expect(out.reason).toBe("Salah kirim");
-    expect(out.afterGrade).toBe("B");
   });
 
-  it("leaves the condition alone when the edit names no grade for it", () => {
-    const out = applyReturnEdit(
-      { ...full, afterGrade: "A" },
-      {
-        date: "2026-09-21",
-        reason: "Rusak",
-      },
+  /*
+   * 2026-12-17: the document carries ONLY the store contract's fields. A
+   * condition written onto it (`afterGrade`) made the strict schema refuse
+   * every return in the browser; the condition lives on the unit.
+   */
+  it("writes no field the store contract does not know", () => {
+    const out = applyReturnEdit(full, {
+      date: "2026-09-21",
+      reason: "Rusak",
+      grades: { [SERIAL]: "C" },
+    });
+    expect(Object.keys(out).sort()).toEqual(
+      Object.keys({ ...full, reasonDetail: undefined }).sort(),
     );
-    expect(out.afterGrade).toBe("A");
   });
 
   it("clears a detail that was typed and then emptied", () => {
@@ -228,5 +251,68 @@ describe("applyReturnEdit", () => {
     const out = applyReturnEdit(full, { date: "2026-09-21", reason: "x" });
     expect(out.serial).toBe(SERIAL);
     expect(out.code).toBe(full.code);
+  });
+});
+
+describe("the grade a return found the unit at", () => {
+  const ev = (
+    over: Partial<{ type: string; refCode: string; note: string; seq: number }>,
+  ) => ({
+    serial: SERIAL,
+    type: "RETUR_PELANGGAN",
+    refCode: "SG-1",
+    note: "",
+    seq: 5,
+    ...over,
+  });
+
+  it("is written into the note only when the return changed it", () => {
+    expect(
+      returnNote({
+        why: "Rusak",
+        code: "SG-1",
+        before: "NEW",
+        after: undefined,
+      }),
+    ).toBe("Rusak — restocked on arrival (SG-1) — was graded NEW");
+    expect(
+      returnNote({ why: "Rusak", code: "SG-1", before: "B", after: "B" }),
+    ).toBe("Rusak — restocked on arrival (SG-1)");
+  });
+
+  it("is read back off that return's own row", () => {
+    const note = returnNote({
+      why: "",
+      code: "SG-1",
+      before: "NEW",
+      after: undefined,
+    });
+    expect(gradeBeforeReturn([ev({ note })], SERIAL, "SG-1")).toBe("NEW");
+    expect(gradeBeforeReturn([ev({ note })], SERIAL, "SG-2")).toBeUndefined();
+    expect(
+      gradeBeforeReturn(
+        [ev({ note: "restocked on arrival (SG-1)" })],
+        SERIAL,
+        "SG-1",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("says a unit is still as returned only while the newest row is the return's", () => {
+    expect(unitStillAsReturned([ev({})], SERIAL, "SG-1")).toBe(true);
+    expect(
+      unitStillAsReturned(
+        [ev({}), ev({ type: "KOREKSI", seq: 6 })],
+        SERIAL,
+        "SG-1",
+      ),
+    ).toBe(true);
+    expect(
+      unitStillAsReturned(
+        [ev({}), ev({ type: "DICATAT", refCode: undefined, seq: 6 })],
+        SERIAL,
+        "SG-1",
+      ),
+    ).toBe(false);
   });
 });

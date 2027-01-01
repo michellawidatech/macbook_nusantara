@@ -31,7 +31,7 @@
  * different thing. ⚠️ Mock-only: prisma has neither a manual-income table nor
  * a nullable `Expense.label`.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import dayjs, { type Dayjs } from "dayjs";
 import {
   App,
@@ -64,6 +64,14 @@ import {
 } from "../../mock/seed.js";
 import { labelOf } from "../../i18n/enumLabels.js";
 import { ADJUSTMENT_METHOD_CODES } from "../../lib/accounts.js";
+import { cashflowRows } from "../../lib/cashflowRows.js";
+import {
+  marketplacePots,
+  potBasesOf,
+  sellerPotOfMethod,
+  withdrawalChannel,
+} from "../../lib/marketplacePot.js";
+import { channelOf } from "../../lib/channels.js";
 import { COLUMN } from "../../theme/tokens";
 
 /** Derived, not duplicated: `seed.ts` stays the one list of categories. */
@@ -74,8 +82,23 @@ const INCOME_REASON: Record<string, string> = Object.fromEntries(
   INCOME_REASONS.map((r) => [r.value, r.label]),
 );
 
-/** Which way the money went. The first question the dialog asks. */
-type Direction = "INCOME" | "EXPENSE";
+/**
+ * Which way the money went. The first question the dialog asks.
+ *
+ * `MOVE` (owner ask 2026-10-22): money moved between the shop's own two pots —
+ * *"take 2mil in bank to cash, use the cash, and return the money again"*.
+ * Neither income nor expense of the business, so it is a third answer; it is
+ * written as the pair the ledger already has words for — an "Bank transfer"
+ * expense out of one pot and an "Account transfer" income into the other, in
+ * one save — so each balance moves and the total does not.
+ */
+type Direction = "INCOME" | "EXPENSE" | "MOVE";
+
+/** The two moves, by the names the shop uses for them. */
+const MOVES = [
+  { value: "BANK_TO_CASH", from: "TRANSFER", to: "TUNAI" },
+  { value: "CASH_TO_BANK", from: "TUNAI", to: "TRANSFER" },
+] as const;
 
 interface Values {
   direction: Direction;
@@ -106,13 +129,44 @@ interface Row {
   channel?: string;
 }
 
+/**
+ * What the dialog opens with, when somebody else knows the answers already —
+ * Reconciliation adds the transaction a day or a statement line is missing
+ * (2026-10-27): its day, its pot's method, and for a bank line its amount,
+ * its words and a category guessed from them.
+ */
+export interface AdjustmentPreset {
+  direction?: Direction;
+  /** "" opens with no reason picked — the category is left to the person. */
+  reason?: string;
+  /** YYYY-MM-DD. */
+  date?: string;
+  amount?: number;
+  method?: string;
+  note?: string;
+}
+
+/** A row the dialog wrote. A cash ↔ bank move writes two. */
+export interface RecordedAdjustment {
+  kind: "expense" | "income";
+  id: string;
+  method: string;
+  amount: number;
+}
+
 export function AdjustmentPanel({
   addOpen,
   onCloseAdd,
   showHistory = true,
+  preset,
+  onRecorded,
 }: {
   addOpen: boolean;
   onCloseAdd: () => void;
+  /** The answers to open with. Read each time the dialog opens. */
+  preset?: AdjustmentPreset;
+  /** Told what was written, after it is. */
+  onRecorded?: (rows: RecordedAdjustment[]) => void;
   /**
    * Whether the adjustment history Card is drawn. Off on Income & Expense
    * from 2026-09-21 evening — every row this list would carry appears in the
@@ -133,6 +187,17 @@ export function AdjustmentPanel({
    */
   const [direction, setDirection] = useState<Direction>("EXPENSE");
   const [reason, setReason] = useState<string>("OPERATIONAL");
+  /*
+   * A preset is read when the dialog OPENS — the reason list depends on the
+   * direction, so both have to be in state before the form draws them.
+   */
+  useEffect(() => {
+    if (!addOpen) return;
+    setDirection(preset?.direction ?? "EXPENSE");
+    setReason(preset?.reason ?? "OPERATIONAL");
+    // Only on opening: a preset object rebuilt on every render of the caller
+    // must not reset what somebody has since picked.
+  }, [addOpen]);
   const [guideOpen, setGuideOpen] = useState(false);
   /** What has been typed into the transaction picker — a code, a serial. */
   const [orderQuery, setOrderQuery] = useState("");
@@ -161,8 +226,19 @@ export function AdjustmentPanel({
    * is not on offer. Defaulting to the first of the new list is the same
    * choice the form makes on open.
    */
+  /** A move's name — literal `t()` calls, so `test/i18n.test.ts` sees them. */
+  const moveLabel = (value: string) =>
+    value === "CASH_TO_BANK"
+      ? t("adjust.cashToBank", "Setor Tunai ke Bank (cash → bank)")
+      : t("adjust.bankToCash", "Pencairan Dana Bank (bank → cash)");
+
   const pickDirection = (next: Direction) => {
-    const first = next === "INCOME" ? INCOME_REASONS[0].value : "OPERATIONAL";
+    const first =
+      next === "INCOME"
+        ? INCOME_REASONS[0].value
+        : next === "MOVE"
+          ? MOVES[0].value
+          : "OPERATIONAL";
     setDirection(next);
     setReason(first);
     form.setFieldsValue({ direction: next, reason: first });
@@ -178,24 +254,72 @@ export function AdjustmentPanel({
   const save = () =>
     form.validateFields().then((v) => {
       const date = v.date.format("YYYY-MM-DD");
+      // Income & Expense sorts a day's typed rows by when they were typed.
+      const createdAt = new Date().toISOString();
+      const written: RecordedAdjustment[] = [];
       mutate((d) => {
-        if (v.direction === "INCOME") {
+        if (v.direction === "MOVE") {
+          const move = MOVES.find((m) => m.value === v.reason) ?? MOVES[0];
+          const note = v.note?.trim() || moveLabel(move.value);
+          const outId = nextId("e");
+          const inId = nextId("mi");
+          written.push(
+            { kind: "expense", id: outId, method: move.from, amount: v.amount },
+            { kind: "income", id: inId, method: move.to, amount: v.amount },
+          );
+          d.expenses.unshift({
+            id: outId,
+            kind: "TRANSFER",
+            label: note,
+            amount: v.amount,
+            date,
+            createdAt,
+            method: move.from,
+          });
           d.incomes.unshift({
-            id: nextId("mi"),
+            id: inId,
+            reason: "TRANSFER",
+            amount: v.amount,
+            date,
+            createdAt,
+            method: move.to,
+            note,
+          });
+          return;
+        }
+        if (v.direction === "INCOME") {
+          const id = nextId("mi");
+          written.push({
+            kind: "income",
+            id,
+            method: v.method,
+            amount: v.amount,
+          });
+          d.incomes.unshift({
+            id,
             reason: v.reason as IncomeReason,
             amount: v.amount,
             date,
+            createdAt,
             method: v.method,
             ...(v.note ? { note: v.note } : {}),
             ...(v.orderId ? { orderId: v.orderId } : {}),
           });
           return;
         }
+        const id = nextId("e");
+        written.push({
+          kind: "expense",
+          id,
+          method: v.method,
+          amount: v.amount,
+        });
         d.expenses.unshift({
-          id: nextId("e"),
+          id,
           kind: v.reason as ExpenseKind,
           amount: v.amount,
           date,
+          createdAt,
           method: v.method,
           ...(v.note ? { note: v.note } : {}),
           ...(v.orderId ? { orderId: v.orderId } : {}),
@@ -208,10 +332,13 @@ export function AdjustmentPanel({
         });
       });
       message.success(
-        v.direction === "INCOME"
-          ? t("adjust.incomeRecorded", "Income recorded.")
-          : t("adjust.expenseRecorded", "Expense recorded."),
+        v.direction === "MOVE"
+          ? t("adjust.moveRecorded", "Money moved between cash and bank.")
+          : v.direction === "INCOME"
+            ? t("adjust.incomeRecorded", "Income recorded.")
+            : t("adjust.expenseRecorded", "Expense recorded."),
       );
+      onRecorded?.(written);
       close();
     });
 
@@ -268,15 +395,53 @@ export function AdjustmentPanel({
     readonly guide: string;
     readonly retired?: boolean;
     readonly needsTransaction?: boolean;
-  }[] = direction === "INCOME" ? INCOME_REASONS : EXPENSE_CATEGORIES;
+    readonly automatic?: boolean;
+    readonly outsidePnl?: boolean;
+  }[] =
+    direction === "INCOME"
+      ? INCOME_REASONS
+      : direction === "MOVE"
+        ? MOVES.map((m) => ({
+            value: m.value,
+            label: moveLabel(m.value),
+            guide: "",
+          }))
+        : EXPENSE_CATEGORIES;
   const reasonOptions = categories
     // A retired category still reads back on rows already written; it is just
     // not something new money can be filed under (2026-09-23).
     .filter((c) => !c.retired)
+    // Written by the app itself — a paid service charge (2026-10-26) — and
+    // never by hand.
+    .filter((c) => !c.automatic)
     .map((c) => ({ value: c.value, label: t(c.label) }));
   /** Does the picked category mean nothing without a receipt beside it? */
   const needsTransaction =
     categories.find((c) => c.value === reason)?.needsTransaction === true;
+  /**
+   * Money that moves a balance but is not profit (owner 2026-12-07): an
+   * old-system debt settled, the owner's capital in or out. Said under the
+   * picker, so nobody files it as interest or a mismatch to make it fit.
+   */
+  const outsidePnl =
+    categories.find((c) => c.value === reason)?.outsidePnl === true;
+
+  /**
+   * A withdrawal from a seller balance (2026-11-13): the channel it empties
+   * and what that balance holds now, said under the reason so nobody has to
+   * leave the dialog to see how much there is to withdraw.
+   */
+  const withdrawing =
+    direction === "INCOME" ? withdrawalChannel(reason) : undefined;
+  const sellerBalance = useMemo(
+    () =>
+      withdrawing === undefined || !addOpen
+        ? undefined
+        : marketplacePots(cashflowRows(db, t), potBasesOf(db.settings)).find(
+            (p) => p.channel === withdrawing,
+          )?.balance,
+    [withdrawing, addOpen, db, t],
+  );
 
   /**
    * The receipts the transaction picker offers.
@@ -315,6 +480,7 @@ export function AdjustmentPanel({
       {showHistory && (
         <Card title={t("adjust.history", "Adjustment history")}>
           <ProTable
+            lazy
             persistKey="adjustments"
             rowKey="key"
             dataSource={rows}
@@ -434,14 +600,19 @@ export function AdjustmentPanel({
           form={form}
           layout="vertical"
           initialValues={{
-            direction: "EXPENSE",
-            reason: "OPERATIONAL",
-            date: dayjs(),
+            direction: preset?.direction ?? "EXPENSE",
+            reason:
+              preset?.reason === ""
+                ? undefined
+                : (preset?.reason ?? "OPERATIONAL"),
+            date: preset?.date ? dayjs(preset.date) : dayjs(),
             // Cash, because the adjustments this dialog exists for are the
             // over-the-counter ones — a courier paid from the drawer, takings
             // the till missed. Anything on a bank statement is usually already
             // a sale or an invoice.
-            method: "TUNAI",
+            method: preset?.method ?? "TUNAI",
+            ...(preset?.amount !== undefined ? { amount: preset.amount } : {}),
+            ...(preset?.note ? { note: preset.note } : {}),
           }}
         >
           {/* Segmented rather than a Select: two mutually exclusive options
@@ -455,6 +626,10 @@ export function AdjustmentPanel({
               options={[
                 { value: "INCOME", label: t("adjust.income", "Income") },
                 { value: "EXPENSE", label: t("adjust.expense", "Expense") },
+                {
+                  value: "MOVE",
+                  label: t("adjust.move", "Cash ↔ bank"),
+                },
               ]}
             />
           </Form.Item>
@@ -481,11 +656,57 @@ export function AdjustmentPanel({
                 >
                   {t("adjust.whatGoesWhere", "What goes in each category?")}
                 </Button>
+              ) : direction === "INCOME" ? (
+                // Owner 2026-12-07: an old customer's payment for Macs was
+                // typed here as a mismatch. Units are bought and sold.
+                <span data-testid="units-not-here">
+                  {t(
+                    "adjust.unitsNotHere",
+                    "Payment for units belongs to a sale or a purchase invoice, not here.",
+                  )}
+                </span>
               ) : undefined
             }
           >
-            <Select options={reasonOptions} onChange={setReason} />
+            <Select
+              options={reasonOptions}
+              onChange={(v: string) => {
+                setReason(v);
+                // A withdrawal lands in the bank by transfer — the one
+                // answer it nearly always has, so it is the default.
+                if (direction === "INCOME" && withdrawalChannel(v))
+                  form.setFieldsValue({ method: "TRANSFER" });
+              }}
+            />
           </Form.Item>
+
+          {outsidePnl && (
+            <Typography.Paragraph
+              type="secondary"
+              data-testid="outside-pnl-hint"
+            >
+              {t(
+                "adjust.outsidePnl",
+                "Stays out of Profit & Loss: it moves the cash or bank balance, but it is not income or an expense.",
+              )}
+            </Typography.Paragraph>
+          )}
+
+          {withdrawing !== undefined && sellerBalance !== undefined && (
+            <Typography.Paragraph
+              type="secondary"
+              data-testid="seller-balance-hint"
+            >
+              {t(
+                "adjust.marketBalanceNow",
+                "{{channel}} balance now: {{amount}}.",
+                {
+                  channel: channelOf(withdrawing)?.label ?? withdrawing,
+                  amount: fmtRp(sellerBalance),
+                },
+              )}
+            </Typography.Paragraph>
+          )}
 
           {needsTransaction && (
             <Form.Item
@@ -572,21 +793,34 @@ export function AdjustmentPanel({
            * are exactly this answer added up, so an adjustment that will not
            * say how the money moved is one neither balance can count. There
            * are three, they are the owner's three, and a marketplace is not
-           * among them — money still with Shopee is not an adjustment, it is
-           * the pending table.
+           * among them — money still with Shopee is in its seller balance, and
+           * only a withdrawal (2026-11-13) is an adjustment.
            */}
-          <Form.Item
-            name="method"
-            label={t("adjust.method", "How the money moved")}
-            rules={[
-              {
-                required: true,
-                message: t("adjust.pickAMethod", "Pick how the money moved."),
-              },
-            ]}
-          >
-            <Select options={methodOptions} />
-          </Form.Item>
+          {/* A move names both pots by its reason, so it asks no method. */}
+          {direction !== "MOVE" && (
+            <Form.Item
+              name="method"
+              label={t("adjust.method", "How the money moved")}
+              rules={[
+                {
+                  required: true,
+                  message: t("adjust.pickAMethod", "Pick how the money moved."),
+                },
+              ]}
+            >
+              <Select
+                options={
+                  // A withdrawal takes money OUT of the Shopee balance into
+                  // the bank; paying it "through" that balance says nothing.
+                  withdrawing === undefined
+                    ? methodOptions
+                    : methodOptions.filter(
+                        (o) => sellerPotOfMethod(o.value) === undefined,
+                      )
+                }
+              />
+            </Form.Item>
+          )}
 
           <Form.Item name="note" label={t("adjust.note", "Note")}>
             <Input.TextArea
@@ -616,7 +850,9 @@ export function AdjustmentPanel({
           // covered the expense half would send anyone asking about "Account
           // transfer" away empty-handed.
           dataSource={[...EXPENSE_CATEGORIES, ...INCOME_REASONS].filter(
-            (c) => !("retired" in c && c.retired),
+            (c) =>
+              !("retired" in c && c.retired) &&
+              !("automatic" in c && c.automatic),
           )}
           columns={[
             {

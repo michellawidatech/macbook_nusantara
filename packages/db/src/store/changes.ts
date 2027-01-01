@@ -5,6 +5,10 @@
  * that changed the row. A browser polls with the newest id it has seen and gets
  * the current version of each row named since, or the key alone when the row
  * no longer projects (removed, archived, cancelled).
+ *
+ * One feed, two stores: the cursor is the feed's own id, shared, and a browser
+ * is sent only its store's changes (`StoreChange.storeId`) — a master row's
+ * change is recorded once per store, so both hear of it.
  */
 import {
   isCollectionName,
@@ -15,7 +19,11 @@ import {
 import type { PrismaClient } from "../client.js";
 import type { ProjectContext } from "./context.js";
 import { StoreValidationError } from "./errors.js";
-import { projectDelta, type StoreDelta } from "./project.js";
+import {
+  assertStoreContext,
+  projectDelta,
+  type StoreDelta,
+} from "./project.js";
 
 /**
  * The delta since `after`, or `"RESET"` when the browser must reload: its
@@ -27,11 +35,14 @@ export async function storeChangesSince(
   ctx: ProjectContext,
   after: string,
 ): Promise<StoreDelta | "RESET"> {
+  assertStoreContext(ctx);
   if (!/^\d+$/.test(after))
     throw new StoreValidationError("Kursor perubahan tidak valid.");
   const afterId = BigInt(after);
   return db.$transaction(
     async (tx) => {
+      // The bounds are the whole feed's: a cursor is a position in it, the
+      // same for both stores, whichever store wrote the newest row.
       const bounds = await tx.storeChange.aggregate({
         _min: { id: true },
         _max: { id: true },
@@ -50,7 +61,7 @@ export async function storeChangesSince(
         };
       }
       const changes = await tx.storeChange.findMany({
-        where: { id: { gt: afterId, lte: max } },
+        where: { id: { gt: afterId, lte: max }, storeId: ctx.store },
         select: { collection: true, rowKey: true },
       });
       const touched = new Map<CollectionName, Set<string>>();

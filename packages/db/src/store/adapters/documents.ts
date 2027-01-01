@@ -14,7 +14,7 @@
  * trade-in; the browser's `total` is after it).
  */
 import { byFeeOrder, deepEqual } from "@nusantara/store";
-import type { ScanResult } from "../../../generated/client/index.js";
+import type { PayStatus, ScanResult } from "../../../generated/client/index.js";
 import { StoreValidationError } from "../errors.js";
 import {
   type Adapter,
@@ -34,15 +34,21 @@ import {
   SOURCE_OF_PLATFORM,
   STATE_OF_PAY_STATUS,
   blankToNull,
+  booksClosedUntil,
   dateOfDay,
   dayOf,
   instantOf,
   isoOf,
   lockRows,
+  noRowLock,
   optionalIso,
   refuseEdit,
   refuseRemoval,
 } from "../context.js";
+import { CHATBOT_STORE } from "../../stores.js";
+import { isServiceAccount } from "../../staffAccounts.js";
+import { scopeWhere, stampOf } from "../scope.js";
+import { releaseReconciliationRefs } from "./reconciliation.js";
 
 const byId = (keys?: readonly string[]) =>
   keys === undefined ? {} : { id: { in: [...keys] } };
@@ -50,17 +56,19 @@ const byId = (keys?: readonly string[]) =>
 const sum = (values: readonly bigint[]): bigint =>
   values.reduce((t, v) => t + v, 0n);
 
+/** The person's warehouse in the commit's store, else the store's first. */
 async function defaultLocationId(ctx: WriteContext): Promise<string> {
   const cached = ctx.memo.get("defaultLocation") as string | undefined;
   if (cached !== undefined) return cached;
-  const staff = await ctx.tx.staff.findUnique({
-    where: { id: ctx.staffId },
+  const access = await ctx.tx.staffStore.findUnique({
+    where: { staffId_store: { staffId: ctx.staffId, store: ctx.store } },
     select: { defaultLocationId: true },
   });
   const id =
-    staff?.defaultLocationId ??
+    access?.defaultLocationId ??
     (
       await ctx.tx.location.findFirst({
+        where: { storeId: ctx.store },
         orderBy: { sortOrder: "asc" },
         select: { id: true },
       })
@@ -85,6 +93,7 @@ async function syncPoItems(ctx: WriteContext, po: Po): Promise<void> {
   const skus = await tx.sku.findMany({
     where: {
       id: { in: po.items.map((i) => i.skuId).filter((s) => s !== "") },
+      storeId: ctx.store,
     },
     select: { id: true, name: true, variantLabel: true },
   });
@@ -207,6 +216,38 @@ async function syncPoFees(ctx: WriteContext, po: Po): Promise<void> {
   }
 }
 
+/**
+ * A supplier-return credit (method RETUR_SUPPLIER, owner 2026-10-26) names
+ * its return — `Payment.unitReturnId`. Written after every adapter has run,
+ * because the return may be in the same changeset and is written later. A
+ * return that never turns up, or one from a customer, is refused in words.
+ */
+function linkReturnLater(
+  ctx: WriteContext,
+  collection: "pos",
+  key: string,
+  paymentId: string,
+  returnId: string,
+): void {
+  ctx.later.push(async () => {
+    const ret = await ctx.tx.unitReturn.findUnique({
+      where: { id: returnId, storeId: ctx.store },
+      select: { kind: true },
+    });
+    if (ret === null || ret.kind !== "SUPPLIER") {
+      throw new StoreValidationError(
+        "Pembayaran menunjuk retur ke supplier yang tidak ada.",
+        collection,
+        key,
+      );
+    }
+    await ctx.tx.payment.update({
+      where: { id: paymentId },
+      data: { unitReturnId: returnId },
+    });
+  });
+}
+
 async function syncPoPayments(ctx: WriteContext, po: Po): Promise<void> {
   const { tx } = ctx;
   const existing = await tx.payment.findMany({ where: { poId: po.id } });
@@ -230,6 +271,11 @@ async function syncPoPayments(ctx: WriteContext, po: Po): Promise<void> {
       );
     }
     const at = instantOf(p.at);
+    // `returns` is written AFTER `pos` (collections.ts), so a supplier return
+    // and the credit naming it arrive in one changeset with the return not
+    // yet in the table: the link is written once every adapter has run.
+    if (p.returnId !== undefined)
+      linkReturnLater(ctx, "pos", po.id, p.id, p.returnId);
     const data = {
       methodId: await ctx.paymentMethodId(p.method),
       amount: p.amount,
@@ -239,6 +285,8 @@ async function syncPoPayments(ctx: WriteContext, po: Po): Promise<void> {
       recordedAt: at,
       fromDepositId: p.fromDepositId ?? null,
       poFeeId: p.feeId ?? null,
+      // Set by `linkReturnLater` when the payment names a return.
+      ...(p.returnId === undefined ? { unitReturnId: null } : {}),
       // Absent means it went through the shop, as every payment did before
       // the switch (owner answer 2026-09-22).
       inBalance: p.inBalance ?? true,
@@ -252,6 +300,7 @@ async function syncPoPayments(ctx: WriteContext, po: Po): Promise<void> {
       await tx.payment.create({
         data: {
           id: p.id,
+          storeId: ctx.store,
           poId: po.id,
           direction: "KELUAR",
           staffId: ctx.staffId,
@@ -288,7 +337,7 @@ async function syncPoPayments(ctx: WriteContext, po: Po): Promise<void> {
 async function cancelPo(ctx: WriteContext, id: string): Promise<void> {
   const { tx } = ctx;
   const po = await tx.purchaseOrder.findUnique({
-    where: { id },
+    where: { id, storeId: ctx.store },
     select: { status: true },
   });
   if (po === null || po.status === "BATAL") return;
@@ -317,6 +366,7 @@ async function cancelPo(ctx: WriteContext, id: string): Promise<void> {
   ctx.later.push(async () => {
     const left = await tx.unit.findMany({
       where: {
+        storeId: ctx.store,
         archivedAt: null,
         OR: [{ purchaseOrderId: id }, { poItem: { poId: id } }],
       },
@@ -341,10 +391,14 @@ async function cancelPo(ctx: WriteContext, id: string): Promise<void> {
 
 export const pos: Adapter<"pos"> = {
   collection: "pos",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.purchaseOrder.findMany({
       // A cancelled invoice is a deleted one, as far as any screen knows.
-      where: { ...byId(keys), status: { not: "BATAL" } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "pos"),
+        status: { not: "BATAL" },
+      },
       orderBy: [{ orderedAt: "desc" }, { code: "desc" }],
       include: {
         items: {
@@ -395,6 +449,7 @@ export const pos: Adapter<"pos"> = {
         feeId: pay.poFeeId ?? undefined,
         // Only a `false` is said; true is the absent key the browser wrote.
         inBalance: pay.inBalance ? undefined : false,
+        returnId: pay.unitReturnId ?? undefined,
       })),
       // In one order on every till, whatever order the rows were written in:
       // the ids are random tokens, and a list that reshuffles on each poll is
@@ -432,7 +487,7 @@ export const pos: Adapter<"pos"> = {
         r.base === undefined
           ? null
           : await tx.purchaseOrder.findUnique({
-              where: { id: n.id },
+              where: { id: n.id, storeId: ctx.store },
               select: { receivedAt: true },
             });
       const data = {
@@ -459,6 +514,7 @@ export const pos: Adapter<"pos"> = {
         await tx.purchaseOrder.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "pos"),
             ...data,
             staffId: ctx.staffId,
             createdAt: ctx.mode === "import" ? orderedAt : ctx.now,
@@ -482,14 +538,134 @@ export const pos: Adapter<"pos"> = {
 };
 
 // ---------------------------------------------------------------------------
+// Purchases from a customer (2026-10-31)
+// ---------------------------------------------------------------------------
+
+/**
+ * Units bought from a person with no sale — Inbound → Trade-in's
+ * "+ Trade-in". Written once with its units, paid by ONE `Expense` naming it
+ * (written after, in the same commit). Never removed: the units it minted
+ * carry its cost. A correction rewrites the header's note and its items'
+ * labels and values; which units it bought is fixed.
+ */
+export const customerPurchases: Adapter<"customerPurchases"> = {
+  collection: "customerPurchases",
+  async project(tx, ctx, keys) {
+    const rows = await tx.customerPurchase.findMany({
+      where: { ...byId(keys), ...scopeWhere(ctx, "customerPurchases") },
+      orderBy: [{ at: "desc" }, { id: "asc" }],
+      include: {
+        items: {
+          orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+          include: { unit: { select: { serial: true } } },
+        },
+      },
+    });
+    return rows.map((p) => ({
+      id: p.id,
+      code: p.code,
+      at: isoOf(p.at),
+      customerId: p.customerId,
+      note: p.note ?? undefined,
+      items: p.items.map((i) => ({
+        id: i.id,
+        skuId: i.skuId,
+        serial: i.unit?.serial ?? undefined,
+        label: i.label,
+        value: i.value,
+        qty: i.qty,
+      })),
+      createdAt: isoOf(p.createdAt),
+    }));
+  },
+  lock: (tx, keys) => lockRows(tx, "CustomerPurchase", "id", keys),
+  async write(ctx, rows) {
+    const { tx } = ctx;
+    for (const r of rows) {
+      const n = r.next;
+      if (n === undefined) throw refuseRemoval("customerPurchases", r.key);
+      if (r.base === undefined) {
+        await tx.customerPurchase.create({
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "customerPurchases"),
+            code: n.code,
+            at: instantOf(n.at),
+            customerId: n.customerId,
+            staffId: ctx.staffId,
+            note: blankToNull(n.note),
+            createdAt: n.createdAt ? new Date(n.createdAt) : ctx.now,
+          },
+        });
+        for (const [sortOrder, i] of n.items.entries()) {
+          const serial = blankToNull(i.serial);
+          const unitId =
+            serial === null ? null : ((await ctx.findUnitId(serial)) ?? null);
+          if (serial !== null && unitId === null) {
+            throw new StoreValidationError(
+              `Unit ${serial} pada ${n.code} tidak ada.`,
+              "customerPurchases",
+              n.id,
+            );
+          }
+          await tx.customerPurchaseItem.create({
+            data: {
+              id: i.id,
+              purchaseId: n.id,
+              skuId: i.skuId,
+              unitId,
+              label: i.label,
+              value: i.value,
+              qty: i.qty,
+              sortOrder,
+            },
+          });
+        }
+      } else {
+        const before = new Map(r.base.items.map((i) => [i.id, i]));
+        if (
+          n.items.length !== r.base.items.length ||
+          n.items.some((i) => {
+            const b = before.get(i.id);
+            return (
+              b === undefined ||
+              b.skuId !== i.skuId ||
+              (b.serial ?? "") !== (i.serial ?? "") ||
+              b.qty !== i.qty
+            );
+          })
+        ) {
+          throw new StoreValidationError(
+            `Unit yang dibeli pada ${n.code} tidak bisa diganti.`,
+            "customerPurchases",
+            n.id,
+          );
+        }
+        await tx.customerPurchase.update({
+          where: { id: n.id },
+          data: { note: blankToNull(n.note), at: instantOf(n.at) },
+        });
+        for (const i of n.items) {
+          await tx.customerPurchaseItem.update({
+            where: { id: i.id },
+            data: { label: i.label, value: i.value },
+          });
+        }
+      }
+      ctx.touch("customerPurchases", n.id);
+    }
+  },
+};
+
+// ---------------------------------------------------------------------------
 // Supplier deposits
 // ---------------------------------------------------------------------------
 
 export const deposits: Adapter<"deposits"> = {
   collection: "deposits",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.supplierDeposit.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "deposits") },
       orderBy: [{ at: "desc" }, { id: "asc" }],
       include: {
         method: { select: { code: true } },
@@ -536,7 +712,12 @@ export const deposits: Adapter<"deposits"> = {
       };
       if (r.base === undefined) {
         await tx.supplierDeposit.create({
-          data: { id: n.id, ...data, staffId: await ctx.staffFor(n.staff) },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "deposits"),
+            ...data,
+            staffId: await ctx.staffFor(n.staff),
+          },
         });
       } else {
         await tx.supplierDeposit.update({ where: { id: n.id }, data });
@@ -591,32 +772,305 @@ export const deposits: Adapter<"deposits"> = {
 // Holds
 // ---------------------------------------------------------------------------
 
+type Hold = RowOf<"reservations">;
+
+/**
+ * The DP on a hold and its refund (2026-10-27) — `Payment` rows naming the
+ * reservation. Inserted here; the sale that takes the DP is the orders
+ * adapter's (`orderId` on the same row), so `dp.orderId` is read, never
+ * written, by this one.
+ */
+async function syncHoldMoney(
+  ctx: WriteContext,
+  base: Hold | undefined,
+  n: Hold,
+): Promise<void> {
+  const { tx } = ctx;
+  const write = async (
+    row: {
+      id: string;
+      method: string;
+      amount: bigint;
+      at: string;
+      note?: string;
+    },
+    direction: "MASUK" | "KELUAR",
+    sortOrder: number,
+  ) => {
+    const at = instantOf(row.at);
+    const data = {
+      methodId: await ctx.paymentMethodId(row.method),
+      amount: row.amount,
+      status: PAY_STATUS_OF_STATE.SETTLED,
+      paidAt: at,
+      recordedAt: at,
+      note: blankToNull(row.note),
+      voidedAt: null,
+    };
+    const had = await tx.payment.findUnique({
+      where: { id: row.id, storeId: ctx.store },
+      select: { reservationId: true, orderId: true },
+    });
+    if (had !== null) {
+      if (had.reservationId !== n.id) {
+        throw new StoreValidationError(
+          "Pembayaran ini bukan DP reservasi ini.",
+          "reservations",
+          n.id,
+        );
+      }
+      // Once a sale took it, the sale owns its amount: a correction there is
+      // Transaction History's, and two writers of one row disagree.
+      if (had.orderId === null)
+        await tx.payment.update({ where: { id: row.id }, data });
+      return;
+    }
+    await tx.payment.create({
+      data: {
+        id: row.id,
+        storeId: ctx.store,
+        reservationId: n.id,
+        direction,
+        appliedTo: "BARANG",
+        staffId: ctx.staffId,
+        sortOrder,
+        ...data,
+      },
+    });
+  };
+  const voidRow = async (id: string) => {
+    const had = await tx.payment.findUnique({
+      where: { id, storeId: ctx.store },
+      select: { reservationId: true, orderId: true, voidedAt: true },
+    });
+    if (had === null || had.reservationId !== n.id || had.voidedAt !== null)
+      return;
+    if (had.orderId !== null) {
+      throw new StoreValidationError(
+        "DP ini sudah dipakai di penjualan — hapus dari transaksinya dulu.",
+        "reservations",
+        n.id,
+      );
+    }
+    await tx.payment.update({ where: { id }, data: { voidedAt: ctx.now } });
+  };
+
+  if (n.dp !== undefined) {
+    if (
+      base?.dp === undefined ||
+      !deepEqual(
+        { ...base.dp, orderId: undefined, refund: undefined },
+        { ...n.dp, orderId: undefined, refund: undefined },
+      )
+    )
+      await write(n.dp, "MASUK", 0);
+    if (base?.dp?.id !== undefined && base.dp.id !== n.dp.id)
+      await voidRow(base.dp.id);
+    const refund = n.dp.refund;
+    if (refund !== undefined && !deepEqual(base?.dp?.refund, refund))
+      await write(refund, "KELUAR", 1);
+    const hadRefund = base?.dp?.refund;
+    if (hadRefund !== undefined && hadRefund.id !== refund?.id)
+      await voidRow(hadRefund.id);
+  } else if (base?.dp !== undefined) {
+    if (base.dp.refund !== undefined) await voidRow(base.dp.refund.id);
+    await voidRow(base.dp.id);
+  }
+}
+
+/**
+ * A unit on a hold nobody paid a DP for, sold to somebody else at the till
+ * (2026-10-27): the till takes the item off the hold, and the customer it was
+ * reserved for has to be told. When they have a chat thread, a colleague gets
+ * the task — `Perlu kabari — {unit} sudah terjual ke pembeli lain` — in the
+ * same transaction as the sale. Run from `ctx.later`, after the order and the
+ * ledger rows this commit carries are written. Gading Serpong's alone: the
+ * chat threads are its chatbot's, and a task there naming another store's
+ * unit would show that store's stock in Gading Serpong.
+ */
+async function tellSoldOver(
+  ctx: WriteContext,
+  hold: { id: string; phone: string | null; custName: string | null },
+  unitIds: readonly string[],
+): Promise<void> {
+  const { tx } = ctx;
+  if (ctx.store !== CHATBOT_STORE) return;
+  if (hold.phone === null || hold.phone.trim() === "" || unitIds.length === 0)
+    return;
+  const from = hold.phone.trim().replace(/^\+/, "");
+  const thread = await tx.waMessage.findFirst({
+    where: { from },
+    select: { id: true },
+  });
+  if (thread === null) return;
+  const sold = await tx.unit.findMany({
+    where: {
+      id: { in: [...unitIds] },
+      storeId: ctx.store,
+      status: "TERJUAL",
+      soldOrderItem: {
+        order: {
+          OR: [{ reservationId: null }, { reservationId: { not: hold.id } }],
+        },
+      },
+    },
+    select: {
+      id: true,
+      skuId: true,
+      sku: { select: { name: true, variantLabel: true } },
+    },
+  });
+  for (const u of sold) {
+    const unit = [u.sku.name, u.sku.variantLabel].filter(Boolean).join(" ");
+    const summary = `Perlu kabari — ${unit} sudah terjual ke pembeli lain`;
+    const customer = await tx.customer.findFirst({
+      where: { phone: { in: [from, `+${from}`] }, storeId: ctx.store },
+      select: { id: true },
+    });
+    const common = {
+      // Not a hand-over topic: the customer asked nothing, so the bot is not
+      // told to wait on a colleague (`waitingTasks`).
+      topic: "hold",
+      summary,
+      customerText: hold.custName
+        ? `Reservasi ${hold.custName} belum DP`
+        : "Reservasi belum DP",
+      unitId: u.id,
+      skuId: u.skuId,
+      updatedAt: ctx.now,
+      ...(customer ? { customerId: customer.id } : {}),
+    };
+    // One OPEN task per (thread, kind) — the partial unique index.
+    const open = await tx.chatAction.findFirst({
+      where: { from, kind: "RESERVATION", status: "OPEN" },
+      select: { id: true },
+    });
+    if (open)
+      await tx.chatAction.update({ where: { id: open.id }, data: common });
+    else
+      await tx.chatAction.create({
+        data: { from, kind: "RESERVATION", createdAt: ctx.now, ...common },
+      });
+  }
+}
+
+/**
+ * What one reservation item points at: a unit by its serial, or a product by
+ * its variant with no unit (staff's *Add reservation*, 2026-11-13 — the shop
+ * promises "an Air M2 8/256", and which one goes out is picked at the till).
+ */
+async function reservationLine(
+  ctx: WriteContext,
+  reservationId: string,
+  item: { readonly serial?: string; readonly skuId?: string },
+): Promise<{ unitId: string | null; skuId: string }> {
+  const { tx } = ctx;
+  if ((item.serial === undefined) === (item.skuId === undefined)) {
+    throw new StoreValidationError(
+      "Item reservasi harus menyebut satu unit atau satu produk.",
+      "reservations",
+      reservationId,
+    );
+  }
+  if (item.serial !== undefined) {
+    const unit = await tx.unit.findFirst({
+      where: { serial: item.serial, storeId: ctx.store, archivedAt: null },
+      select: { id: true, skuId: true },
+    });
+    if (unit === null) {
+      throw new StoreValidationError(
+        `Unit ${item.serial} tidak ditemukan.`,
+        "reservations",
+        reservationId,
+      );
+    }
+    return { unitId: unit.id, skuId: unit.skuId };
+  }
+  const sku = await tx.sku.findUnique({
+    where: { id: item.skuId, storeId: ctx.store },
+    select: { id: true, archived: true },
+  });
+  if (sku === null || sku.archived) {
+    throw new StoreValidationError(
+      `Produk ${item.skuId} tidak ditemukan.`,
+      "reservations",
+      reservationId,
+    );
+  }
+  return { unitId: null, skuId: sku.id };
+}
+
 export const reservations: Adapter<"reservations"> = {
   collection: "reservations",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.reservation.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "reservations") },
       orderBy: [{ createdAt: "desc" }, { code: "desc" }],
       include: {
         items: {
-          where: { removedAt: null, unit: { archivedAt: null } },
+          // A product line (no unit, 2026-11-13) is listed beside the units;
+          // an archived unit's line is not.
+          where: {
+            removedAt: null,
+            OR: [
+              { unitId: null, skuId: { not: null } },
+              { unit: { archivedAt: null } },
+            ],
+          },
           orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
           include: { unit: { select: { serial: true } } },
         },
+        payments: {
+          where: { voidedAt: null },
+          orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+          include: { method: { select: { code: true } } },
+        },
       },
     });
-    return rows.map((h) => ({
-      id: h.id,
-      code: h.code,
-      customerId: h.customerId ?? "",
-      when: isoOf(h.scheduledFor ?? h.createdAt),
-      note: h.note ?? "",
-      sourceId: h.reservationSourceId ?? undefined,
-      items: h.items.flatMap((i) =>
-        i.unit === null ? [] : [{ id: i.id, serial: i.unit.serial }],
-      ),
-      status: RESERVATION_STATUS_FROM[h.status],
-    }));
+    return rows.map((h) => {
+      const paid = h.payments.find((p) => p.direction === "MASUK");
+      const refund = h.payments.find((p) => p.direction === "KELUAR");
+      const at = (p: { paidAt: Date | null; recordedAt: Date | null }) =>
+        isoOf(p.paidAt ?? p.recordedAt ?? h.createdAt);
+      return {
+        id: h.id,
+        code: h.code,
+        customerId: h.customerId ?? "",
+        when: isoOf(h.scheduledFor ?? h.createdAt),
+        note: h.note ?? "",
+        sourceId: h.reservationSourceId ?? undefined,
+        items: h.items.flatMap(
+          (i): { id: string; serial?: string; skuId?: string }[] =>
+            i.unit !== null
+              ? [{ id: i.id, serial: i.unit.serial }]
+              : i.skuId !== null
+                ? [{ id: i.id, skuId: i.skuId }]
+                : [],
+        ),
+        status: RESERVATION_STATUS_FROM[h.status],
+        heldUntil: optionalIso(h.heldUntil),
+        dp:
+          paid === undefined
+            ? undefined
+            : {
+                id: paid.id,
+                method: paid.method.code,
+                amount: paid.amount,
+                at: at(paid),
+                note: paid.note ?? undefined,
+                orderId: paid.orderId ?? undefined,
+                refund:
+                  refund === undefined
+                    ? undefined
+                    : {
+                        id: refund.id,
+                        method: refund.method.code,
+                        amount: refund.amount,
+                        at: at(refund),
+                      },
+              },
+      };
+    });
   },
   lock: (tx, keys) => lockRows(tx, "Reservation", "id", keys),
   async write(ctx, rows) {
@@ -628,7 +1082,7 @@ export const reservations: Adapter<"reservations"> = {
         n.customerId === ""
           ? null
           : await tx.customer.findUnique({
-              where: { id: n.customerId },
+              where: { id: n.customerId, storeId: ctx.store },
               select: { name: true, phone: true },
             });
       const data = {
@@ -640,11 +1094,13 @@ export const reservations: Adapter<"reservations"> = {
         status: RESERVATION_STATUS_OF[n.status],
         reservationSourceId: n.sourceId ?? null,
         note: blankToNull(n.note),
+        heldUntil: n.heldUntil === undefined ? null : instantOf(n.heldUntil),
       };
       if (r.base === undefined) {
         await tx.reservation.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "reservations"),
             ...data,
             source: "STAF",
             createdAt: ctx.mode === "import" ? instantOf(n.when) : ctx.now,
@@ -659,20 +1115,8 @@ export const reservations: Adapter<"reservations"> = {
         });
         const left = new Map(existing.map((i) => [i.id, i]));
         for (const [sortOrder, item] of n.items.entries()) {
-          const unit = await tx.unit.findFirst({
-            where: { serial: item.serial, archivedAt: null },
-            select: { id: true, skuId: true },
-          });
-          if (unit === null) {
-            throw new StoreValidationError(
-              `Unit ${item.serial} tidak ditemukan.`,
-              "reservations",
-              n.id,
-            );
-          }
           const line = {
-            unitId: unit.id,
-            skuId: unit.skuId,
+            ...(await reservationLine(ctx, n.id, item)),
             qty: 1,
             sortOrder,
             removedAt: null,
@@ -689,15 +1133,33 @@ export const reservations: Adapter<"reservations"> = {
             });
           }
         }
+        const dropped: string[] = [];
         for (const item of left.values()) {
           if (item.removedAt === null) {
             await tx.reservationItem.update({
               where: { id: item.id },
               data: { removedAt: ctx.now },
             });
+            if (item.unitId !== null) dropped.push(item.unitId);
           }
         }
+        // Taken off a hold nobody paid for: if another sale took it, the
+        // customer it was reserved for is owed a message.
+        if (
+          dropped.length > 0 &&
+          n.dp === undefined &&
+          n.heldUntil === undefined
+        ) {
+          const hold = {
+            id: n.id,
+            phone: data.phone,
+            custName: data.custName,
+          };
+          ctx.later.push(() => tellSoldOver(ctx, hold, dropped));
+        }
       }
+      if (r.base === undefined || !deepEqual(r.base.dp, n.dp))
+        await syncHoldMoney(ctx, r.base, n);
       ctx.touch("reservations", n.id);
     }
   },
@@ -708,6 +1170,39 @@ export const reservations: Adapter<"reservations"> = {
 // ---------------------------------------------------------------------------
 
 type Sale = RowOf<"orders">;
+
+/**
+ * The `returnReason` of a line taken off a sale by Edit transaction (owner,
+ * 2026-10-22: *"the transaction history should be editable … do not implement
+ * append only"*). The line is CLOSED, not deleted — its `TERJUAL` stock moves
+ * and the unit's history name it, and every one of those FKs is RESTRICT —
+ * and a closed-by-correction line is projected nowhere, so on every screen the
+ * sale reads as though it never carried it. A line a customer RETURNED is
+ * closed with another reason and is still shown, marked Returned.
+ */
+const CORRECTED = "Dikoreksi";
+
+/**
+ * The `returnReason` of a receipt line whose unit the shop bought back from
+ * the customer (2026-11-17). The sale stands; the unit is the shop's again.
+ */
+export const BOUGHT_BACK = "Dibeli kembali";
+
+/**
+ * A RETUR adjustment whose return was taken back (2026-10-23). Kept, at zero,
+ * because the app cannot delete it; filtered out of every reading.
+ */
+const WITHDRAWN = "Retur dibatalkan";
+const NOT_WITHDRAWN = { NOT: { reason: { startsWith: WITHDRAWN } } };
+
+/**
+ * "Not closed by a correction" as a Prisma filter. ⚠️ Not `NOT: { returnReason:
+ * CORRECTED }`: SQL's `NOT (x = 'y')` is NULL when x is NULL, so that drops
+ * every ordinary line — whose reason is null — along with the corrected ones.
+ */
+const NOT_CORRECTED = {
+  OR: [{ returnReason: null }, { returnReason: { not: CORRECTED } }],
+};
 
 async function syncSaleLines(
   ctx: WriteContext,
@@ -734,13 +1229,18 @@ async function syncSaleLines(
   // Unit lines only: a counted product's line has no unit and is kept by
   // `syncCountedLines`.
   const existing = await tx.orderItem.findMany({
-    where: { orderId: sale.id, unitId: { not: null } },
+    where: {
+      orderId: sale.id,
+      unitId: { not: null },
+      ...NOT_CORRECTED,
+    },
     select: {
       id: true,
       unitId: true,
       price: true,
       listPrice: true,
       sortOrder: true,
+      cogs: true,
     },
   });
   const left = new Map(existing.map((i) => [i.unitId, i]));
@@ -762,6 +1262,29 @@ async function syncSaleLines(
         });
       }
       continue;
+    }
+    // Only a unit on the shelf (or held for this customer) can go on a sale
+    // (audit 2026-10-23: Edit transaction took a unit still in QC, in
+    // service or gone back to its supplier). Judged by its newest ledger row
+    // BEFORE this commit — events are written after orders, and the unit's
+    // own column may already carry the browser's TERJUAL.
+    if (ctx.mode !== "import") {
+      const last = await tx.unitEvent.findFirst({
+        where: { unitId: unit.id },
+        orderBy: { seq: "desc" },
+        select: { toStatus: true },
+      });
+      if (
+        last !== null &&
+        last.toStatus !== "TERSEDIA" &&
+        last.toStatus !== "DIRESERVASI"
+      ) {
+        throw new StoreValidationError(
+          `Unit ${serial} tidak tersedia untuk dijual (${last.toStatus}).`,
+          "orders",
+          sale.id,
+        );
+      }
     }
     // A machine can be on one open receipt at a time. Its earlier line is
     // closed: the machine came back and is being sold again.
@@ -801,12 +1324,23 @@ async function syncSaleLines(
       });
     }
   }
-  if (left.size > 0) {
-    throw new StoreValidationError(
-      "Baris penjualan tidak bisa dihapus — catat retur.",
-      "orders",
-      sale.id,
-    );
+  // Units taken off the sale by a correction: the line closes, the unit is
+  // no longer this sale's, and what it cost leaves the sale's cost. Its sold
+  // row comes off its history in the same commit (`removeEvents`).
+  for (const item of left.values()) {
+    await tx.orderItem.update({
+      where: { id: item.id },
+      data: { returnedAt: ctx.now, returnedQty: 1, returnReason: CORRECTED },
+    });
+    await tx.unit.updateMany({
+      where: { soldOrderItemId: item.id },
+      data: { soldOrderItemId: null },
+    });
+    await tx.order.update({
+      where: { id: sale.id },
+      data: { cogs: { decrement: item.cogs } },
+    });
+    if (item.unitId) await restoreUnitOffSale(ctx, item.unitId, sale.id);
   }
 }
 
@@ -819,13 +1353,13 @@ async function syncSaleLines(
 async function syncCountedLines(ctx: WriteContext, sale: Sale): Promise<void> {
   const { tx } = ctx;
   const existing = await tx.orderItem.findMany({
-    where: { orderId: sale.id, unitId: null },
-    select: { id: true },
+    where: { orderId: sale.id, unitId: null, ...NOT_CORRECTED },
+    select: { id: true, qty: true },
   });
   const left = new Set(existing.map((i) => i.id));
   const lines = sale.lines ?? [];
   const skus = await tx.sku.findMany({
-    where: { id: { in: lines.map((l) => l.skuId) } },
+    where: { id: { in: lines.map((l) => l.skuId) }, storeId: ctx.store },
     select: { id: true, name: true, variantLabel: true },
   });
   const skuOf = new Map(skus.map((s) => [s.id, s]));
@@ -864,6 +1398,13 @@ async function syncCountedLines(ctx: WriteContext, sale: Sale): Promise<void> {
           where: { id: l.id, returnedAt: null },
           data: { returnedAt: ctx.now },
         });
+      } else {
+        // A return taken back (2026-10-23): nothing is out any more, so the
+        // line is open again — left closed, the sale could never be deleted.
+        await tx.orderItem.updateMany({
+          where: { id: l.id, returnReason: "Retur pelanggan" },
+          data: { returnedAt: null, returnReason: null },
+        });
       }
       continue;
     }
@@ -877,12 +1418,19 @@ async function syncCountedLines(ctx: WriteContext, sale: Sale): Promise<void> {
       },
     });
   }
-  if (left.size > 0) {
-    throw new StoreValidationError(
-      "Baris penjualan tidak bisa dihapus — catat retur.",
-      "orders",
-      sale.id,
-    );
+  // A line taken off by a correction closes (see `CORRECTED`). Its pieces go
+  // back on the shelf by the KOREKSI moves the browser sends in the same
+  // commit, which also take their cost off the sale (adapters/stock.ts).
+  const qtyOf = new Map(existing.map((i) => [i.id, i.qty]));
+  for (const id of left) {
+    await tx.orderItem.update({
+      where: { id },
+      data: {
+        returnedAt: ctx.now,
+        returnedQty: qtyOf.get(id) ?? 0,
+        returnReason: CORRECTED,
+      },
+    });
   }
 }
 
@@ -915,10 +1463,13 @@ async function syncSalePayments(ctx: WriteContext, sale: Sale): Promise<void> {
     if (left.has(p.id)) {
       left.delete(p.id);
       await tx.payment.update({ where: { id: p.id }, data });
+    } else if (p.reservationId !== undefined) {
+      await adoptDp(ctx, sale, p.reservationId, p.id, data);
     } else {
       await tx.payment.create({
         data: {
           id: p.id,
+          storeId: ctx.store,
           orderId: sale.id,
           direction: "MASUK",
           appliedTo: "BARANG",
@@ -955,6 +1506,7 @@ async function syncSalePayments(ctx: WriteContext, sale: Sale): Promise<void> {
       await tx.payment.create({
         data: {
           id: r.id,
+          storeId: ctx.store,
           orderId: sale.id,
           direction: "KELUAR",
           appliedTo: "BARANG",
@@ -965,6 +1517,16 @@ async function syncSalePayments(ctx: WriteContext, sale: Sale): Promise<void> {
     }
   }
   for (const p of left.values()) {
+    if (p.reservationId !== null) {
+      // A DP taken off the sale goes back to its reservation, unspent — the
+      // money still came in, once, on the day it did (2026-10-27).
+      await tx.payment.update({
+        where: { id: p.id },
+        data: { orderId: null, voidedAt: null },
+      });
+      ctx.touch("reservations", p.reservationId);
+      continue;
+    }
     if (p.voidedAt === null) {
       await tx.payment.update({
         where: { id: p.id },
@@ -972,6 +1534,75 @@ async function syncSalePayments(ctx: WriteContext, sale: Sale): Promise<void> {
       });
     }
   }
+}
+
+/**
+ * A reservation's DP put towards a sale (2026-10-27): the SAME `Payment` row
+ * gains the sale as its parent and keeps the reservation (invariant 7 allows
+ * exactly that pair). Never a copy — a second row would count the money
+ * twice, once when it came in and again at the sale. Refused for a DP that is
+ * not the reservation's, already on another sale, or refunded.
+ */
+async function adoptDp(
+  ctx: WriteContext,
+  sale: Sale,
+  reservationId: string,
+  paymentId: string,
+  data: {
+    methodId: string;
+    amount: bigint;
+    status: PayStatus;
+    paidAt: Date | null;
+    recordedAt: Date;
+  } & Record<string, unknown>,
+): Promise<void> {
+  const { tx } = ctx;
+  const refuse = (why: string) =>
+    new StoreValidationError(
+      `DP tidak bisa dipakai: ${why}`,
+      "orders",
+      sale.id,
+    );
+  const dp = await tx.payment.findUnique({
+    where: { id: paymentId, storeId: ctx.store },
+    select: {
+      reservationId: true,
+      orderId: true,
+      direction: true,
+      voidedAt: true,
+    },
+  });
+  if (dp === null) {
+    // Recorded and spent in the same breath: one row with both parents.
+    await tx.payment.create({
+      data: {
+        ...data,
+        id: paymentId,
+        storeId: ctx.store,
+        orderId: sale.id,
+        reservationId,
+        direction: "MASUK",
+        appliedTo: "BARANG",
+        staffId: ctx.staffId,
+      },
+    });
+    ctx.touch("reservations", reservationId);
+    return;
+  }
+  if (dp.reservationId !== reservationId || dp.direction !== "MASUK")
+    throw refuse("bukan DP reservasi itu.");
+  if (dp.voidedAt !== null) throw refuse("DP-nya sudah dihapus.");
+  if (dp.orderId !== null && dp.orderId !== sale.id)
+    throw refuse("sudah dipakai di penjualan lain.");
+  const refunded = await tx.payment.count({
+    where: { reservationId, direction: "KELUAR", voidedAt: null },
+  });
+  if (refunded > 0) throw refuse("sudah dikembalikan ke pelanggan.");
+  await tx.payment.update({
+    where: { id: paymentId },
+    data: { ...data, orderId: sale.id },
+  });
+  ctx.touch("reservations", reservationId);
 }
 
 /**
@@ -986,7 +1617,7 @@ async function syncOrderAdjustments(
 ): Promise<void> {
   const { tx } = ctx;
   const existing = await tx.orderAdjustment.findMany({
-    where: { orderId: sale.id },
+    where: { orderId: sale.id, ...NOT_WITHDRAWN },
   });
   const left = new Map(existing.map((a) => [a.id, a]));
   for (const a of sale.adjustments ?? []) {
@@ -1006,23 +1637,267 @@ async function syncOrderAdjustments(
       });
     }
   }
-  if (left.size > 0) {
-    throw new StoreValidationError(
-      "Penyesuaian penjualan tidak bisa dihapus.",
-      "orders",
-      sale.id,
-    );
+  // A return taken back (audit 2026-10-23: the undo was refused here every
+  // time). The app holds no DELETE on this table, so the row is WITHDRAWN —
+  // amount 0, what it was kept in its reason — and projected nowhere. Any
+  // other adjustment that disappears is still refused.
+  for (const a of left.values()) {
+    if (a.type !== "RETUR" || a.code === null) {
+      throw new StoreValidationError(
+        "Penyesuaian penjualan tidak bisa dihapus.",
+        "orders",
+        sale.id,
+      );
+    }
+    await tx.orderAdjustment.update({
+      where: { id: a.id },
+      data: {
+        amount: 0n,
+        reason: `${WITHDRAWN} (${a.amount.toString()}): ${a.reason}`,
+      },
+    });
   }
+}
+
+/**
+ * A sale deleted from Transaction History (owner ask 2026-10-22: *"add a
+ * button to delete a transaction … close transaction monthly so before that
+ * all the transaction can be deleted"*; asked, *"gone completely"*).
+ *
+ * The browser drops the order, takes each unit's sold row off its ledger
+ * (`removeEvents`, units.ts, which runs after this in the same commit) and
+ * puts counted pieces back with a KOREKSI move. Here the row is CANCELLED,
+ * not deleted — the same footing as a deleted inbound invoice (`cancelPo`):
+ * `BATAL` is projected nowhere, its payments are voided, and its lines are
+ * closed so the units on them can be sold again
+ * (`OrderItem_unitId_unreturned_key`). Every UnitEvent, PaymentLog and
+ * StockMove that names the order still finds it.
+ *
+ * Refused, each because undoing it here would have to guess: a closed book
+ * (retired 2026-10-27, `booksClosedUntil`), a return (an adjustment, a refund or a line
+ * already closed), a trade-in, a marketplace payout received against it, or
+ * an Income & Expense line naming it. `lib/saleDeletion.ts` in the web app
+ * asks the same questions so the button can say why before anybody presses.
+ */
+async function cancelSale(ctx: WriteContext, id: string): Promise<void> {
+  const { tx } = ctx;
+  const order = await tx.order.findUnique({
+    where: { id, storeId: ctx.store },
+    select: {
+      id: true,
+      code: true,
+      ts: true,
+      status: true,
+      _count: {
+        select: {
+          adjustments: { where: NOT_WITHDRAWN },
+          expenses: true,
+          incomes: true,
+          tradeIns: { where: { removedAt: null } },
+          payments: { where: { direction: "KELUAR", voidedAt: null } },
+          items: {
+            where: {
+              returnedAt: { not: null },
+              ...NOT_CORRECTED,
+            },
+          },
+        },
+      },
+    },
+  });
+  if (order === null || order.status === "BATAL") {
+    throw new StoreValidationError("Transaksi tidak ditemukan.", "orders", id);
+  }
+  const refuse = (why: string) =>
+    new StoreValidationError(
+      `Transaksi ${order.code} tidak bisa dihapus: ${why}`,
+      "orders",
+      id,
+    );
+  // Locked only once finished (2026-10-22) — and never, since the book close
+  // was retired on 2026-10-27 (`booksClosedUntil`).
+  const until = booksClosedUntil();
+  if (until !== null && order.ts <= until && order.status === "LUNAS")
+    throw refuse("bukunya sudah ditutup.");
+  const c = order._count;
+  // A unit on it was bought back from the customer (2026-11-17): its history
+  // runs on past this sale, so the sale cannot be taken out from under it.
+  const boughtBack = await tx.orderItem.count({
+    where: { orderId: id, returnReason: BOUGHT_BACK },
+  });
+  if (boughtBack > 0) throw refuse("unitnya sudah dibeli kembali.");
+  if (c.adjustments > 0 || c.payments > 0 || c.items > 0)
+    throw refuse("ada retur di dalamnya.");
+  if (c.tradeIns > 0) throw refuse("ada tukar tambah di dalamnya.");
+  // A reservation's DP (2026-10-27): voiding it with the sale would make the
+  // money vanish from the reservation it came in on.
+  const dps = await tx.payment.count({
+    where: { orderId: id, reservationId: { not: null }, voidedAt: null },
+  });
+  if (dps > 0) throw refuse("ada DP reservasi di dalamnya.");
+  if (c.expenses > 0 || c.incomes > 0)
+    throw refuse("ada catatan pemasukan/pengeluaran yang menautnya.");
+
+  const items = await tx.orderItem.findMany({
+    where: { orderId: id },
+    select: { id: true, qty: true, unitId: true },
+  });
+  await tx.unit.updateMany({
+    where: { soldOrderItemId: { in: items.map((i) => i.id) } },
+    data: { soldOrderItemId: null },
+  });
+  for (const i of items) {
+    await tx.orderItem.update({
+      where: { id: i.id },
+      data: {
+        returnedAt: ctx.now,
+        returnedQty: i.qty,
+        returnReason: "Transaksi dihapus",
+      },
+    });
+  }
+  await tx.payment.updateMany({
+    where: { orderId: id, voidedAt: null },
+    data: { voidedAt: ctx.now },
+  });
+  await tx.orderFee.updateMany({
+    where: { orderId: id, removedAt: null },
+    data: { removedAt: ctx.now },
+  });
+  await tx.order.update({ where: { id }, data: { status: "BATAL" } });
+  ctx.touch("orders", id);
+
+  // The units go back to the shelf HERE, whatever the browser sent (owner
+  // report 2026-10-23: a sale was deleted and its unit still read Sold). Every
+  // ledger row that names this sale comes off — the sold row and any note a
+  // payout wrote after it — and the unit takes the status and place of its
+  // newest remaining row. A unit is never emptied: if the sale's rows are all
+  // it has, it is left for a person.
+  const unitIds = [
+    ...new Set(items.map((i) => i.unitId).filter((u): u is string => !!u)),
+  ];
+  for (const unitId of unitIds) await restoreUnitOffSale(ctx, unitId, id);
+}
+
+/**
+ * A unit that has stopped being part of a sale — the sale deleted, or the unit
+ * taken off it by a correction — goes back to what it was before (owner report
+ * 2026-10-23: a deleted sale left C02D503ZM6KJ Sold). Every ledger row naming
+ * the sale comes off — the sold row and any note written after it — and the
+ * unit takes the status and place of its newest remaining row. Done here
+ * whatever the browser sent; `removeEvents` skips a row already dropped. A
+ * unit is never emptied: if the sale's rows are all it has, it is left alone.
+ */
+async function restoreUnitOffSale(
+  ctx: WriteContext,
+  unitId: string,
+  orderId: string,
+): Promise<void> {
+  const { tx } = ctx;
+  const mine = await tx.unitEvent.findMany({
+    where: { unitId, orderId },
+    select: { id: true },
+  });
+  if (mine.length === 0) return;
+  const total = await tx.unitEvent.count({ where: { unitId } });
+  if (mine.length >= total) return;
+  const ids = mine.map((e) => e.id);
+  await tx.$queryRaw`SELECT unit_event_drop(${ids}::text[])`;
+  for (const e of ids) {
+    ctx.droppedEvents.add(e);
+    ctx.touch("events", e);
+  }
+  const last = await tx.unitEvent.findFirst({
+    where: { unitId },
+    orderBy: { seq: "desc" },
+    select: { toStatus: true },
+  });
+  const moved = await tx.unitEvent.findFirst({
+    where: { unitId, toLocationId: { not: null } },
+    orderBy: { seq: "desc" },
+    select: { toLocationId: true },
+  });
+  const unit = await tx.unit.update({
+    where: { id: unitId },
+    data: {
+      ...(last ? { status: last.toStatus } : {}),
+      ...(moved?.toLocationId ? { locationId: moved.toLocationId } : {}),
+    },
+    select: { serial: true, status: true, locationId: true },
+  });
+  ctx.touch("units", unit.serial);
+  ctx.ledgerAfter.set(unit.serial, {
+    status: unit.status,
+    locationId: unit.locationId,
+  });
+  // Sold out of a hold: the hold had closed as collected, and with the unit
+  // back at DIRESERVASI it is holding again (audit 2026-10-23 — otherwise the
+  // unit is held by a finished reservation nobody can release).
+  if (unit.status === "DIRESERVASI") {
+    const holds = await tx.reservation.findMany({
+      where: {
+        storeId: ctx.store,
+        status: "SELESAI",
+        items: { some: { unitId, removedAt: null } },
+      },
+      select: { id: true },
+    });
+    for (const h of holds) {
+      await tx.reservation.update({
+        where: { id: h.id },
+        data: { status: "TERJADWAL" },
+      });
+      ctx.touch("reservations", h.id);
+    }
+  }
+}
+
+/**
+ * Who a sale credits (salespeople became accounts, 2026-12-04): an active
+ * account with a role in this store is written to `salesStaffId`; one of the
+ * store's old `Salesperson` rows (an old sale being edited) to
+ * `salespersonId`; anything else is not found. A salesperson left as the sale
+ * already had it is not looked at again, so a sale whose account was since
+ * switched off can still be edited.
+ */
+async function salesFieldsOf(
+  ctx: WriteContext,
+  id: string | undefined,
+  was: string | undefined,
+): Promise<{ salesStaffId?: string | null; salespersonId?: string | null }> {
+  if (id === undefined) return { salesStaffId: null, salespersonId: null };
+  if (id === was) return {};
+  const { tx } = ctx;
+  const account = await tx.staff.findFirst({
+    where: { id, active: true, storeAccess: { some: { store: ctx.store } } },
+    select: { username: true },
+  });
+  if (account !== null && !isServiceAccount(account.username)) {
+    return { salesStaffId: id, salespersonId: null };
+  }
+  const old = await tx.salesperson.findFirst({
+    where: { id, ...scopeWhere(ctx, "salesmen") },
+    select: { id: true },
+  });
+  if (old !== null) return { salesStaffId: null, salespersonId: id };
+  throw new StoreValidationError(`Penjual ${id} tidak ditemukan.`, "orders");
 }
 
 export const orders: Adapter<"orders"> = {
   collection: "orders",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.order.findMany({
-      where: byId(keys),
+      // A deleted sale (`cancelSale`) is projected nowhere — the browser
+      // removed it, and every screen reads the projection.
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "orders"),
+        status: { not: "BATAL" },
+      },
       orderBy: [{ ts: "desc" }, { code: "desc" }],
       include: {
         items: {
+          where: { ...NOT_CORRECTED },
           orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
           include: { unit: { select: { serial: true } } },
         },
@@ -1039,7 +1914,10 @@ export const orders: Adapter<"orders"> = {
           orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
           include: { method: { select: { code: true } } },
         },
-        adjustments: { orderBy: [{ at: "asc" }, { id: "asc" }] },
+        adjustments: {
+          where: NOT_WITHDRAWN,
+          orderBy: [{ at: "asc" }, { id: "asc" }],
+        },
         payMethod: { select: { code: true } },
       },
     });
@@ -1052,7 +1930,20 @@ export const orders: Adapter<"orders"> = {
       const listed = lines.filter((l) => l.listPrice !== null);
       // A counted product's line — an accessory, no unit (2026-09-19).
       const counted = o.items.filter((i) => i.unitId === null);
-      const afterTrade = o.total - o.tradeCredit;
+      // `Order.total` holds the bill; the store's is what was collected — the
+      // bill less the trade-in, or the whole bill when the trade-in was worth
+      // more and was bought outright (2026-10-31). A sale recorded BEFORE that
+      // with a trade-in worth more collected nothing and paid nothing, so it
+      // still reads 0 — the bill would make it a debt nobody owes.
+      // Recorded gross (2026-10-31, `tradeInGross`): the store's total IS the
+      // bill.
+      const afterTrade = o.tradeInGross
+        ? o.total
+        : o.tradeCredit > o.total
+          ? o.paidTotal > 0n
+            ? o.total
+            : 0n
+          : o.total - o.tradeCredit;
       // What the customer paid, and what was handed back — one table, told
       // apart by direction.
       const paidIn = o.payments.filter((p) => p.direction === "MASUK");
@@ -1084,7 +1975,7 @@ export const orders: Adapter<"orders"> = {
         discount: o.discount,
         discountId: o.discountId ?? undefined,
         source: SOURCE_OF_PLATFORM[o.platform],
-        salesmanId: o.salespersonId ?? undefined,
+        salesmanId: o.salesStaffId ?? o.salespersonId ?? undefined,
         referralSourceId: o.referralSourceId ?? undefined,
         shippingAddress: o.shippingAddress ?? undefined,
         payMethod: o.payMethod?.code ?? paidIn[0]?.method.code ?? "TUNAI",
@@ -1106,6 +1997,7 @@ export const orders: Adapter<"orders"> = {
                 note: p.note ?? undefined,
                 ref: p.ref ?? undefined,
                 inBalance: p.inBalance ? undefined : false,
+                reservationId: p.reservationId ?? undefined,
               })),
         refunds:
           paidOut.length === 0
@@ -1151,10 +2043,11 @@ export const orders: Adapter<"orders"> = {
                 condition: x.condition ?? undefined,
                 grade: x.grade ?? undefined,
               })),
-        total: afterTrade > 0n ? afterTrade : 0n,
+        total: afterTrade,
         grossTotal: o.grossTotal ?? undefined,
         netReceived: o.netReceived ?? undefined,
         reservationId: o.reservationId ?? undefined,
+        tradeInGross: o.tradeInGross || undefined,
       };
     });
   },
@@ -1163,10 +2056,17 @@ export const orders: Adapter<"orders"> = {
     const { tx } = ctx;
     for (const r of rows) {
       const n = r.next;
-      if (n === undefined) throw refuseRemoval("orders", r.key);
+      if (n === undefined) {
+        await cancelSale(ctx, r.key);
+        continue;
+      }
 
       const unitRows = await tx.unit.findMany({
-        where: { serial: { in: n.serials }, archivedAt: null },
+        where: {
+          serial: { in: n.serials },
+          storeId: ctx.store,
+          archivedAt: null,
+        },
         select: {
           id: true,
           serial: true,
@@ -1207,10 +2107,18 @@ export const orders: Adapter<"orders"> = {
           n.id,
         );
       }
-      const afterTrade = bill - tradeCredit > 0n ? bill - tradeCredit : 0n;
-      if (n.total !== afterTrade) {
+      // A trade-in worth more than the bill (2026-10-31) leaves the sale at its
+      // full bill, paid in full, and the trade-in a purchase of its own — the
+      // shop hands the customer the difference. One worth less comes off it.
+      // `totalAfterTradeIn` in apps/web lib/pos.ts is the same rule.
+      const afterTrade = tradeCredit > bill ? bill : bill - tradeCredit;
+      // …or 0, a sale from before 2026-10-31 that netted it away.
+      const legacyZero = tradeCredit > bill && n.total === 0n;
+      // Recorded gross (`tradeInGross`, later on 2026-10-31): the whole bill.
+      const expected = n.tradeInGross ? bill : afterTrade;
+      if (n.total !== expected && (n.tradeInGross || !legacyZero)) {
         throw new StoreValidationError(
-          `Total ${n.code} tidak cocok: ${n.total}, seharusnya ${afterTrade}.`,
+          `Total ${n.code} tidak cocok: ${n.total}, seharusnya ${expected}.`,
           "orders",
           n.id,
         );
@@ -1232,7 +2140,7 @@ export const orders: Adapter<"orders"> = {
         n.customerId === null
           ? null
           : await tx.customer.findUnique({
-              where: { id: n.customerId },
+              where: { id: n.customerId, storeId: ctx.store },
               select: { name: true, phone: true },
             });
       const data = {
@@ -1253,17 +2161,19 @@ export const orders: Adapter<"orders"> = {
         paidTotal,
         tradeCredit,
         referralSourceId: n.referralSourceId ?? null,
-        salespersonId: n.salesmanId ?? null,
+        ...(await salesFieldsOf(ctx, n.salesmanId, r.base?.salesmanId)),
         shippingAddress: blankToNull(n.shippingAddress),
         payMethodId: await ctx.paymentMethodId(n.payMethod),
         grossTotal: n.grossTotal ?? null,
         netReceived: n.netReceived ?? null,
         reservationId: n.reservationId ?? null,
+        tradeInGross: n.tradeInGross === true,
       };
       if (r.base === undefined) {
         await tx.order.create({
           data: {
             id: n.id,
+            ...stampOf(ctx, "orders"),
             ...data,
             cogs: sum(unitRows.map((u) => u.buy)),
             belowFloor: false,
@@ -1272,6 +2182,18 @@ export const orders: Adapter<"orders"> = {
               unitRows[0]?.locationId ?? (await defaultLocationId(ctx)),
           },
         });
+        // Chatbot v2: a sale ends the customer's 🔥 lead (owner, 2026-10-14:
+        // "it will clear at sale"). Their WhatsApp thread is keyed by the
+        // bare digits of the number on the order; nothing happens for a
+        // customer who never wrote in. The chatbot is Gading Serpong's, and
+        // so are its leads: another store's sale leaves them alone.
+        const waId = customer?.phone?.replace(/\D/g, "") ?? "";
+        if (waId && ctx.store === CHATBOT_STORE) {
+          await tx.waThreadMemory.updateMany({
+            where: { from: waId },
+            data: { leadClearedAt: ctx.now },
+          });
+        }
       } else {
         await tx.order.update({ where: { id: n.id }, data });
       }
@@ -1383,13 +2305,19 @@ export const orders: Adapter<"orders"> = {
 
 export const returns: Adapter<"returns"> = {
   collection: "returns",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.unitReturn.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "returns"),
+        unit: { archivedAt: null },
+      },
       orderBy: [{ date: "desc" }, { code: "desc" }],
       include: {
         unit: { select: { serial: true } },
         exchangeUnit: { select: { serial: true } },
+        // `refundReceived` is derived from these (2026-10-26).
+        incomes: { where: { reason: "REFUND" }, select: { amount: true } },
       },
     });
     return rows.map((x) => ({
@@ -1406,6 +2334,9 @@ export const returns: Adapter<"returns"> = {
       fee: x.fee ?? undefined,
       supplierId: x.supplierId ?? undefined,
       expectedCredit: x.expectedCredit ?? undefined,
+      ...(x.incomes.length > 0
+        ? { refundReceived: x.incomes.reduce((n, i) => n + i.amount, 0n) }
+        : {}),
     }));
   },
   lock: (tx, keys) => lockRows(tx, "UnitReturn", "id", keys),
@@ -1431,7 +2362,13 @@ export const returns: Adapter<"returns"> = {
       };
       if (r.base === undefined) {
         await tx.unitReturn.create({
-          data: { id: n.id, ...data, staffId: ctx.staffId, createdAt: ctx.now },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "returns"),
+            ...data,
+            staffId: ctx.staffId,
+            createdAt: ctx.now,
+          },
         });
       } else {
         await tx.unitReturn.update({ where: { id: n.id }, data });
@@ -1584,9 +2521,13 @@ async function syncScope<T extends string>(
 
 export const opnames: Adapter<"opnames"> = {
   collection: "opnames",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.opnameSession.findMany({
-      where: { ...byId(keys), NOT: { status: "BATAL" } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "opnames"),
+        NOT: { status: "BATAL" },
+      },
       orderBy: [{ startedAt: "desc" }, { code: "desc" }],
       include: {
         scopeLocations: {
@@ -1663,7 +2604,7 @@ export const opnames: Adapter<"opnames"> = {
         // A draft count is cancelled, not deleted — the owner decision left
         // open on 2026-09-01, taken the soft way (docs/store-on-postgres.md).
         const session = await tx.opnameSession.findUnique({
-          where: { id: r.key },
+          where: { id: r.key, storeId: ctx.store },
           select: { status: true },
         });
         if (session === null) continue;
@@ -1686,7 +2627,7 @@ export const opnames: Adapter<"opnames"> = {
         r.base === undefined
           ? null
           : await tx.opnameSession.findUnique({
-              where: { id: n.id },
+              where: { id: n.id, storeId: ctx.store },
               select: { closedAt: true },
             });
       const data = {
@@ -1700,7 +2641,12 @@ export const opnames: Adapter<"opnames"> = {
       };
       if (r.base === undefined) {
         await tx.opnameSession.create({
-          data: { id: n.id, ...data, staffId: ctx.staffId },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "opnames"),
+            ...data,
+            staffId: ctx.staffId,
+          },
         });
       } else {
         await tx.opnameSession.update({ where: { id: n.id }, data });
@@ -1844,18 +2790,146 @@ export const opnames: Adapter<"opnames"> = {
 // Service visits
 // ---------------------------------------------------------------------------
 
+/**
+ * A service charge or a whole visit taken out (owner 2026-10-26, spec §2).
+ * This REVERSES 2026-09-08's "a charge is edited, never removed" and is the
+ * sixth sanctioned hard delete: `nusantara_app` holds DELETE on
+ * `ServiceVisit` and `ServiceFee` and nothing else of the kind.
+ *
+ * Refused inside a closed book, judged on the charge's JAKARTA DAY (a visit:
+ * the day it opened and every charge's day) — the same reading the browser's
+ * `lib/serviceActions.ts` and an Income & Expense adjustment's deletion use,
+ * so a charge typed at 06:00 on the first of a month is not "closed" by a book
+ * closed to the last day of the month before. Never refused since the book
+ * close was retired on 2026-10-27 (`booksClosedUntil`).
+ */
+function assertServiceBooksOpen(visitId: string, at: Date): void {
+  const until = booksClosedUntil();
+  if (until !== null && dateOfDay(dayOf(at)) <= until) {
+    throw new StoreValidationError(
+      `Bukunya sudah ditutup untuk tanggal ${dayOf(at)}; biaya servis ini tidak bisa dihapus (services ${visitId}).`,
+      "services",
+      visitId,
+    );
+  }
+}
+
+/**
+ * The charge OWNS its expense (2026-10-26, decided after the foundation).
+ *
+ * A paid charge is an `Expense` of kind UNIT naming it. An account without
+ * finance access is sent no expenses and may not edit or remove one
+ * (`apps/api/src/auth/financeScope.ts`) — so if removing the charge needed the
+ * browser to remove the expense too, only Ersen and Dina could ever delete a
+ * paid charge. Here the server removes it instead, in the same transaction,
+ * after every adapter has run: a finance account's browser may already have
+ * removed it in the same changeset (the `expenses` adapter runs after this
+ * one), in which case there is nothing left to do. A closed book keeps the
+ * expense, and therefore the charge.
+ */
+function removeServiceFeesLater(
+  ctx: WriteContext,
+  visitId: string,
+  feeIds: readonly string[],
+  thenVisit: boolean,
+): void {
+  ctx.later.push(async () => {
+    const { tx } = ctx;
+    if (feeIds.length > 0) {
+      const paid = await tx.expense.findMany({
+        where: { serviceFeeId: { in: [...feeIds] }, storeId: ctx.store },
+        select: { id: true, date: true },
+      });
+      const until = booksClosedUntil();
+      for (const e of paid) {
+        if (until !== null && dateOfDay(e.date) <= until) {
+          throw new StoreValidationError(
+            `Bukunya sudah ditutup untuk tanggal ${e.date}; pembayaran biaya servis ini tidak bisa dihapus (services ${visitId}).`,
+            "services",
+            visitId,
+          );
+        }
+      }
+      if (paid.length > 0) {
+        await releaseReconciliationRefs(
+          ctx,
+          "expenseId",
+          paid.map((e) => e.id),
+          "services",
+          visitId,
+        );
+        await tx.expense.deleteMany({
+          where: { id: { in: paid.map((e) => e.id) } },
+        });
+        for (const e of paid) ctx.touch("expenses", e.id);
+      }
+      await tx.serviceFee.deleteMany({ where: { id: { in: [...feeIds] } } });
+    }
+    if (thenVisit) await tx.serviceVisit.delete({ where: { id: visitId } });
+  });
+}
+
+/**
+ * A paid charge's amount corrected: its expense follows, for the reason
+ * `removeServiceFeesLater` gives — the person correcting it may not be able to
+ * see the expense. After every adapter, so a finance account's browser that
+ * edited both in one changeset ends at the same figure either way.
+ */
+function syncFeeExpenseLater(
+  ctx: WriteContext,
+  feeId: string,
+  amount: bigint,
+): void {
+  ctx.later.push(async () => {
+    const e = await ctx.tx.expense.findUnique({
+      where: { serviceFeeId: feeId, storeId: ctx.store },
+      select: { id: true, amount: true },
+    });
+    if (e === null || e.amount === amount) return;
+    await ctx.tx.expense.update({ where: { id: e.id }, data: { amount } });
+    ctx.touch("expenses", e.id);
+  });
+}
+
+async function removeServiceVisit(
+  ctx: WriteContext,
+  id: string,
+): Promise<void> {
+  const visit = await ctx.tx.serviceVisit.findUnique({
+    where: { id, storeId: ctx.store },
+    select: { openedAt: true, fees: { select: { id: true, at: true } } },
+  });
+  if (visit === null) return;
+  assertServiceBooksOpen(id, visit.openedAt);
+  for (const f of visit.fees) assertServiceBooksOpen(id, f.at);
+  removeServiceFeesLater(
+    ctx,
+    id,
+    visit.fees.map((f) => f.id),
+    true,
+  );
+  ctx.touch("services", id);
+}
+
 export const services: Adapter<"services"> = {
   collection: "services",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.serviceVisit.findMany({
-      where: { ...byId(keys), unit: { archivedAt: null } },
+      where: {
+        ...byId(keys),
+        ...scopeWhere(ctx, "services"),
+        unit: { archivedAt: null },
+      },
       orderBy: [{ openedAt: "desc" }, { id: "asc" }],
       include: {
         unit: { select: { serial: true } },
         staff: { select: { name: true } },
         fees: {
           orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-          include: { staff: { select: { name: true } } },
+          include: {
+            staff: { select: { name: true } },
+            expense: { select: { id: true } },
+          },
         },
       },
     });
@@ -1874,7 +2948,10 @@ export const services: Adapter<"services"> = {
         amount: f.amount,
         at: isoOf(f.at),
         staff: f.staff.name,
+        // Derived from the expense, never written: see the contract.
+        ...(f.expense === null ? {} : { paid: true as const }),
       })),
+      title: v.title ?? undefined,
       note: v.note ?? undefined,
       raisedBy: v.raisedBy,
       poId: v.purchaseOrderId ?? undefined,
@@ -1886,7 +2963,10 @@ export const services: Adapter<"services"> = {
     const { tx } = ctx;
     for (const r of rows) {
       const n = r.next;
-      if (n === undefined) throw refuseRemoval("services", r.key);
+      if (n === undefined) {
+        await removeServiceVisit(ctx, r.key);
+        continue;
+      }
       const data = {
         unitId: await ctx.unitId(n.serial),
         fromLocationId: n.fromLocationId,
@@ -1894,13 +2974,19 @@ export const services: Adapter<"services"> = {
         arrivedAt: n.arrivedAt === undefined ? null : instantOf(n.arrivedAt),
         closedAt: n.closedAt === undefined ? null : instantOf(n.closedAt),
         toLocationId: n.toLocationId ?? null,
+        title: blankToNull(n.title),
         note: blankToNull(n.note),
         raisedBy: n.raisedBy,
         purchaseOrderId: n.poId ?? null,
       };
       if (r.base === undefined) {
         await tx.serviceVisit.create({
-          data: { id: n.id, ...data, staffId: await ctx.staffFor(n.staff) },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "services"),
+            ...data,
+            staffId: await ctx.staffFor(n.staff),
+          },
         });
       } else {
         await tx.serviceVisit.update({ where: { id: n.id }, data });
@@ -1917,9 +3003,12 @@ export const services: Adapter<"services"> = {
             amount: f.amount,
             sortOrder,
           };
-          if (left.has(f.id)) {
+          const was = left.get(f.id);
+          if (was !== undefined) {
             left.delete(f.id);
             await tx.serviceFee.update({ where: { id: f.id }, data: fee });
+            if (was.amount !== BigInt(f.amount))
+              syncFeeExpenseLater(ctx, f.id, BigInt(f.amount));
           } else {
             await tx.serviceFee.create({
               data: {
@@ -1933,11 +3022,8 @@ export const services: Adapter<"services"> = {
           }
         }
         if (left.size > 0) {
-          throw new StoreValidationError(
-            "Biaya servis tidak bisa dihapus — ubah nilainya menjadi nol.",
-            "services",
-            n.id,
-          );
+          for (const f of left.values()) assertServiceBooksOpen(n.id, f.at);
+          removeServiceFeesLater(ctx, n.id, [...left.keys()], false);
         }
       }
       ctx.touch("services", n.id);
@@ -1951,9 +3037,9 @@ export const services: Adapter<"services"> = {
 
 export const settlements: Adapter<"settlements"> = {
   collection: "settlements",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.settlement.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "settlements") },
       orderBy: [{ at: "desc" }, { id: "asc" }],
       include: {
         staff: { select: { name: true } },
@@ -1998,7 +3084,12 @@ export const settlements: Adapter<"settlements"> = {
       };
       if (r.base === undefined) {
         await tx.settlement.create({
-          data: { id: n.id, ...data, staffId: await ctx.staffFor(n.staff) },
+          data: {
+            id: n.id,
+            ...stampOf(ctx, "settlements"),
+            ...data,
+            staffId: await ctx.staffFor(n.staff),
+          },
         });
       } else {
         await tx.settlement.update({ where: { id: n.id }, data });
@@ -2045,9 +3136,9 @@ export const settlements: Adapter<"settlements"> = {
 
 export const paymentLog: Adapter<"paymentLog"> = {
   collection: "paymentLog",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.paymentLog.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "paymentLog") },
       orderBy: [{ at: "asc" }, { id: "asc" }],
       include: { staff: { select: { name: true } } },
     });
@@ -2074,7 +3165,8 @@ export const paymentLog: Adapter<"paymentLog"> = {
       reason: l.reason ?? undefined,
     }));
   },
-  lock: (tx, keys) => lockRows(tx, "PaymentLog", "id", keys),
+  // Inserted only — see `noRowLock`.
+  lock: noRowLock,
   async write(ctx, rows) {
     const { tx } = ctx;
     for (const r of rows) {
@@ -2082,14 +3174,15 @@ export const paymentLog: Adapter<"paymentLog"> = {
       if (n === undefined) throw refuseRemoval("paymentLog", r.key);
       if (r.base !== undefined) throw refuseEdit("paymentLog", r.key);
       const payment = await tx.payment.findUnique({
-        where: { id: n.paymentId },
+        where: { id: n.paymentId, storeId: ctx.store },
         select: { id: true },
       });
       if (payment === null) {
         // A sale recorded before payments were a list has one IMPLIED payment
         // (`legacyPayments` in lib/salePayments.ts, id `<order>-legacy`). An
         // edit that removed it names a payment no row ever held; the row is
-        // written now, already voided, so the log can point at it.
+        // written now, already voided, so the log can point at it. The sale
+        // is this store's: `<order>-legacy` is no row the gate can see.
         const orderId = n.paymentId.endsWith("-legacy")
           ? n.paymentId.slice(0, -"-legacy".length)
           : undefined;
@@ -2097,7 +3190,7 @@ export const paymentLog: Adapter<"paymentLog"> = {
           orderId === undefined
             ? null
             : await tx.order.findUnique({
-                where: { id: orderId },
+                where: { id: orderId, storeId: ctx.store },
                 select: { id: true, payMethodId: true, total: true },
               });
         if (order === null) {
@@ -2111,6 +3204,7 @@ export const paymentLog: Adapter<"paymentLog"> = {
         await tx.payment.create({
           data: {
             id: n.paymentId,
+            storeId: ctx.store,
             orderId: order.id,
             direction: "MASUK",
             methodId: order.payMethodId ?? (await ctx.paymentMethodId("TUNAI")),
@@ -2145,9 +3239,9 @@ export const paymentLog: Adapter<"paymentLog"> = {
 
 export const settlementLog: Adapter<"settlementLog"> = {
   collection: "settlementLog",
-  async project(tx, _ctx, keys) {
+  async project(tx, ctx, keys) {
     const rows = await tx.settlementLog.findMany({
-      where: byId(keys),
+      where: { ...byId(keys), ...scopeWhere(ctx, "settlementLog") },
       orderBy: [{ at: "asc" }, { id: "asc" }],
       include: { staff: { select: { name: true } } },
     });
@@ -2168,7 +3262,8 @@ export const settlementLog: Adapter<"settlementLog"> = {
       reason: l.reason ?? undefined,
     }));
   },
-  lock: (tx, keys) => lockRows(tx, "SettlementLog", "id", keys),
+  // Inserted only — see `noRowLock`.
+  lock: noRowLock,
   async write(ctx, rows) {
     for (const r of rows) {
       const n = r.next;

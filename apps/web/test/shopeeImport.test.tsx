@@ -10,12 +10,13 @@
  * deduction lines closing on it, and that the unusual order is left for a
  * person rather than recorded behind their back.
  */
+import { pressPageAction } from "./pageActions.js";
 import { App as AntdApp } from "antd";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ReceivablesPage } from "../src/routes/finance/ReceivablesPage.js";
+import { TransactionsPage } from "../src/routes/finance/TransactionsPage.js";
 import { settlementTotals } from "../src/lib/marketplace.js";
 import { paymentsOf } from "../src/lib/salePayments.js";
 import { getDb, mutate } from "../src/mock/store.js";
@@ -25,8 +26,8 @@ vi.setConfig({ testTimeout: 90_000 });
 
 /** Three Shopee sales waiting, carrying real order numbers from the report. */
 const SALES = [
-  // Paid 4.796.900: the rates explain 392.500 of what Shopee kept, and the
-  // 110.600 left over is Biaya Lainnya.
+  // Paid 4.796.900: the fixed rates explain 432.500 of what Shopee kept, and
+  // the 70.600 left over is Others.
   {
     id: "o-shp-1",
     code: "SI-SHP-001",
@@ -46,6 +47,15 @@ const SALES = [
     code: "SI-SHP-003",
     amount: 6_800_000,
     ref: "2609166VUDCU4M",
+  },
+  // Recorded at the store price, below Shopee's: Shopee paid MORE than the
+  // fees leave room for. Ordinary (owner, 2026-11-15) — ticked, not yellow,
+  // and the Pembayaran Tambahan that lands the payout is never shown.
+  {
+    id: "o-shp-5",
+    code: "SI-SHP-005",
+    amount: 6_243_750,
+    ref: "261109TXYB12A2",
   },
   // Waiting, and not in this file: Shopee has not released it yet.
   {
@@ -67,8 +77,14 @@ const REPORT = balanceReport([
   payoutRow(
     "2026-09-19 03:22:34",
     "2609166VUDCU4M",
-    "6313750.00",
+    "6273750.00",
     "34697044.00",
+  ),
+  payoutRow(
+    "2026-11-15 15:46:28",
+    "261109TXYB12A2",
+    "6273750.00",
+    "40970794.00",
   ),
 ]);
 
@@ -77,9 +93,9 @@ beforeEach(() => {
     d.orders = d.orders.filter(
       (o) =>
         !SALES.some((s) => s.id === o.id) &&
-        !paymentsOf(o).some(
-          (p) => p.state === "PENDING" && (p.channel ?? o.source) === "SHOPEE",
-        ),
+        // Every Shopee payment with no deductions recorded is offered
+        // (2026-11-13), whatever state it is stored in.
+        !paymentsOf(o).some((p) => (p.channel ?? o.source) === "SHOPEE"),
     );
     d.settlements = [];
     d.settlementLog = [];
@@ -120,20 +136,23 @@ const settle = () =>
 const uploadDialog = () =>
   screen
     .getAllByRole("dialog")
-    .find((d) => within(d).queryByText("Upload a Shopee report") !== null)!;
+    .find(
+      (d) =>
+        d.closest(".ant-drawer") === null &&
+        within(d).queryByText("Upload a Shopee report") !== null,
+    )!;
 
 async function upload() {
   render(
     <AntdApp>
       <MemoryRouter>
-        <ReceivablesPage />
+        <TransactionsPage />
       </MemoryRouter>
     </AntdApp>,
   );
   await settle();
-  await userEvent.click(
-    screen.getByRole("button", { name: /Upload a Shopee report/ }),
-  );
+  // A row behind More on a phone (2026-11-16).
+  pressPageAction(/Upload a Shopee report/);
   await settle();
   const input =
     uploadDialog().querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -165,10 +184,24 @@ describe("uploading the seller balance report", () => {
       .filter((r) => r.querySelector("td") !== null);
     expect(
       rows.map((r) => within(r).getByText(/^SI-SHP-/).textContent),
-    ).toEqual(["SI-SHP-001", "SI-SHP-002", "SI-SHP-003", "SI-SHP-004"]);
+    ).toEqual([
+      "SI-SHP-001",
+      "SI-SHP-002",
+      "SI-SHP-003",
+      "SI-SHP-005",
+      "SI-SHP-004",
+    ]);
     expect(
       rows.map((r) => r.classList.contains("shopee-row-mismatch")),
-    ).toEqual([true, true, false, false]);
+    ).toEqual([true, true, false, false, false]);
+
+    // Shopee paid more than the POS price less its fees: ticked, and the
+    // line that lands the payout is not named anywhere in the dialog.
+    const above = rowOf(dialog, "SI-SHP-005");
+    expect(
+      (within(above).getByRole("checkbox") as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(within(dialog).queryByText(/Pembayaran Tambahan/)).toBeNull();
 
     // Order nominal → receivable, the arrow carrying what Shopee kept, and
     // the leftover named under the receivable.
@@ -176,7 +209,7 @@ describe("uploading the seller balance report", () => {
     expect(within(plain).getByText("Rp 5.300.000")).toBeTruthy();
     expect(within(plain).getByText("−Rp 503.100")).toBeTruthy();
     expect(within(plain).getByText("Rp 4.796.900")).toBeTruthy();
-    expect(within(plain).getByText("Biaya Lainnya Rp 110.600")).toBeTruthy();
+    expect(within(plain).getByText("Others Rp 70.600")).toBeTruthy();
 
     // The compensation is in the list, explained, and NOT ticked.
     const odd = rowOf(dialog, "SI-SHP-002");
@@ -193,10 +226,14 @@ describe("uploading the seller balance report", () => {
       (within(absent).getByRole("checkbox") as HTMLInputElement).disabled,
     ).toBe(true);
 
-    // The file's other rows are named, and none of them is recorded.
+    // The ad top-ups are recorded with the payouts, paid from the Shopee
+    // balance (owner 2026-11-23); they are no longer "not recorded here".
+    expect(within(dialog).getByTestId("shopee-movements").textContent).toMatch(
+      /2 ad top-up\(s\)/,
+    );
     expect(
-      within(dialog).getByText(/Isi Ulang Saldo Iklan\/Koin Penjual ×2/),
-    ).toBeTruthy();
+      within(dialog).queryByText(/Isi Ulang Saldo Iklan\/Koin Penjual ×2/),
+    ).toBeNull();
     expect(within(dialog).getByText(/2609166BNSSUEK/)).toBeTruthy();
   });
 
@@ -211,14 +248,32 @@ describe("uploading the seller balance report", () => {
     const pop = detail.closest(".ant-popover")! as HTMLElement;
     expect(within(pop).getByText("· 5.25%")).toBeTruthy();
     expect(within(pop).getByText("Rp 278.250")).toBeTruthy();
-    expect(within(pop).getByText("Biaya Lainnya")).toBeTruthy();
+    expect(within(pop).getByText("Others")).toBeTruthy();
     expect(within(pop).getByText("Rp 503.100")).toBeTruthy();
   });
 
   it("records Shopee's figure, with lines that close on it", async () => {
+    // o-shp-3 was marked received by hand while that button existed: a
+    // settlement with no deduction. It recorded nothing, so the upload offers
+    // the sale again and replaces it, dated when Shopee released it.
+    mutate((d) => {
+      d.settlements.push({
+        id: "stl-marked",
+        paymentId: "pay-o-shp-3",
+        orderId: "o-shp-3",
+        channel: "SHOPEE",
+        gross: 6_800_000,
+        fees: [],
+        received: 6_800_000,
+        at: "2026-11-15T15:00:00.000Z",
+        staff: "test",
+      });
+    });
     const dialog = await upload();
     await userEvent.click(
-      within(dialog).getByRole("button", { name: "Record 2 payout(s)" }),
+      within(dialog).getByRole("button", {
+        name: "Record deductions for 3 sale(s)",
+      }),
     );
     await settle();
 
@@ -226,16 +281,28 @@ describe("uploading the seller balance report", () => {
     expect(written.map((s) => s.orderId).sort()).toEqual([
       "o-shp-1",
       "o-shp-3",
+      "o-shp-5",
     ]);
+    const marked = written.find((s) => s.orderId === "o-shp-3")!;
+    expect(marked.id).toBe("stl-marked");
+    expect(marked.fees.length).toBeGreaterThan(0);
+    expect(marked.at).toBe("2026-09-18T20:22:34.000Z");
+    // Still recorded, so the Shopee balance gets what Shopee really paid.
+    expect(written.find((s) => s.orderId === "o-shp-5")!.received).toBe(
+      6_273_750,
+    );
     const plain = written.find((s) => s.orderId === "o-shp-1")!;
     expect(plain.received).toBe(4_796_900);
+    // Dated when Shopee released it (2026-11-15), its Jakarta wall clock.
+    expect(plain.at).toBe("2026-09-18T18:55:24.000Z");
     expect(plain.fees.map((f) => [f.label, f.amount])).toEqual([
       ["Biaya Administrasi", 278_250],
       ["Biaya Proses Pesanan", 1_250],
-      ["Biaya Gratis Ongkir XTRA", 26_500],
+      ["Biaya Gratis Ongkir XTRA", 40_000],
       ["Biaya Promo XTRA", 60_000],
       ["Premi", 26_500],
-      ["Biaya Lainnya", 110_600],
+      ["PPh 22", 26_500],
+      ["Others", 70_600],
     ]);
     // The deductions dialog computes what landed from the lines, so they
     // must agree with Shopee's figure or the first correction rewrites it.
@@ -244,12 +311,14 @@ describe("uploading the seller balance report", () => {
     ).toBe(plain.received);
     expect(
       written.find((s) => s.orderId === "o-shp-3")!.fees.map((f) => f.label),
-    ).not.toContain("Biaya Lainnya");
+    ).not.toContain("Others");
 
-    // The payments moved; the compensated sale is still waiting.
-    const state = (id: string) =>
-      paymentsOf(getDb().orders.find((o) => o.id === id)!)[0]!.state;
-    expect(state("o-shp-1")).toBe("SETTLED");
-    expect(state("o-shp-2")).toBe("PENDING");
+    // Only deductions are recorded (2026-11-13): no payment is marked
+    // received, and each keeps the state and the day its sale wrote.
+    const pay = (id: string) =>
+      paymentsOf(getDb().orders.find((o) => o.id === id)!)[0]!;
+    expect(pay("o-shp-1").state).toBe("PENDING");
+    expect(pay("o-shp-1").at).toBe("2026-09-15T03:00:00.000Z");
+    expect(written.some((s) => s.orderId === "o-shp-2")).toBe(false);
   });
 });

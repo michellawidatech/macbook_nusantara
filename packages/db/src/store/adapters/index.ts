@@ -9,6 +9,7 @@ import {
   skus,
 } from "./catalogue.js";
 import {
+  customerPurchases,
   deposits,
   opnames,
   orders,
@@ -37,8 +38,17 @@ import {
   warehouses,
 } from "./reference.js";
 import { chats, corrections, personas } from "./singletons.js";
-import { adjustments, events, stockIns, unitNotes, units } from "./units.js";
+import {
+  adjustments,
+  events,
+  stockIns,
+  unitNotes,
+  units,
+  writeDowns,
+} from "./units.js";
 import { stockMoves } from "./stock.js";
+import { reconciliations, statementLines } from "./reconciliation.js";
+import { reservationRequests } from "./requests.js";
 
 export const ADAPTERS: { readonly [C in CollectionName]: Adapter<C> } = {
   paymentMethods,
@@ -63,6 +73,7 @@ export const ADAPTERS: { readonly [C in CollectionName]: Adapter<C> } = {
   units,
   reservations,
   orders,
+  customerPurchases,
   returns,
   opnames,
   services,
@@ -70,15 +81,19 @@ export const ADAPTERS: { readonly [C in CollectionName]: Adapter<C> } = {
   events,
   stockMoves,
   unitNotes,
+  writeDowns,
   stockIns,
   adjustments,
   expenses,
   incomes,
   paymentLog,
   settlementLog,
+  reconciliations,
+  statementLines,
   chats,
   corrections,
   personas,
+  reservationRequests,
 };
 
 /** The adapter for a collection named at run time. */

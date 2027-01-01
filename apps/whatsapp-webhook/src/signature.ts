@@ -46,6 +46,29 @@ export function verifySignature(
 }
 
 /**
+ * Chakra's `X-Chakra-Signature-256` (2026-11-30): the same HMAC-SHA256 over
+ * the same raw bytes, keyed by the secret set in Chakra, but sent as BARE
+ * lowercase hex — Chakra's docs: no `sha256=` prefix. A prefixed value is
+ * accepted too, because Chakra's FAQ and its guide disagree and a refused
+ * delivery is never retried (Chakra does not retry), so the cost of guessing
+ * wrong is a lost customer message.
+ */
+export function verifyChakraSignature(
+  raw: Buffer,
+  header: string | undefined,
+  secret: string,
+): boolean {
+  if (!header || !secret) return false;
+  const given = header
+    .trim()
+    .toLowerCase()
+    .replace(/^sha256=/, "");
+  const a = Buffer.from(given);
+  const b = Buffer.from(createHmac("sha256", secret).update(raw).digest("hex"));
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
  * Constant-time compare for the one-time verification handshake token.
  *
  * Separate from `verifySignature` because it compares a plain string rather

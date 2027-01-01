@@ -17,7 +17,10 @@ import {
   BookingTooFarAheadError,
   DuplicateHoldError,
   HoldAlreadySettledError,
+  RequestNotFoundError,
+  RequestSettledError,
   HoldNotFoundError,
+  NotFoundError,
   OutsideStoreHoursError,
   Prisma,
   UnitNotAvailableError,
@@ -34,10 +37,17 @@ export type ErrorCode =
    * SPA can route to the change-password screen instead of an error page.
    */
   | "GANTI_SANDI"
+  /** The account's store is not served here, or it may not open that store (2026-12-04). */
+  | "TOKO_TIDAK_ADA"
+  | "TOKO_DITOLAK"
+  /** The tab was loaded for another store than the session is on now. */
+  | "TOKO_BERUBAH"
   | "AKSES_DITOLAK"
   | "TIDAK_DITEMUKAN"
   | "KONFLIK"
   | "TERLALU_BANYAK"
+  /** The WhatsApp gateway (apps/wa-gateway) is not configured or not up. */
+  | "GATEWAY_MATI"
   | "KESALAHAN_SERVER";
 
 export class ApiError extends Error {
@@ -107,6 +117,13 @@ export function mapServiceError(err: unknown): unknown {
     return new ApiError(404, "TIDAK_DITEMUKAN", err.message);
   if (err instanceof HoldNotFoundError)
     return new ApiError(404, "TIDAK_DITEMUKAN", err.message);
+  if (err instanceof RequestNotFoundError)
+    return new ApiError(404, "TIDAK_DITEMUKAN", err.message);
+  // A row (a warehouse, a variant, an invoice) that is not this store's.
+  if (err instanceof NotFoundError)
+    return new ApiError(404, "TIDAK_DITEMUKAN", err.message);
+  if (err instanceof RequestSettledError)
+    return new ApiError(409, "KONFLIK", err.message);
 
   if (err instanceof UnitNotAvailableError)
     return new ApiError(409, "KONFLIK", err.message);

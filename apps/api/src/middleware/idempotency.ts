@@ -9,11 +9,16 @@
  * Storage is the `IdempotencyKey` table, which is NOT one of the ERD's original
  * 62 — it was added in S6 with the owner's approval, because no existing table
  * could hold a stored response.
+ *
+ * A row belongs to the store the request was made in (2026-12-04): a stored
+ * response is one store's answer, so the same key used again from the other
+ * store is refused exactly like the same key with a different body — never
+ * answered from the other store's cache.
  */
 
 import { createHash } from "node:crypto";
 import type { RequestHandler, Response } from "express";
-import type { PrismaClient } from "@nusantara/db";
+import type { PrismaClient, StoreKey } from "@nusantara/db";
 import { ApiError } from "../errors.js";
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -65,6 +70,7 @@ export function idempotency({ db, ttlMs }: IdempotencyDeps): RequestHandler {
           key === "" ||
           !MUTATING.has(req.method) ||
           req.staff === undefined ||
+          req.store === undefined ||
           carriesPassword(req.body)
         ) {
           next();
@@ -72,6 +78,7 @@ export function idempotency({ db, ttlMs }: IdempotencyDeps): RequestHandler {
         }
 
         const staffId = req.staff.id;
+        const store = req.store;
         const route = req.originalUrl.split("?")[0] ?? req.originalUrl;
         const requestHash = fingerprint(req.method, route, req.body);
 
@@ -81,8 +88,12 @@ export function idempotency({ db, ttlMs }: IdempotencyDeps): RequestHandler {
 
         if (existing !== null && existing.expiresAt > new Date()) {
           // The same key with a different body is a bug on the client, not a
-          // retry. Answering from the cache would hide it.
-          if (existing.requestHash !== requestHash) {
+          // retry. Answering from the cache would hide it. So is the same key
+          // from the other store: its answer is that store's.
+          if (
+            existing.requestHash !== requestHash ||
+            existing.storeId !== store
+          ) {
             next(
               new ApiError(
                 409,
@@ -103,7 +114,7 @@ export function idempotency({ db, ttlMs }: IdempotencyDeps): RequestHandler {
         captureAndStore(
           res,
           { db, ttlMs },
-          { key, staffId, method: req.method, route, requestHash },
+          { key, staffId, store, method: req.method, route, requestHash },
         );
         next();
       } catch (error) {
@@ -116,6 +127,7 @@ export function idempotency({ db, ttlMs }: IdempotencyDeps): RequestHandler {
 interface StoreInput {
   readonly key: string;
   readonly staffId: string;
+  readonly store: StoreKey;
   readonly method: string;
   readonly route: string;
   readonly requestHash: string;
@@ -140,10 +152,12 @@ function captureAndStore(
     // second time — the one thing this middleware exists to prevent (CI caught
     // it on a slow runner, 2026-09-29). A failure to remember still must not
     // fail the request the customer is waiting on, so it is swallowed.
+    const { store, ...rest } = input;
     void deps.db.idempotencyKey
       .create({
         data: {
-          ...input,
+          ...rest,
+          storeId: store,
           statusCode: status,
           // Express has already applied the BigInt replacer for the wire, but
           // this copy is serialized here, so apply it again.

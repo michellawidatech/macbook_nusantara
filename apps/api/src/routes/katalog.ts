@@ -9,6 +9,10 @@
  * adding an attribute to a category adds a column to this screen without a
  * front-end change — that is the whole point of the ERD modelling attributes as
  * rows rather than as a JSON blob.
+ *
+ * Every store-owned read is the session's store's (`req.store`, 2026-12-04):
+ * units, variants and warehouses of the other store are not there. Categories,
+ * suppliers and payment methods are master — both stores share them.
  */
 
 import { Router } from "express";
@@ -22,6 +26,7 @@ import {
   type UnitCard,
 } from "@nusantara/db";
 import { ApiError } from "../errors.js";
+import { storeOfRequest } from "../auth/middleware.js";
 
 /** A comma-separated multi-select, as it appears in the URL. */
 const csv = z
@@ -151,8 +156,12 @@ export function katalogRouter(db: PrismaClient): Router {
         const { q, grade, status, lokasi, kategori, sort, dir, page, perPage } =
           parsed.data;
 
+        const store = storeOfRequest(req);
         // Built as parameterised fragments — never string interpolation (08 §9).
-        const where: Prisma.Sql[] = [Prisma.sql`u."archivedAt" IS NULL`];
+        const where: Prisma.Sql[] = [
+          Prisma.sql`u."storeId" = ${store}`,
+          Prisma.sql`u."archivedAt" IS NULL`,
+        ];
         if (q !== undefined && q !== "") {
           where.push(
             Prisma.sql`(u.serial ILIKE ${`%${q}%`} OR s.name ILIKE ${`%${q}%`} OR s.code ILIKE ${`%${q}%`})`,
@@ -246,7 +255,9 @@ export function katalogRouter(db: PrismaClient): Router {
           total,
           // Distinguishing "no data" from "no matches" is a server fact, not a
           // guess the client should make (02 §8).
-          totalUnfiltered: await db.unit.count({ where: { archivedAt: null } }),
+          totalUnfiltered: await db.unit.count({
+            where: { storeId: store, archivedAt: null },
+          }),
         });
       } catch (error) {
         next(error);
@@ -278,6 +289,7 @@ export function katalogRouter(db: PrismaClient): Router {
         const { q, limit } = parsed.data;
         const rows = await db.sku.findMany({
           where: {
+            storeId: storeOfRequest(req),
             archived: false,
             ...(q === undefined || q === ""
               ? {}
@@ -372,12 +384,13 @@ export function katalogRouter(db: PrismaClient): Router {
     })();
   });
 
-  router.get("/inventori/filters", (_req, res, next) => {
+  router.get("/inventori/filters", (req, res, next) => {
     void (async () => {
       try {
+        const store = storeOfRequest(req);
         const [locations, categories, statuses, grades] = await Promise.all([
           db.location.findMany({
-            where: { active: true },
+            where: { storeId: store, active: true },
             orderBy: { sortOrder: "asc" },
             select: { id: true, name: true },
           }),
@@ -385,8 +398,16 @@ export function katalogRouter(db: PrismaClient): Router {
             orderBy: { sortOrder: "asc" },
             select: { id: true, name: true },
           }),
-          db.unit.groupBy({ by: ["status"], _count: { status: true } }),
-          db.unit.groupBy({ by: ["grade"], _count: { grade: true } }),
+          db.unit.groupBy({
+            by: ["status"],
+            where: { storeId: store },
+            _count: { status: true },
+          }),
+          db.unit.groupBy({
+            by: ["grade"],
+            where: { storeId: store },
+            _count: { grade: true },
+          }),
         ]);
 
         res.json({
@@ -431,7 +452,11 @@ export function katalogRouter(db: PrismaClient): Router {
         }
         // UnknownSerialError from the service becomes a 404 naming the serial,
         // translated centrally in errorHandler.
-        const { unit, events } = await unitTimeline(db, parsed.data);
+        const { unit, events } = await unitTimeline(
+          db,
+          storeOfRequest(req),
+          parsed.data,
+        );
         res.json({ unit: unitJson(unit), events: events.map(eventJson) });
       } catch (error) {
         next(error);
@@ -452,7 +477,9 @@ export function katalogRouter(db: PrismaClient): Router {
           );
           return;
         }
-        res.json({ units: await searchUnits(db, parsed.data) });
+        res.json({
+          units: await searchUnits(db, storeOfRequest(req), parsed.data),
+        });
       } catch (error) {
         next(error);
       }

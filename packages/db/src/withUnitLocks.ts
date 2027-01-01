@@ -11,6 +11,8 @@
 
 import { Prisma, type Tx } from "./client.js";
 import type { UnitStatus } from "@nusantara/domain";
+import { NotFoundError } from "./errors.js";
+import type { StoreKey } from "./stores.js";
 
 export interface LockedUnit {
   readonly id: string;
@@ -23,11 +25,12 @@ export interface LockedUnit {
 }
 
 /** Thrown when a scanned serial is not in the database at all. */
-export class UnknownSerialError extends Error {
+export class UnknownSerialError extends NotFoundError {
   readonly serials: readonly string[];
 
   constructor(serials: readonly string[]) {
-    super(`Serial tidak ditemukan: ${serials.join(", ")}`);
+    super("Serial", null);
+    this.message = `Serial tidak ditemukan: ${serials.join(", ")}`;
     this.name = "UnknownSerialError";
     this.serials = serials;
   }
@@ -40,11 +43,15 @@ export class UnknownSerialError extends Error {
  * Duplicates in the input are collapsed — scanning the same device twice is a
  * cashier's slip, not a request for two locks.
  *
+ * Only the STORE's units are found: a serial of the other store is as unknown
+ * here as one that was never received.
+ *
  * @throws UnknownSerialError naming every serial that does not exist, so the
  *         cashier is told which device is the problem rather than "not found".
  */
 export async function withUnitLocks(
   tx: Tx,
+  store: StoreKey,
   serials: readonly string[],
 ): Promise<LockedUnit[]> {
   const ordered = [...new Set(serials)].sort();
@@ -55,7 +62,8 @@ export async function withUnitLocks(
   const rows = await tx.$queryRaw<LockedUnit[]>(Prisma.sql`
     SELECT id, serial, status, "locationId", "skuId", version, "archivedAt"
       FROM "Unit"
-     WHERE serial IN (${Prisma.join(ordered)})
+     WHERE "storeId" = ${store}
+       AND serial IN (${Prisma.join(ordered)})
      ORDER BY serial
        FOR UPDATE
   `);

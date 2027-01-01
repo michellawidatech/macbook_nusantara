@@ -38,7 +38,11 @@
  */
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button, Flex, Tooltip, Typography } from "antd";
-import { InboxOutlined, PlusOutlined } from "@ant-design/icons";
+import {
+  InboxOutlined,
+  PlusOutlined,
+  UnorderedListOutlined,
+} from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { EditableTable } from "../../components/EditableTable";
 import { SkuPicker, skuFullName } from "../../components/SkuPicker";
@@ -87,8 +91,12 @@ const INPUT_COLUMN_WIDTH = 132;
 const PRODUCT_COLUMN_WIDTH = 248;
 const MONEY_COLUMN_WIDTH = 112;
 const NUMBER_COLUMN_WIDTH = 32;
-/** "Lihat semua unit (12/12)" — the Indonesian is the longer label. */
-const UNITS_COLUMN_WIDTH = 184;
+/**
+ * "Units 12/12" with a list icon (2026-12-09: the old "See all units (12/12)"
+ * pushed the row past a 1512px screen and cut the button off). The full
+ * wording stays in the tooltip and the aria-label.
+ */
+const UNITS_COLUMN_WIDTH = 120;
 /** The row's own buttons, when a screen passes any: it says how wide. */
 const ACTIONS_COLUMN_WIDTH = COLUMN.actions;
 
@@ -103,6 +111,13 @@ export interface PurchaseLinesTableProps {
   readonly skus: readonly Sku[];
   /** A closed invoice shows its lines and takes no edits. */
   readonly closed?: boolean;
+  /**
+   * For a person who cannot approve (2026-11-13): a priced line's unit price
+   * and discount are read-only and its quantity cannot go down — they ask
+   * for that with Request edit. A line nobody has priced yet stays open:
+   * pricing it is entering the invoice, not correcting it.
+   */
+  readonly pricesLocked?: boolean;
   /** What one line's units cost all in — price, discount and its share of
    *  the invoice's expenses. Whole-line figure, not per piece. */
   readonly cogsOf: (line: PurchaseLine) => number;
@@ -120,6 +135,17 @@ export interface PurchaseLinesTableProps {
    * reads what its units ask. Left out, a counted line's cell stays empty.
    */
   readonly sellPriceOf?: (line: PurchaseLine) => number;
+  /**
+   * The sell price of each unit of a TRACKED line, as entered — a price typed
+   * in the popup and not yet written onto a unit included (owner report
+   * 2026-10-21: the cell said None over units that had been priced). The order
+   * form holds every price in its drafts until Save, and the order's own page
+   * holds one for a row still waiting for its serial. Left out, the cell reads
+   * the units' stored prices.
+   */
+  readonly unitPricesOf?: (
+    line: PurchaseLine,
+  ) => readonly (number | null | undefined)[];
   readonly onSetSellPrice?: (line: PurchaseLine, value: number | null) => void;
   /** The line's own buttons — not arrived, remove, whatever the page offers. */
   readonly actions?: (line: PurchaseLine) => ReactNode;
@@ -148,6 +174,7 @@ export function PurchaseLinesTable({
   lines,
   skus,
   closed = false,
+  pricesLocked = false,
   cogsOf,
   onSetProduct,
   onSetQty,
@@ -155,6 +182,7 @@ export function PurchaseLinesTable({
   onSetDiscount,
   onOpenDetails,
   sellPriceOf,
+  unitPricesOf,
   onSetSellPrice,
   actions,
   actionsWidth,
@@ -187,22 +215,33 @@ export function PurchaseLinesTable({
    * box, amber while it is nothing: the order page will not confirm the
    * pieces into stock until it is set, because the till would quote Rp 0 for
    * them. A tracked line's units are priced one by one in the popup, so its
-   * cell only reads what they ask: one figure, a range, or None.
+   * cell only reads what they ask: one figure, the range from the lowest to
+   * the highest entered, or None while none is.
    */
   const sellPriceCell = (l: PurchaseLine) => {
     if (!l.counted) {
-      const asked = l.units
-        .map((u) => u.row.unit?.price)
-        .filter((p): p is number => typeof p === "number" && p > 0);
+      const asked = (
+        unitPricesOf?.(l) ?? l.units.map((u) => u.row.unit?.price)
+      ).filter((p): p is number => typeof p === "number" && p > 0);
       const range = priceRange(asked);
+      if (range.count === 0 || range.single) {
+        return (
+          <Typography.Text type="secondary" style={{ whiteSpace: "nowrap" }}>
+            {range.count === 0 ? fmtNone() : fmtRp(range.min)}
+          </Typography.Text>
+        );
+      }
+      // A range is two figures on two lines: on one, it is twice the width
+      // the column was sized for and runs over Total beside it.
       return (
-        <Typography.Text type="secondary" style={{ whiteSpace: "nowrap" }}>
-          {range.count === 0
-            ? fmtNone()
-            : range.single
-              ? fmtRp(range.min)
-              : `${fmtRp(range.min)} – ${fmtRp(range.max)}`}
-        </Typography.Text>
+        <Flex vertical>
+          <Typography.Text type="secondary" style={{ whiteSpace: "nowrap" }}>
+            {`${fmtRp(range.min)} –`}
+          </Typography.Text>
+          <Typography.Text type="secondary" style={{ whiteSpace: "nowrap" }}>
+            {fmtRp(range.max)}
+          </Typography.Text>
+        </Flex>
       );
     }
     if (sellPriceOf === undefined || l.skuId === "") return null;
@@ -273,7 +312,7 @@ export function PurchaseLinesTable({
             <Typography.Text>{l.qty}</Typography.Text>
           ) : (
             <CountInput
-              min={1}
+              min={pricesLocked && l.unitCost > 0 ? l.qty : 1}
               precision={0}
               style={{ width: "100%" }}
               aria-label={t("inbound.qty", "Qty")}
@@ -313,7 +352,8 @@ export function PurchaseLinesTable({
       key: "cost",
       width: INPUT_COLUMN_WIDTH,
       render: (_: unknown, l: PurchaseLine) => {
-        if (closed) return fmtRp(l.unitCost);
+        if (closed || (pricesLocked && l.unitCost > 0))
+          return fmtRp(l.unitCost);
         const typed = costDraft[l.key];
         const value = typed !== undefined ? typed : l.unitCost;
         return (
@@ -338,7 +378,7 @@ export function PurchaseLinesTable({
       key: "discount",
       width: INPUT_COLUMN_WIDTH,
       render: (_: unknown, l: PurchaseLine) => {
-        if (closed)
+        if (closed || (pricesLocked && l.unitCost > 0))
           return l.discount === 0 ? (
             <Typography.Text type="secondary">{fmtRp(0)}</Typography.Text>
           ) : (
@@ -430,21 +470,34 @@ export function PurchaseLinesTable({
       // button moved.
       render: (_: unknown, l: PurchaseLine) =>
         l.counted ? null : (
-          <Button
-            size="small"
-            disabled={l.skuId === ""}
-            onClick={() => onOpenDetails(l)}
-            aria-label={t(
-              "inbound.openDetailsAria",
-              "Serials and QC for {{product}}",
-              { product: productName(l.skuId) },
+          <Tooltip
+            title={t(
+              "inbound.openDetails",
+              "See all units ({{done}}/{{total}})",
+              {
+                done: l.received,
+                total: l.qty,
+              },
             )}
           >
-            {t("inbound.openDetails", "See all units ({{done}}/{{total}})", {
-              done: l.received,
-              total: l.qty,
-            })}
-          </Button>
+            <Button
+              size="small"
+              icon={<UnorderedListOutlined />}
+              disabled={l.skuId === ""}
+              onClick={() => onOpenDetails(l)}
+              aria-label={t(
+                "inbound.openDetailsAria",
+                "Serials and QC for {{product}}",
+                { product: productName(l.skuId) },
+              )}
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {t("inbound.unitsShort", "Units {{done}}/{{total}}", {
+                done: l.received,
+                total: l.qty,
+              })}
+            </Button>
+          </Tooltip>
         ),
     },
     ...(actions

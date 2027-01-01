@@ -9,8 +9,10 @@ on:
     # it to the shop's Mac mini (docs/deploy-pipeline.md); cutting a tag is the
     # deliberate act a required-reviewer gate would otherwise be.
     tags: ["v*"]
-  # "Run workflow" on a v* tag redeploys that tag — the pipeline's rollback. It
-  # reuses the tarball already attached to the tag's GitHub Release.
+  # "Run workflow" on a v* tag redeploys that tag — the pipeline's rollback.
+  # It reuses the tarball already attached to the tag's GitHub Release. On a
+  # branch it runs the checks and the tests, and deploys nothing: staging was
+  # retired on 2026-12-04.
   #
   # No pull_request trigger: every push is already checked, and a pull request
   # shows the checks of its head commit. Both at once ran every job twice
@@ -19,10 +21,12 @@ on:
 
 # A second push to the same branch makes the first one's answer worthless.
 # main and the release tags are excluded: those runs are the record of what
-# cleared stage and prod, and a cancelled one is a gap in it.
+# cleared the checks and reached the shops, and a cancelled one is a gap in it. So is a "Run
+# workflow": it is a deploy somebody asked for, and its group is its own, so a
+# push to the same branch can never cancel it halfway through a migration.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -55,8 +59,17 @@ jobs:
 
   test:
     name: Tests (PostgreSQL 16)
+    # Only where it guards something (owner, 2026-10-23: the free plan's
+    # 2,000 minutes a month ran out). A release tag, main and a "Run
+    # workflow" still run the whole suite, and a release cannot be built
+    # without it (`release` needs `test`). A push to a feature branch gets the
+    # three-minute `static` check instead of eighteen minutes of tests.
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      github.ref == 'refs/heads/main' ||
+      github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
 
     # Not a mock. 01 §7 and 08 §2: the invariants under test are CHECK
     # constraints, column-level grants and real concurrency, and none of those
@@ -92,6 +105,12 @@ jobs:
       # task's passThroughEnv — turbo's strict env mode hands a task nothing
       # undeclared, and without that every suite silently used its fallback.
       TEST_DATABASE_URL: postgresql://nusantara:nusantara@localhost:5432/nusantara_pos_test
+      # The move's source (packages/db/test/movePagedangan.test.ts): Pagedangan's
+      # own database as production's stopped, at 20261204120000_stores. Created
+      # empty below and NOT migrated by `prisma migrate deploy` — that would
+      # take it past where production's stopped. The test itself applies the
+      # migrations up to 20261204120000_stores (and only those), once.
+      TEST_MOVE_SOURCE_DATABASE_URL: postgresql://nusantara:nusantara@localhost:5432/nusantara_pos_test_move_source
       DATABASE_URL: postgresql://nusantara:nusantara@localhost:5432/nusantara_pos_test
 
     steps:
@@ -113,13 +132,16 @@ jobs:
           $$;
           SQL
           psql "$SUPERUSER_URL" -v ON_ERROR_STOP=1 \
-            -c 'CREATE DATABASE "nusantara_pos_test" OWNER nusantara'
+            -c 'CREATE DATABASE "nusantara_pos_test" OWNER nusantara' \
+            -c 'CREATE DATABASE "nusantara_pos_test_move_source" OWNER nusantara'
 
       # roles.sql is not a migration by design: the grants migration aborts with
       # "missing database role(s)" unless these three already exist.
       - name: Create the application roles (roles.sql, as superuser)
         run: psql "$SUPERUSER_URL" -v ON_ERROR_STOP=1 -f packages/db/prisma/roles.sql
 
+      # The test database only: the move's source is migrated by its test, and
+      # only up to 20261204120000_stores (TEST_MOVE_SOURCE_DATABASE_URL above).
       - name: Apply migrations
         run: pnpm --filter @nusantara/db exec prisma migrate deploy
 
@@ -338,7 +360,10 @@ jobs:
 
       # Migrations before code, as the owner, through the same tunnel the
       # runbook uses by hand (docs/deploy-macmini.md §3). The deploy key may
-      # forward exactly this one port.
+      # forward exactly this one port. ONE database, both stores in it
+      # (docs/stores.md). Pagedangan's own database, nusantara_pos_store2, is
+      # never migrated again: the move reads it as it stopped, at
+      # 20261204120000_stores, and it is then renamed and kept.
       - name: Migrate
         env:
           OWNER_URL: ${{ secrets.PROD_OWNER_DATABASE_URL }}
@@ -360,18 +385,23 @@ jobs:
         env:
           OWNER_URL: ${{ secrets.PROD_OWNER_DATABASE_URL }}
         run: |
-          q() { psql "$OWNER_URL" -v ON_ERROR_STOP=1 -tAc "$1"; }
           ls packages/db/prisma/migrations | grep '^[0-9]' | sort > expected.txt
-          q "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null order by 1" | sort > applied.txt
-          missing=$(comm -23 expected.txt applied.txt)
-          if [ -n "$missing" ]; then echo "::error::not applied: $missing"; exit 1; fi
-          extra=$(comm -13 expected.txt applied.txt)
-          if [ -n "$extra" ]; then echo "::notice::the database is ahead of this tag (a rollback?): $extra"; fi
-          failed=$(q "select count(*) from _prisma_migrations where finished_at is null and rolled_back_at is null")
-          if [ "$failed" != 0 ]; then echo "::error::$failed migration(s) started and never finished"; exit 1; fi
-          grants=$(q "select has_table_privilege('nusantara_app','\"Unit\"','SELECT'), has_table_privilege('nusantara_app','\"Unit\"','DELETE'), has_table_privilege('nusantara_app','\"UnitEvent\"','INSERT'), has_table_privilege('nusantara_app','\"UnitEvent\"','UPDATE'), has_table_privilege('nusantara_app','\"UnitNotePhoto\"','DELETE')")
-          if [ "$grants" != "t|f|t|f|t" ]; then echo "::error::nusantara_app's grants are $grants, not t|f|t|f|t — the ledger is not append-only"; exit 1; fi
-          echo "$(wc -l < applied.txt | tr -d ' ') migrations applied, grants t|f|t|f|t"
+          verify() {
+            local url=$1 name=$2
+            q() { psql "$url" -v ON_ERROR_STOP=1 -tAc "$1"; }
+            [ "$(q 'select current_database()')" = "$name" ] || { echo "::error::expected $name"; exit 1; }
+            q "select migration_name from _prisma_migrations where finished_at is not null and rolled_back_at is null order by 1" | sort > applied.txt
+            missing=$(comm -23 expected.txt applied.txt)
+            if [ -n "$missing" ]; then echo "::error::$name: not applied: $missing"; exit 1; fi
+            extra=$(comm -13 expected.txt applied.txt)
+            if [ -n "$extra" ]; then echo "::notice::$name is ahead of this tag (a rollback?): $extra"; fi
+            failed=$(q "select count(*) from _prisma_migrations where finished_at is null and rolled_back_at is null")
+            if [ "$failed" != 0 ]; then echo "::error::$name: $failed migration(s) started and never finished"; exit 1; fi
+            grants=$(q "select has_table_privilege('nusantara_app','\"Unit\"','SELECT'), has_table_privilege('nusantara_app','\"Unit\"','DELETE'), has_table_privilege('nusantara_app','\"UnitEvent\"','INSERT'), has_table_privilege('nusantara_app','\"UnitEvent\"','UPDATE'), has_table_privilege('nusantara_app','\"UnitNotePhoto\"','DELETE')")
+            if [ "$grants" != "t|f|t|f|t" ]; then echo "::error::$name: nusantara_app's grants are $grants, not t|f|t|f|t — the ledger is not append-only"; exit 1; fi
+            echo "$name: $(wc -l < applied.txt | tr -d ' ') migrations applied, grants t|f|t|f|t"
+          }
+          verify "$OWNER_URL" nusantara_pos_prod
 
       - name: Close the tunnel
         if: always()
@@ -382,8 +412,15 @@ jobs:
       # as this exact version — and switches back by itself if it does not.
       - name: Install on the Mac mini
         run: |
+          # pipefail: the installer's refusal must fail this step. Without it
+          # the step reported `tee`'s exit code, so a release the installer
+          # rolled back (2026-10-22: the worker would not stay up) showed green.
+          set -o pipefail
           sha=$(cut -d' ' -f1 "release/nusantara-$VERSION.tar.gz.sha256")
           ssh mini install "$VERSION" "$sha" < "release/nusantara-$VERSION.tar.gz" | tee install.txt
+          # Belt and braces: the installer's own last word must be that THIS
+          # release is live.
+          grep -F "nusantara-$VERSION is live" install.txt
 
       # Optional: the same answer from outside, through `tailscale serve`. Needs
       # the tailnet policy to let tag:ci reach port 443 as well as 22.

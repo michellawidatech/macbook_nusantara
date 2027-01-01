@@ -25,6 +25,12 @@
  * database (a projection is written with its event) applied to the one status
  * that was exempt from it.
  *
+ * ⚠️ Which warehouse is ASKED since 2026-10-26, never found by
+ * `Location.kind === "SERVIS"`: in the shop's database 04 is *Gudang Masuk
+ * Belum QC* and carries that kind, so every inbound unit "was at the bench".
+ * `components/SendToServiceModal` asks *Where is it serviced?* and defaults to
+ * where the unit already is.
+ *
  * ## 2. What a repair costs is a list, not a number
  *
  * A repair is a labour charge, a part, and — very often — the courier both
@@ -88,6 +94,13 @@ export interface ServiceFee {
   readonly amount: number;
   readonly at: string;
   readonly staff: string;
+  /**
+   * Has an `Expense` (kind UNIT) paid it? Derived by the server from that
+   * row (2026-10-26) and set by the browser in the same mutation that writes
+   * one — it is how an account that is sent no expenses can tell a paid
+   * charge from an owed one. Which method paid it is the expense's.
+   */
+  readonly paid?: true;
 }
 
 /**
@@ -136,6 +149,11 @@ export interface ServiceRec {
   readonly fees: readonly ServiceFee[];
   /** What is wrong with it, in words. */
   readonly note?: string;
+  /**
+   * The batch's name (owner ask 2026-11-11) — written on every visit of one
+   * send, so the bench can say "Screens to Pak Budi" instead of a time.
+   */
+  readonly title?: string;
   /** Which desk sent it: QC, an adjustment, or the returns desk. */
   readonly raisedBy: "QC" | "ADJUSTMENT" | "RETURN";
   /** The invoice it came off, when QC raised it. */
@@ -161,15 +179,57 @@ export function visitCost(rec: Pick<ServiceRec, "fees">): number {
 export function serviceCostOf(
   serial: string,
   records: readonly ServiceRec[],
+  since?: string,
 ): number {
   return records
-    .filter((r) => r.serial === serial)
+    .filter(
+      (r) =>
+        r.serial === serial && (since === undefined || r.openedAt >= since),
+    )
     .reduce((n, r) => n + visitCost(r), 0);
+}
+
+/** A ledger row, as far as a buy-back is concerned. */
+type LedgerRow = {
+  readonly serial: string;
+  readonly type: string;
+  readonly at: string;
+  readonly fromStatus?: string;
+};
+
+/** A `DITERIMA` out of `TERJUAL`: the shop bought back a unit it had sold. */
+export const isBuyBack = (e: LedgerRow) =>
+  e.type === "DITERIMA" && e.fromStatus === "TERJUAL";
+
+/**
+ * When the shop last bought this unit back from a customer (owner
+ * 2026-11-17), if it ever has. Repairs from before it are the cost of the
+ * sale that came before, not of the unit the shop holds now.
+ */
+export function boughtBackAt(
+  serial: string,
+  events: readonly LedgerRow[],
+): string | undefined {
+  let at: string | undefined;
+  for (const e of events) {
+    if (e.serial === serial && isBuyBack(e) && (at === undefined || e.at > at))
+      at = e.at;
+  }
+  return at;
 }
 
 /** The slices of the store a machine's cost is read from. `MockDb` satisfies it. */
 export interface CostSources extends LandedCostSources {
   readonly services: readonly ServiceRec[];
+  /**
+   * The unit's value written down while held (2026-11-24) — taken OFF the
+   * cost. Optional so a caller that builds its sources by hand and never
+   * writes one down need not name it.
+   */
+  readonly writeDowns?: readonly WriteDownRow[];
+  readonly events: readonly (LandedCostSources["events"][number] & {
+    readonly fromStatus?: string;
+  })[];
 }
 
 /** A machine, as far as its cost is concerned. */
@@ -195,7 +255,12 @@ export interface UnitCost {
   readonly shippingTax: number;
   /** Every repair charged against it, closed visits and open. */
   readonly repair: number;
-  /** buy + shippingTax + repair. */
+  /**
+   * Its value written down while held (2026-11-24), positive — "Penurunan
+   * harga barang". Since its last buy-back, as repairs are.
+   */
+  readonly writeDown: number;
+  /** buy + shippingTax + repair − writeDown. */
   readonly total: number;
 }
 
@@ -210,10 +275,12 @@ export interface UnitCost {
  * rewrites `Unit.buy`, which stays what the supplier's line says.
  */
 export function costBreakdown(unit: CostedUnit, store: CostSources): UnitCost {
+  const since = boughtBackAt(unit.serial, store.events);
   return costParts(
     unit.buy,
     shippingTaxShareOf(unit, store),
-    serviceCostOf(unit.serial, store.services),
+    serviceCostOf(unit.serial, store.services, since),
+    writeDownSince(unit.serial, store.writeDowns ?? [], since),
   );
 }
 
@@ -232,20 +299,67 @@ export function costOfUnit(unit: CostedUnit, store: CostSources): number {
  */
 export function costIndex(store: CostSources): (unit: CostedUnit) => UnitCost {
   const shares = shippingTaxShares(store);
+  const since = new Map<string, string>();
+  for (const e of store.events) {
+    if (!isBuyBack(e)) continue;
+    const was = since.get(e.serial);
+    if (was === undefined || e.at > was) since.set(e.serial, e.at);
+  }
   const repairs = new Map<string, number>();
   for (const r of store.services) {
+    const from = since.get(r.serial);
+    if (from !== undefined && r.openedAt < from) continue;
     repairs.set(r.serial, (repairs.get(r.serial) ?? 0) + visitCost(r));
+  }
+  const lowered = new Map<string, number>();
+  for (const w of store.writeDowns ?? []) {
+    const from = since.get(w.serial);
+    if (from !== undefined && w.createdAt < from) continue;
+    lowered.set(w.serial, (lowered.get(w.serial) ?? 0) + w.amount);
   }
   return (unit) =>
     costParts(
       unit.buy,
       unit.poId ? (shares.get(unit.serial) ?? 0) : 0,
       repairs.get(unit.serial) ?? 0,
+      lowered.get(unit.serial) ?? 0,
     );
 }
 
-function costParts(buy: number, shippingTax: number, repair: number): UnitCost {
-  return { buy, shippingTax, repair, total: buy + shippingTax + repair };
+function costParts(
+  buy: number,
+  shippingTax: number,
+  repair: number,
+  writeDown = 0,
+): UnitCost {
+  return {
+    buy,
+    shippingTax,
+    repair,
+    writeDown,
+    total: buy + shippingTax + repair - writeDown,
+  };
+}
+
+/** A write-down, as far as a cost is concerned (`MockDb.writeDowns`). */
+export interface WriteDownRow {
+  readonly serial: string;
+  readonly amount: number;
+  readonly createdAt: string;
+}
+
+/** Σ a unit's write-downs since `since` (its last buy-back), or all of them. */
+export function writeDownSince(
+  serial: string,
+  rows: readonly WriteDownRow[],
+  since?: string,
+): number {
+  return rows
+    .filter(
+      (w) =>
+        w.serial === serial && (since === undefined || w.createdAt >= since),
+    )
+    .reduce((n, w) => n + w.amount, 0);
 }
 
 /** The visit a machine is on right now, if it is on one. */
@@ -257,18 +371,32 @@ export function openVisit(
 }
 
 /**
- * The shop's service bench, by `Location.kind`.
+ * Why a serial cannot be brought back in stock from service; undefined when
+ * it can (2026-11-13, the Service page's *Add back in stock*: a scanned
+ * serial is checked, and one that cannot come back says why on its own row).
  *
- * By KIND and not by id, because `wh-4` is this shop's service location and
- * the next shop's will not be. A shop with no service location answers
- * undefined and the callers fall back to leaving the machine where it is —
- * which is exactly what happened before this feature, so nothing breaks in a
- * database that has not got one.
+ * - `UNKNOWN` — no unit holds this serial.
+ * - `NOT_AT_SERVICE` — the unit is somewhere else (on the shelf, sold, in QC).
+ * - `NO_VISIT` — it reads SERVIS but no open visit names it, so there is no
+ *   repair to close and nothing for a cost to land on.
  */
-export function serviceLocationOf(
-  locations: readonly { readonly id: string; readonly kind?: string }[],
-): string | undefined {
-  return locations.find((l) => l.kind === "SERVIS")?.id;
+export type BackBlock = "UNKNOWN" | "NOT_AT_SERVICE" | "NO_VISIT";
+
+export function backInStockBlock(
+  store: {
+    readonly units: readonly {
+      readonly serial: string;
+      readonly status: string;
+    }[];
+    readonly services: readonly ServiceRec[];
+  },
+  serial: string,
+): BackBlock | undefined {
+  const unit = store.units.find((u) => u.serial === serial);
+  if (!unit) return "UNKNOWN";
+  if (unit.status !== "SERVIS") return "NOT_AT_SERVICE";
+  if (openVisit(serial, store.services) === undefined) return "NO_VISIT";
+  return undefined;
 }
 
 /** What a bench row shows. */
@@ -295,6 +423,11 @@ export interface BenchRow {
   readonly days: number;
   /** Has it actually reached the bench? See `ServiceRec.arrivedAt`. */
   readonly arrived: boolean;
+  /**
+   * A finished visit, listed only when somebody asked to see those
+   * (2026-10-26) — so one can be deleted. Nothing else is done to it.
+   */
+  readonly closed: boolean;
 }
 
 /**
@@ -320,36 +453,54 @@ export type BenchSources = Omit<CostSources, "units"> & {
 export function benchRows(
   store: BenchSources,
   now: number = Date.now(),
+  opts: { readonly includeClosed?: boolean } = {},
 ): BenchRow[] {
   const costOf = costIndex(store);
   const units = new Map(store.units.map((u) => [u.serial, u]));
-  return store.services
-    .filter((r) => r.closedAt === undefined)
-    .map((rec) => {
-      const cost = visitCost(rec);
-      // A visit for a serial the store does not hold still costs what it has
-      // cost; there is simply no purchase behind it.
-      const machine = costOf(
-        units.get(rec.serial) ?? { serial: rec.serial, buy: 0, poId: null },
-      );
-      return {
-        rec,
-        serial: rec.serial,
-        cost,
-        buy: machine.buy,
-        shippingTax: machine.shippingTax,
-        earlierRepair: Math.max(0, machine.repair - cost),
-        total: machine.total,
-        arrived: rec.arrivedAt !== undefined,
-        // Floored at zero: a clock skew must not report a machine as having
-        // been away for minus a day.
-        days: Math.max(
-          0,
-          Math.floor((now - Date.parse(rec.openedAt)) / 86_400_000),
-        ),
-      };
-    })
-    .sort((a, b) => b.days - a.days);
+  return (
+    store.services
+      .filter((r) => opts.includeClosed === true || r.closedAt === undefined)
+      .map((rec) => {
+        const cost = visitCost(rec);
+        // A visit for a serial the store does not hold still costs what it has
+        // cost; there is simply no purchase behind it.
+        const machine = costOf(
+          units.get(rec.serial) ?? { serial: rec.serial, buy: 0, poId: null },
+        );
+        return {
+          rec,
+          serial: rec.serial,
+          cost,
+          buy: machine.buy,
+          shippingTax: machine.shippingTax,
+          earlierRepair: Math.max(0, machine.repair - cost),
+          total: machine.total,
+          arrived: rec.arrivedAt !== undefined,
+          closed: rec.closedAt !== undefined,
+          // Floored at zero: a clock skew must not report a machine as having
+          // been away for minus a day. A finished visit counts to its close.
+          days: Math.max(
+            0,
+            Math.floor(
+              ((rec.closedAt !== undefined ? Date.parse(rec.closedAt) : now) -
+                Date.parse(rec.openedAt)) /
+                86_400_000,
+            ),
+          ),
+        };
+      })
+      // The open ones first, longest away first; then the finished ones, the
+      // most recently finished first.
+      .sort((a, b) =>
+        a.closed !== b.closed
+          ? a.closed
+            ? 1
+            : -1
+          : a.closed
+            ? (b.rec.closedAt ?? "").localeCompare(a.rec.closedAt ?? "")
+            : b.days - a.days,
+      )
+  );
 }
 
 /**
@@ -379,9 +530,9 @@ export function splitBench(rows: readonly BenchRow[]): {
  *
  * A repairer who quoted Rp900k and billed Rp650k is the ordinary case, not the
  * exception, and before this the only way to record it was a second visit or a
- * number nobody could correct. What is NOT offered is removing the row: this
- * database does not hard-delete, and a charge edited to zero says "we were
- * quoted this and did not pay it", which is the more useful sentence anyway.
+ * number nobody could correct. ~~Removing the row is not offered~~ — it is
+ * since 2026-10-26 (owner: a charge typed by mistake should go, not sit at
+ * zero); see `planChargeDeletion` in lib/serviceActions.ts.
  *
  * Returns a new record — `ServiceRec` is readonly and the store is
  * replace-on-write, the same discipline `Order.payments` follows.
@@ -416,4 +567,52 @@ export function editFee(
         : f,
     ),
   };
+}
+
+/**
+ * The visit a unit in QC has just come back from (2026-11-04: every unit
+ * back from service is re-QC'd). A unit's newest event must be the
+ * `DICATAT` to QC that *Back in stock* wrote at the visit's `closedAt` —
+ * once QC accepts it, or anything else happens to it, it is no longer
+ * "back from service". Works for a unit on no invoice too.
+ */
+export function backFromService(
+  store: {
+    readonly services: readonly ServiceRec[];
+    readonly events: readonly {
+      readonly serial: string;
+      readonly seq?: number;
+      readonly type: string;
+      readonly at: string;
+      readonly toStatus: string;
+    }[];
+    readonly units: readonly {
+      readonly serial: string;
+      readonly status: string;
+    }[];
+  },
+  serial: string,
+): ServiceRec | undefined {
+  const unit = store.units.find((u) => u.serial === serial);
+  if (unit?.status !== "QC") return undefined;
+  let newest: (typeof store.events)[number] | undefined;
+  for (const e of store.events)
+    if (
+      e.serial === serial &&
+      (newest === undefined ||
+        e.at > newest.at ||
+        (e.at === newest.at && (e.seq ?? 0) > (newest.seq ?? 0)))
+    )
+      newest = e;
+  if (!newest || newest.type !== "DICATAT" || newest.toStatus !== "QC")
+    return undefined;
+  let visit: ServiceRec | undefined;
+  for (const r of store.services)
+    if (
+      r.serial === serial &&
+      r.closedAt !== undefined &&
+      (visit === undefined || r.closedAt > visit.closedAt!)
+    )
+      visit = r;
+  return visit && visit.closedAt === newest.at ? visit : undefined;
 }

@@ -35,6 +35,7 @@
  * written off with `KOREKSI` — the same arrow the stock adjustment editor uses
  * — rather than sent back to nobody.
  */
+import { isBackFromService } from "../lib/qcWaiting.js";
 import { useState } from "react";
 import {
   App,
@@ -51,6 +52,7 @@ import { EditableTable } from "./EditableTable";
 import { CheckOutlined, StopOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import { GradeTag } from "./GradeTag";
+import { NeverServicedField } from "./NeverServicedField";
 import { GRADES } from "../lib/grading.js";
 import { fmtNone } from "../lib/format.js";
 import { joinDescription, splitDescription } from "../lib/inboundQc.js";
@@ -69,15 +71,32 @@ import {
   ensureQcDescription,
 } from "../mock/store.js";
 import { COLUMN } from "../theme/tokens";
+import { warehouseLabelOf } from "../lib/warehouses.js";
 
-export function OrphanQcCard() {
+export function OrphanQcCard({
+  serials,
+}: {
+  /**
+   * Only these serials (2026-11-04: Back from service lists its no-invoice
+   * units here). Absent: every unit in QC on no invoice that did not come
+   * back from service.
+   */
+  readonly serials?: readonly string[];
+} = {}) {
   const { t } = useTranslation();
   const db = useDb();
   const { message, modal } = App.useApp();
   /** serial → the phrases typed into its description box, before committing. */
   const [describing, setDescribing] = useState<Record<string, string[]>>({});
 
-  const waiting = db.units.filter((u) => u.status === "QC" && u.poId === null);
+  // A unit back from service has its own tab on Inbound (2026-11-04).
+  const waiting = db.units.filter((u) =>
+    serials
+      ? u.status === "QC" && serials.includes(u.serial)
+      : u.status === "QC" &&
+        u.poId === null &&
+        !isBackFromService(db, u.serial),
+  );
   // The whole card, including its heading, disappears when the shop has none.
   if (waiting.length === 0) return null;
 
@@ -118,6 +137,15 @@ export function OrphanQcCard() {
         type: "DICATAT",
         note: grade === undefined ? "Marked second-hand" : `Graded ${grade}`,
       });
+    });
+
+  /** "Never serviced / opened" (2026-10-28), written as it is answered. */
+  const setServiced = (serial: string, next: boolean | undefined) =>
+    mutate((d) => {
+      const u = d.units.find((x) => x.serial === serial);
+      if (!u) return;
+      if (next === undefined) delete u.neverServiced;
+      else u.neverServiced = next;
     });
 
   /**
@@ -243,8 +271,7 @@ export function OrphanQcCard() {
             title: t("orphanQc.warehouse", "Warehouse"),
             width: 150,
             render: (_, u) =>
-              db.warehouses.find((w) => w.id === u.locationId)?.name ??
-              fmtNone(),
+              warehouseLabelOf(db.warehouses, u.locationId) ?? fmtNone(),
           },
           {
             title: t("orphanQc.condition", "Condition"),
@@ -311,6 +338,16 @@ export function OrphanQcCard() {
                 />
               );
             },
+          },
+          {
+            title: t("qc.neverServiced", "Never serviced / opened"),
+            width: 236,
+            render: (_, u) => (
+              <NeverServicedField
+                value={u.neverServiced}
+                onChange={(next) => setServiced(u.serial, next)}
+              />
+            ),
           },
           {
             title: t("orphanQc.grade", "Grade"),

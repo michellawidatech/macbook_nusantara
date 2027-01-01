@@ -31,11 +31,27 @@ import { z } from "zod";
 import type { PrismaClient } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
 import { ApiError } from "../errors.js";
+import { registerChatV2 } from "./chatV2.js";
+import { AB_KEYS, abRunning } from "@nusantara/domain";
+import { loadAbConfig } from "@nusantara/agent";
+import { loadAbReport } from "../abReport.js";
 import {
   CAPABILITY_SETTING_KEYS,
+  MAX_TESTERS,
+  TESTERS_SETTING_KEY,
+  CHATBOT_MODELS,
+  MODEL_SETTING_KEY,
+  chatbotModelOf,
+  loadChatbotModel,
+  parseNumberEntries,
+  formatNumberEntries,
   agentCapabilities,
+  NOTIFY_SETTING_KEY,
+  toWaId,
   effectiveCapabilities,
   loadCapabilities,
+  loadInstagramBot,
+  INSTAGRAM_BOT_KEY,
   type AgentCapabilities,
   anthropicClient,
   buildAgentPrompt,
@@ -96,7 +112,7 @@ const personaSchema = z.object({
   blurb: z.string().trim().max(200).optional(),
   // Free text a staff member wrote. Length-capped rather than validated:
   // there is no such thing as a wrong voice, only a long one.
-  prompt: z.string().trim().min(1).max(4_000),
+  prompt: z.string().trim().min(1).max(8_000),
 });
 
 const correctionSaveSchema = z.object({
@@ -112,10 +128,11 @@ export interface ChatRouterDeps {
   /** Injected, never read from `process.env` here — 01 §7. */
   readonly anthropic: AnthropicEnv;
   /**
-   * Guards the shop-wide switches. Optional so a test building the router on
-   * its own still works; absent, any signed-in staff member may change them.
+   * Guards the shop-wide switches — a superadmin's (2026-12-04). Optional so
+   * a test building the router on its own still works; absent, any signed-in
+   * staff member may change them.
    */
-  readonly requireOwner?: RequestHandler;
+  readonly requireSuperadmin?: RequestHandler;
 }
 
 /** The four switches on /chat. Each optional: PUT changes what it names. */
@@ -129,6 +146,29 @@ const capabilitiesBody = z
   .partial()
   .strict();
 
+/**
+ * The numbers `/new` is honoured from (owner ask 2026-10-14). Written the way
+ * somebody types a phone number; stored as wa_ids. A number that is not one
+ * is refused rather than dropped — a tester who was silently left off the
+ * list would type `/new` and get an answer to it.
+ */
+const numberListBody = z
+  .object({
+    numbers: z.array(z.string().max(40)).max(MAX_TESTERS).optional(),
+    entries: z
+      .array(
+        z
+          .object({
+            number: z.string().max(40),
+            name: z.string().max(60).optional(),
+          })
+          .strict(),
+      )
+      .max(MAX_TESTERS)
+      .optional(),
+  })
+  .strict();
+
 /** What the page shows: as set, and what that actually allows. */
 const capabilitiesJson = (set: AgentCapabilities) => ({
   set,
@@ -139,11 +179,11 @@ export function chatRouter({
   db,
   logger,
   anthropic,
-  requireOwner,
+  requireSuperadmin,
 }: ChatRouterDeps): Router {
   const router = Router();
   const ownerOnly: RequestHandler =
-    requireOwner ?? ((_req, _res, next) => next());
+    requireSuperadmin ?? ((_req, _res, next) => next());
 
   /**
    * GET /api/chat/capabilities — the four switches (owner ask 2026-09-29):
@@ -157,6 +197,276 @@ export function chatRouter({
           await loadCapabilities(db, agentCapabilities(process.env)),
         ),
       );
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /**
+   * The two number lists on Chatbot → Settings (owner, 2026-10-28: "CRUD
+   * list of testers, CRUD list of alert numbers", "name as well"):
+   * `chatbot.testers` — the numbers that may type `/new` to start their chat
+   * over — and `chatbot.notifyNumbers` — the staff numbers that get a
+   * WhatsApp alert when a chat needs a person (the bot never answers an alert
+   * number that is not also a tester). Read by any staff; changed by the
+   * owner. Stored as `number:name`, comma-joined (`formatNumberEntries`). A
+   * number that is not one is refused rather than dropped — a tester silently
+   * left off the list would type `/new` and get an answer to it.
+   */
+  const numberList = (path: string, key: string, evt: string) => {
+    router.get(path, async (_req, res, next) => {
+      try {
+        const row = await db.appSetting.findUnique({
+          where: { key },
+          select: { value: true },
+        });
+        const entries = parseNumberEntries(row?.value);
+        res.json({ numbers: entries.map((e) => e.waId), entries });
+      } catch (err) {
+        next(err);
+      }
+    });
+    router.put(path, ownerOnly, async (req, res, next) => {
+      try {
+        const parsed = numberListBody.safeParse(req.body);
+        if (!parsed.success)
+          throw new ApiError(400, "VALIDASI", "Daftar nomor tidak valid.");
+        const raw =
+          parsed.data.entries ??
+          (parsed.data.numbers ?? []).map((number) => ({ number, name: "" }));
+        const entries = raw.map((e) => ({
+          waId: toWaId(e.number),
+          name: e.name ?? "",
+        }));
+        if (entries.some((e) => e.waId === null))
+          throw new ApiError(
+            400,
+            "VALIDASI",
+            "Ada nomor yang bukan nomor WhatsApp.",
+          );
+        const value = formatNumberEntries(
+          entries as Array<{ waId: string; name: string }>,
+        );
+        const now = new Date();
+        await db.appSetting.upsert({
+          where: { key },
+          update: { value, updatedAt: now },
+          create: { key, value, updatedAt: now },
+        });
+        const saved = parseNumberEntries(value);
+        logger.info(
+          { evt, ctx: { staffId: req.staff?.id, count: saved.length } },
+          "a chatbot number list changed",
+        );
+        res.json({ numbers: saved.map((e) => e.waId), entries: saved });
+      } catch (err) {
+        next(err);
+      }
+    });
+  };
+  numberList("/testers", TESTERS_SETTING_KEY, "chat.testers.changed");
+  numberList(
+    "/notify-numbers",
+    NOTIFY_SETTING_KEY,
+    "chat.notify_numbers.changed",
+  );
+
+  /**
+   * GET / PUT /api/chat/ab — the chatbot A/B test (owner, 2026-12-28: 25% of
+   * new chats to the bot, at most 10 a day). Any staff may read it; only the
+   * owner starts or stops it. The share and cap are fixed while it runs:
+   * changing them mid-test would move chats between groups and spoil the
+   * comparison, so a new share is a new test.
+   */
+  router.get("/ab", async (_req, res, next) => {
+    try {
+      res.json(await loadAbReport(db));
+    } catch (err) {
+      next(err);
+    }
+  });
+  router.put("/ab", ownerOnly, async (req, res, next) => {
+    try {
+      const body = z
+        .discriminatedUnion("action", [
+          z
+            .object({
+              action: z.literal("start"),
+              pct: z.number().int().min(1).max(99),
+              cap: z.number().int().min(0).max(1000),
+            })
+            .strict(),
+          z.object({ action: z.literal("stop") }).strict(),
+        ])
+        .safeParse(req.body);
+      if (!body.success)
+        throw new ApiError(400, "VALIDASI", "Pengaturan A/B tidak valid.");
+      const now = new Date();
+      const cfg = await loadAbConfig(db);
+      const running = abRunning(cfg, now);
+      const put = (key: string, value: string) =>
+        db.appSetting.upsert({
+          where: { key },
+          update: { value, updatedAt: now },
+          create: { key, value, updatedAt: now },
+        });
+      if (body.data.action === "start") {
+        if (running)
+          throw new ApiError(409, "KONFLIK", "Tes A/B sedang berjalan.");
+        await db.$transaction([
+          put(AB_KEYS.start, now.toISOString()),
+          put(AB_KEYS.end, ""),
+          put(AB_KEYS.pct, String(body.data.pct)),
+          put(AB_KEYS.cap, String(body.data.cap)),
+        ]);
+      } else {
+        if (!running) throw new ApiError(409, "KONFLIK", "Tidak ada tes A/B.");
+        await put(AB_KEYS.end, now.toISOString());
+      }
+      logger.info(
+        {
+          evt: "chat.ab.changed",
+          ctx: { staffId: req.staff?.id, ...body.data },
+        },
+        "the chatbot A/B test changed",
+      );
+      res.json(await loadAbReport(db, now));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /**
+   * GET / PUT /api/chat/model — which model the bot runs on (owner,
+   * 2026-10-28). Read by any staff; set by the owner, from the list only.
+   */
+  router.get("/model", async (_req, res, next) => {
+    try {
+      res.json({
+        model: await loadChatbotModel(db),
+        envModel: anthropic.model ?? null,
+        models: CHATBOT_MODELS,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+  router.put("/model", ownerOnly, async (req, res, next) => {
+    try {
+      const body = z
+        .object({ model: z.string().trim().max(60).nullable() })
+        .strict()
+        .safeParse(req.body);
+      const model = body.success ? chatbotModelOf(body.data.model) : null;
+      if (!body.success || (body.data.model !== null && model === null))
+        throw new ApiError(400, "VALIDASI", "Model tidak dikenal.");
+      const now = new Date();
+      await db.appSetting.upsert({
+        where: { key: MODEL_SETTING_KEY },
+        update: { value: model ?? "", updatedAt: now },
+        create: { key: MODEL_SETTING_KEY, value: model ?? "", updatedAt: now },
+      });
+      logger.info(
+        { evt: "chat.model.changed", ctx: { staffId: req.staff?.id, model } },
+        "the chatbot's model changed",
+      );
+      res.json({
+        model,
+        envModel: anthropic.model ?? null,
+        models: CHATBOT_MODELS,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /**
+   * GET /api/chat/usage — what the bot did and cost, last 7 and 30 days
+   * (owner, 2026-10-28). Replies, how many the AI wrote and how many came
+   * from templates, hand-overs, tokens, and the AI's own cost in US dollars
+   * (`AgentRun.costMicros`, millionths of a dollar). Any staff: it is the
+   * cost of a tool, not the shop's money.
+   */
+  router.get("/usage", async (_req, res, next) => {
+    try {
+      const now = Date.now();
+      const windows = await Promise.all(
+        [7, 30].map(async (days) => {
+          const since = new Date(now - days * 86_400_000);
+          const where = { dryRun: false, createdAt: { gte: since } };
+          const [sum, total, byAi, handovers] = await Promise.all([
+            db.agentRun.aggregate({
+              where,
+              _sum: {
+                inputTokens: true,
+                cachedTokens: true,
+                outputTokens: true,
+                costMicros: true,
+              },
+            }),
+            db.agentRun.count({ where }),
+            db.agentRun.count({
+              where: {
+                ...where,
+                steps: {
+                  some: { model: { notIn: ["template", "rules", "ai"] } },
+                },
+              },
+            }),
+            db.agentRun.count({ where: { ...where, outcome: "HANDOFF" } }),
+          ]);
+          return {
+            days,
+            replies: total,
+            byAi,
+            byTemplates: total - byAi,
+            handovers,
+            inputTokens: sum._sum.inputTokens ?? 0,
+            cachedTokens: sum._sum.cachedTokens ?? 0,
+            outputTokens: sum._sum.outputTokens ?? 0,
+            costUsd: Number(sum._sum.costMicros ?? 0n) / 1_000_000,
+          };
+        }),
+      );
+      res.json({ windows });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /**
+   * GET / PUT /api/chat/instagram — whether the bot answers Instagram DMs at
+   * all (owner, 2026-12-01: "turn off the chatbot for IG"). Off, the DMs
+   * still arrive and wait on /chat for a person. Changing it is the owner's.
+   */
+  router.get("/instagram", async (_req, res, next) => {
+    try {
+      res.json({ on: await loadInstagramBot(db) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.put("/instagram", ownerOnly, async (req, res, next) => {
+    try {
+      const on = (req.body as { on?: unknown } | undefined)?.on;
+      if (typeof on !== "boolean")
+        throw new ApiError(400, "VALIDASI", "Nilai saklar tidak valid.");
+      const now = new Date();
+      const value = on ? "true" : "false";
+      await db.appSetting.upsert({
+        where: { key: INSTAGRAM_BOT_KEY },
+        update: { value, updatedAt: now },
+        create: { key: INSTAGRAM_BOT_KEY, value, updatedAt: now },
+      });
+      logger.info(
+        {
+          evt: "chat.instagram.changed",
+          ctx: { staffId: req.staff?.id, on },
+        },
+        "the chatbot's Instagram switch changed",
+      );
+      res.json({ on });
     } catch (err) {
       next(err);
     }
@@ -285,8 +595,11 @@ export function chatRouter({
       });
 
       let failure: unknown;
+      const draftModel = (await loadChatbotModel(db)) ?? anthropic.model;
       const result = await converse({
         client,
+        // Draft writes with the model the bot runs: Settings', else the env's.
+        ...(draftModel ? { model: draftModel } : {}),
         db,
         // No `reserve` capability, deliberately. Pressing Draft should propose
         // a sentence for a staff member to send, not book a reservation and
@@ -305,7 +618,9 @@ export function chatRouter({
           ? routeMessage(customerText, { capabilities })
           : null,
         hint: customerText
-          ? matchesNote(knowledge, matchesFor(knowledge, customerText))
+          ? matchesNote(knowledge, matchesFor(knowledge, customerText), {
+              live: effectiveCapabilities(capabilities).stock,
+            })
           : undefined,
         onError: (err) => {
           failure = err;
@@ -383,7 +698,7 @@ export function chatRouter({
     }
   });
 
-  router.post("/personas", async (req, res, next) => {
+  router.post("/personas", ownerOnly, async (req, res, next) => {
     try {
       const parsed = personaSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -415,7 +730,7 @@ export function chatRouter({
     }
   });
 
-  router.put("/personas/:id", async (req, res, next) => {
+  router.put("/personas/:id", ownerOnly, async (req, res, next) => {
     try {
       const parsed = personaSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -467,7 +782,42 @@ export function chatRouter({
    * then activate, and the constraint is what guarantees the shop can never
    * end up with two voices and no way to say which is real.
    */
-  router.post("/personas/:id/activate", async (req, res, next) => {
+  /**
+   * DELETE /api/chat/personas/:id — the owner removes a prompt nobody uses
+   * (2026-10-28: "CRUD"). Never the one in use, never the built-in default.
+   * ⚠️ The tenth sanctioned hard delete: a prompt is a draft of words, no
+   * row points at it, and migration 20261028140000 grants DELETE on
+   * `Persona` and nothing else. Do not generalise it.
+   */
+  router.delete("/personas/:id", ownerOnly, async (req, res, next) => {
+    try {
+      const id = String(req.params["id"]);
+      const row = await db.persona.findUnique({
+        where: { id },
+        select: { active: true, builtIn: true },
+      });
+      if (!row)
+        throw new ApiError(404, "TIDAK_DITEMUKAN", "Prompt tidak ditemukan.");
+      if (row.active || row.builtIn)
+        throw new ApiError(
+          409,
+          "KONFLIK",
+          row.active
+            ? "Prompt yang sedang dipakai tidak bisa dihapus. Pakai prompt lain dulu."
+            : "Prompt bawaan tidak bisa dihapus.",
+        );
+      await db.persona.delete({ where: { id } });
+      logger.info(
+        { evt: "chat.persona.deleted", ctx: { staffId: req.staff?.id, id } },
+        "a chatbot prompt was deleted",
+      );
+      res.json({ deleted: id });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post("/personas/:id/activate", ownerOnly, async (req, res, next) => {
     try {
       const id = String(req.params["id"]);
       const target = await db.persona.findUnique({
@@ -563,6 +913,8 @@ export function chatRouter({
       next(err);
     }
   });
+
+  registerChatV2(router, { db, logger, anthropic, ownerOnly });
 
   return router;
 }

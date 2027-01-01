@@ -48,13 +48,24 @@
  * line.
  *
  * **Yellow means "does not match"**: what Shopee paid is not what its published
- * fees predict — the difference is a Biaya Lainnya or a Pembayaran Tambahan —
+ * fees predict — the difference is an "Others" line or a Pembayaran Tambahan —
  * or the row is not plain (a compensation beside the payout, nothing paid, a
  * number two sales share). Those rows go to the top. A sale that is simply not
  * in this file is not a mismatch: Shopee has not released it yet, and it sits
  * at the bottom, dimmed.
  *
- * ## What gets recorded
+ * ## What gets recorded — deductions, not money in the bank (2026-11-13)
+ *
+ * > *"When uploading report from shopee, just need to add deduction. They
+ * > only know the deduction of the transaction, but for getting it into bank
+ * > account, they cannot know which transaction."* — owner, 2026-11-13
+ *
+ * Recording a row writes that sale's deductions and nothing else (revised the
+ * same day: no Pending, no Received). The sale was in the Shopee balance from
+ * the moment it was made (`lib/marketplacePot.ts`); its deductions take that
+ * balance down. Money reaches the bank when somebody records a Shopee
+ * withdrawal on Income & Expense, because that is the only thing the bank
+ * statement shows.
  *
  * `payoutRows` (lib/shopeeIncome.ts) does the deciding. On a stated payout the
  * deduction lines always close on Shopee's figure, so the pencil on the
@@ -62,25 +73,22 @@
  * `SettlementLog` records any later correction exactly as it always has.
  *
  * Nothing unusual is ticked for the person — a compensation beside a payout, a
- * payout above what the rates allow for. A Biaya Lainnya on its own IS ticked:
+ * payout above what the rates allow for. An "Others" line on its own IS ticked:
  * the owner's rule is to name the difference and record it, and it is yellow so
  * that it is seen.
  *
- * The two conditional programmes — SPayLater XTRA and an affiliate's
- * commission — are switches only for ESTIMATED rows, the one case with no
- * figure of Shopee's to close on. That is the owner's 2026-09-20 rule kept
- * intact — *"the user should be the one adding the deduction"* — with the
- * shop's own published rates doing the typing.
+ * An ESTIMATED row — a file with no payout of Shopee's to close on — carries
+ * the fixed lines only. The SPayLater and affiliate switches that used to
+ * guess the rest are gone (owner, 2026-11-15: *"record what's fixed and add
+ * the other as Others"*); a person adds a line the payout later shows.
  */
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Alert,
   Button,
-  Checkbox,
   Flex,
   Modal,
   Popover,
-  Select,
   Tag,
   theme,
   Typography,
@@ -102,6 +110,7 @@ import {
   normaliseOrderNo,
   payoutRows,
   reconcileIncome,
+  releasedInstant,
   type IncomeLayout,
   type IncomeLine,
   type IncomePart,
@@ -114,8 +123,14 @@ import {
   toSettlementFees,
   type EstimatedFee,
   type ShopeeSaleFacts,
-  type SpayLaterTenor,
 } from "../../lib/shopeeFees.js";
+import { isRecordedPayout } from "../../lib/marketplacePot.js";
+import {
+  balanceMovements,
+  movementKind,
+  planMovements,
+  type BalanceMovement,
+} from "../../lib/shopeeBalanceMovements.js";
 import type { SettlementDraft } from "../../lib/marketplace.js";
 import { skuTracksSerial } from "../../lib/serialTracking.js";
 import { nextId, useDb } from "../../mock/store.js";
@@ -154,9 +169,15 @@ const UNMATCHED_SHOWN = 8;
 
 /** The line no rule accounted for, when there is one. */
 const leftoverOf = (fees: readonly EstimatedFee[]) =>
-  fees.find(
-    (f) => f.label === OTHER_FEES_LABEL || f.label === EXTRA_PAYMENT_LABEL,
-  );
+  fees.find((f) => f.label === OTHER_FEES_LABEL);
+
+/**
+ * The lines the preview shows. Pembayaran Tambahan — Shopee paying more than
+ * the POS price less its fees — is recorded, so the Shopee balance gets the
+ * real payout, but never shown or named here (owner, 2026-11-15).
+ */
+const shownFees = (fees: readonly EstimatedFee[]) =>
+  fees.filter((f) => f.label !== EXTRA_PAYMENT_LABEL);
 
 export function ShopeeSettlementImport({
   open,
@@ -172,7 +193,11 @@ export function ShopeeSettlementImport({
   readonly onClose: () => void;
   /** Writes the settlements. `ReceivablesPage.record` — the same path a
    *  hand-typed withdrawal takes. */
-  readonly onRecord: (drafts: readonly SettlementDraft[]) => void;
+  readonly onRecord: (
+    drafts: readonly SettlementDraft[],
+    /** Ad top-ups and withdrawals to record with them (2026-11-23). */
+    movements: readonly BalanceMovement[],
+  ) => void;
 }) {
   const { t, i18n } = useTranslation();
   const { token } = theme.useToken();
@@ -180,8 +205,6 @@ export function ShopeeSettlementImport({
   const [sheets, setSheets] = useState<XlsxSheet[] | null>(null);
   const [fileName, setFileName] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [spayLater, setSpayLater] = useState<SpayLaterTenor>("NONE");
-  const [affiliate, setAffiliate] = useState(false);
   const [picked, setPicked] = useState<string[] | null>(null);
   /** Guards a second upload landing while the first is still being read. */
   const reading = useRef(false);
@@ -199,6 +222,23 @@ export function ShopeeSettlementImport({
         : incomeLines(sheet, layout),
     [sheet, layout],
   );
+  /**
+   * The balance's own movements (owner 2026-11-23): ad top-ups and
+   * withdrawals after the Shopee balance's starting point, less what the
+   * POS already holds — recorded with the payouts, in the same save.
+   */
+  const movementPlan = useMemo(
+    () =>
+      sheet === undefined || layout === undefined
+        ? undefined
+        : planMovements(
+            balanceMovements(sheet, layout),
+            db,
+            db.settings.shopeeBalanceBaseAt,
+          ),
+    [sheet, layout, db],
+  );
+  const moving = movementPlan?.toRecord ?? [];
   const leftovers = useMemo(
     () =>
       sheet === undefined || layout === undefined
@@ -232,7 +272,7 @@ export function ShopeeSettlementImport({
         reconciliation.matched,
         layout ?? {},
         (p) => p.gross,
-        (p, estimating) => ({
+        (p) => ({
           gross: p.gross,
           qty: Math.max(
             1,
@@ -240,10 +280,6 @@ export function ShopeeSettlementImport({
               (p.order.lines ?? []).reduce((n, l) => n + l.qty, 0),
           ),
           category: categoryOf(p.order),
-          // The switches describe a sale nobody has a payout for yet. On a
-          // stated payout they would only cut Biaya Lainnya into a guess.
-          ...(estimating && spayLater !== "NONE" ? { spayLater } : {}),
-          ...(estimating && affiliate ? { affiliate: true } : {}),
         }),
       ).map((w) => [w.pending.key, w]),
     );
@@ -263,6 +299,9 @@ export function ShopeeSettlementImport({
         return { ...base, mismatch: ambiguous, warnings: [] };
       }
       const fees = toSettlementFees(w.fees, () => nextId("fee"));
+      // Dated when Shopee released it, so a payout already inside the Shopee
+      // balance's starting figure is not counted again (2026-11-15).
+      const releasedAt = releasedInstant(w.line.released);
       return {
         ...base,
         worked: w,
@@ -286,11 +325,12 @@ export function ShopeeSettlementImport({
           gross: w.gross,
           fees,
           received: w.received,
+          ...(releasedAt !== undefined ? { at: releasedAt } : {}),
           ...(w.status === "ESTIMATED"
             ? {
                 reason: t(
                   "shopeeImport.estimatedReason",
-                  "Estimated from Shopee's published rates — correct it when the payout lands.",
+                  "Estimated from Shopee's published rates — correct it once Shopee states the deduction.",
                 ),
               }
             : {}),
@@ -310,8 +350,6 @@ export function ShopeeSettlementImport({
     reconciliation,
     pending,
     layout,
-    spayLater,
-    affiliate,
     db.units,
     db.skus,
     db.models,
@@ -324,9 +362,6 @@ export function ShopeeSettlementImport({
   const chosenRows = rows.filter(
     (r) => r.worked?.recordable === true && chosen.includes(r.key),
   );
-  const estimatedCount = rows.filter(
-    (r) => r.worked?.status === "ESTIMATED",
-  ).length;
   const mismatchCount = rows.filter((r) => r.mismatch).length;
 
   const reset = () => {
@@ -360,8 +395,11 @@ export function ShopeeSettlementImport({
   };
 
   const apply = () => {
-    if (chosenRows.length === 0) return;
-    onRecord(chosenRows.flatMap((r) => (r.draft ? [r.draft] : [])));
+    if (chosenRows.length === 0 && moving.length === 0) return;
+    onRecord(
+      chosenRows.flatMap((r) => (r.draft ? [r.draft] : [])),
+      moving,
+    );
     reset();
     onClose();
   };
@@ -433,18 +471,12 @@ export function ShopeeSettlementImport({
       ];
     }
     return [
-      ...w.review.map((x) =>
-        x.kind === "PARTS"
-          ? t(
-              "shopeeImport.reviewParts",
-              "More than a plain payout: {{parts}}. Check the sale, then tick it.",
-              { parts: partsText(w.line.parts ?? []) },
-            )
-          : t(
-              "shopeeImport.reviewAbove",
-              "Shopee paid {{amount}} more than its fees leave room for. Check the sale's amount, then tick it.",
-              { amount: fmtRp(x.amount) },
-            ),
+      ...w.review.map(() =>
+        t(
+          "shopeeImport.reviewParts",
+          "More than a plain payout: {{parts}}. Check the sale, then tick it.",
+          { parts: partsText(w.line.parts ?? []) },
+        ),
       ),
       ...r.warnings,
     ];
@@ -453,11 +485,12 @@ export function ShopeeSettlementImport({
   /** The deduction, line by line — what the ⓘ opens. */
   const detail = (r: PreviewRow): ReactNode => {
     const w = r.worked!;
-    const deducted = w.gross - w.received;
+    const lines = shownFees(w.fees);
+    const deducted = lines.reduce((n, f) => n + f.amount, 0);
     const notes = notesOf(r);
     return (
       <Flex vertical gap={SPACE.xs} style={{ width: 340, maxWidth: "80vw" }}>
-        {w.fees.map((f, i) => (
+        {lines.map((f, i) => (
           <Flex key={`${i}-${f.label}`} justify="space-between" gap={SPACE.md}>
             <Typography.Text
               type={leftoverOf([f]) !== undefined ? "warning" : undefined}
@@ -474,7 +507,7 @@ export function ShopeeSettlementImport({
             </Typography.Text>
           </Flex>
         ))}
-        {w.fees.length > 0 && (
+        {lines.length > 0 && (
           <Flex
             justify="space-between"
             gap={SPACE.md}
@@ -614,10 +647,22 @@ export function ShopeeSettlementImport({
         reset();
         onClose();
       }}
-      okText={t("shopeeImport.record", "Record {{count}} payout(s)", {
-        count: chosenRows.length,
-      })}
-      okButtonProps={{ disabled: chosenRows.length === 0 }}
+      okText={
+        chosenRows.length === 0 && moving.length > 0
+          ? t(
+              "shopeeImport.recordMovements",
+              "Record {{count}} top-up(s) and withdrawal(s)",
+              { count: moving.length },
+            )
+          : t(
+              "shopeeImport.recordDeductions",
+              "Record deductions for {{count}} sale(s)",
+              { count: chosenRows.length },
+            )
+      }
+      okButtonProps={{
+        disabled: chosenRows.length === 0 && moving.length === 0,
+      }}
       onOk={apply}
     >
       <Flex vertical gap={SPACE.md}>
@@ -648,6 +693,13 @@ export function ShopeeSettlementImport({
           </p>
         </Upload.Dragger>
 
+        <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+          {t(
+            "shopeeImport.deductionsNote",
+            "This records each sale's deductions, which come off the Shopee balance. Money reaches the bank when you record a Shopee withdrawal on Income & Expense.",
+          )}
+        </Typography.Text>
+
         {error !== null && <Alert type="error" showIcon title={error} />}
 
         {sheets !== null && layout?.orderExport === true && (
@@ -674,54 +726,6 @@ export function ShopeeSettlementImport({
               "No order numbers were found in that file.",
             )}
           />
-        )}
-
-        {sheets !== null && estimatedCount > 0 && (
-          <Flex vertical gap={SPACE.xs}>
-            <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-              {t(
-                "shopeeImport.conditionalHint",
-                "Two fee lines cannot be read from any export — whether the buyer took 0% instalments, and whether an affiliate sold it. They are the difference between a sale costing 6,9% and 12,0%, so they are asked rather than guessed.",
-              )}
-            </Typography.Text>
-            <Flex gap={SPACE.md} wrap align="center">
-              <Select<SpayLaterTenor>
-                size="small"
-                style={{ minWidth: 220 }}
-                value={spayLater}
-                onChange={setSpayLater}
-                options={[
-                  {
-                    value: "NONE",
-                    label: t("shopeeImport.noInstalment", "No 0% instalment"),
-                  },
-                  {
-                    value: "THREE_MONTHS",
-                    label: t(
-                      "shopeeImport.spay3",
-                      "SPayLater XTRA 0%, 3 months (2,5%)",
-                    ),
-                  },
-                  {
-                    value: "SIX_MONTHS",
-                    label: t(
-                      "shopeeImport.spay6",
-                      "SPayLater XTRA 0%, 6 months (4,0%)",
-                    ),
-                  },
-                ]}
-              />
-              <Checkbox
-                checked={affiliate}
-                onChange={(e) => setAffiliate(e.target.checked)}
-              >
-                {t(
-                  "shopeeImport.affiliate",
-                  "Sold through an affiliate (1% + PPN)",
-                )}
-              </Checkbox>
-            </Flex>
-          </Flex>
         )}
 
         {sheets !== null && mismatchCount > 0 && (
@@ -791,7 +795,7 @@ export function ShopeeSettlementImport({
                 render: (_: unknown, r: PreviewRow) => arrowCell(r),
               },
               {
-                title: t("shopeeImport.receivable", "Receivable"),
+                title: t("shopeeImport.afterDeductions", "After deductions"),
                 key: "receivable",
                 width: 250,
                 align: "right" as const,
@@ -804,8 +808,8 @@ export function ShopeeSettlementImport({
         {rows.length > 0 && (
           <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
             {t(
-              "shopeeImport.summary",
-              "{{count}} of {{total}} selected · {{amount}} will be recorded as received.",
+              "shopeeImport.summaryNet",
+              "{{count}} of {{total}} selected · {{amount}} in the Shopee balance after deductions.",
               {
                 count: chosenRows.length,
                 total: rows.filter((r) => r.worked?.recordable).length,
@@ -848,21 +852,60 @@ export function ShopeeSettlementImport({
                 )}
               </Typography.Text>
             )}
-            {leftovers !== undefined && leftovers.other.length > 0 && (
-              <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
-                {t(
-                  "shopeeImport.balanceOther",
-                  "Also in the balance, and not recorded here: {{list}}.",
-                  {
-                    list: leftovers.other
-                      .map(
-                        (o) => `${o.label} ×${o.count} (${signed(o.amount)})`,
-                      )
-                      .join(" · "),
-                  },
-                )}
-              </Typography.Text>
-            )}
+            {movementPlan !== undefined &&
+              movementPlan.toRecord.length +
+                movementPlan.alreadyRecorded +
+                movementPlan.beforeBase >
+                0 && (
+                <Typography.Text
+                  style={{ fontSize: TYPE.sm }}
+                  data-testid="shopee-movements"
+                >
+                  {t(
+                    "shopeeImport.movements",
+                    "Recorded with this upload: {{topups}} ad top-up(s) ({{topupAmount}}) paid from the Shopee balance and {{withdrawals}} withdrawal(s) ({{withdrawalAmount}}) to the bank. Already recorded: {{already}}. Before the Shopee balance's starting point: {{before}}.",
+                    {
+                      topups: moving.filter((m) => m.kind === "AD_TOPUP")
+                        .length,
+                      topupAmount: fmtRp(
+                        moving
+                          .filter((m) => m.kind === "AD_TOPUP")
+                          .reduce((n, m) => n + m.amount, 0),
+                      ),
+                      withdrawals: moving.filter((m) => m.kind === "WITHDRAWAL")
+                        .length,
+                      withdrawalAmount: fmtRp(
+                        moving
+                          .filter((m) => m.kind === "WITHDRAWAL")
+                          .reduce((n, m) => n + m.amount, 0),
+                      ),
+                      already: movementPlan.alreadyRecorded,
+                      before: movementPlan.beforeBase,
+                    },
+                  )}
+                </Typography.Text>
+              )}
+            {leftovers !== undefined &&
+              leftovers.other.some(
+                (o) => movementKind(o.label, o.label) === undefined,
+              ) && (
+                <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
+                  {t(
+                    "shopeeImport.balanceOther",
+                    "Also in the balance, and not recorded here: {{list}}.",
+                    {
+                      list: leftovers.other
+                        .filter(
+                          (o) => movementKind(o.label, o.label) === undefined,
+                        )
+                        .map(
+                          (o) => `${o.label} ×${o.count} (${signed(o.amount)})`,
+                        )
+                        .join(" · "),
+                    },
+                  )}
+                </Typography.Text>
+              )}
             {leftovers !== undefined && leftovers.notDone > 0 && (
               <Typography.Text type="secondary" style={{ fontSize: TYPE.sm }}>
                 {t(
@@ -879,7 +922,11 @@ export function ShopeeSettlementImport({
   );
 }
 
-/** Every Shopee payment still waiting, as this dialog wants them. */
+/**
+ * Every Shopee payment whose deductions are not recorded yet, as this dialog
+ * wants them (2026-11-13: whatever its stored state — a Shopee payment is in
+ * the Shopee balance from the sale, and the upload only adds deductions).
+ */
 export function pendingShopeePayments(
   db: MockDb,
   paymentsOf: (o: Order) => readonly {
@@ -891,9 +938,14 @@ export function pendingShopeePayments(
   }[],
 ): PendingShopeePayment[] {
   const out: PendingShopeePayment[] = [];
+  // A settlement with no deduction released nothing (`isRecordedPayout`):
+  // that payment is still waiting, and the upload takes it.
+  const recorded = new Set(
+    db.settlements.filter(isRecordedPayout).map((s) => s.paymentId),
+  );
   for (const o of db.orders) {
     for (const p of paymentsOf(o)) {
-      if (p.state !== "PENDING") continue;
+      if (p.state === "DUE" || recorded.has(p.id)) continue;
       if ((p.channel ?? o.source) !== "SHOPEE") continue;
       out.push({
         key: `${o.id}-${p.id}`,

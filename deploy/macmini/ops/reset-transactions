@@ -1,0 +1,213 @@
+#!/bin/zsh
+# Empty the shop's transactions and keep its master data (owner ask
+# 2026-10-16: "empty the inbound & its unit serial history, transaction, stock
+# opname, service, discount, pending payment, receivable, payable, income &
+# expense so only the master data is in").
+#
+#   sudo -u _nusantara /opt/nusantara/current/ops/reset-transactions --dry-run
+#   sudo -u _nusantara /opt/nusantara/current/ops/reset-transactions
+#
+# ⚠️ One database since 2026-12-05 (docs/stores.md): both stores' rows share
+# every table, and TRUNCATE cannot tell them apart. So this REFUSES — before
+# it counts, backs up or asks anything — while any row of the database is
+# Pagedangan's (`storeId <> 'main'`), naming the tables. The change feed and
+# the activity log are not asked: the app writes Pagedangan rows there when
+# a master setting changes or somebody signs in, with nothing sold or bought
+# (the move's own check reads them the same way).
+#
+# The install is the one this script sits in (as ops/run finds it), and the
+# database the one that install's common.env names; NUSANTARA_HOME and
+# NUSANTARA_DB override both.
+#
+# GONE: every purchase invoice, its lines, expenses, payments and supplier
+# returns and deposits; every unit, its whole serial history, notes, photos and
+# write-downs; purchases from customers; edit and delete requests;
+# and every counted-stock movement; every sale, its lines, fees, adjustments,
+# trade-ins, payments, payment log and shipments; customer returns;
+# reservations (and the chatbot's 30-minute booking proposals, which name
+# units); stock takes; service visits; discounts; marketplace payouts; income
+# and expense adjustments; shifts and petty cash entries; customers' old
+# (B2Soft) debts; the opening cash and bank balance and the books-closed date.
+#
+# KEPT: products (categories, models, variants and their asking prices),
+# suppliers, customers and their addresses, salespeople, staff accounts and
+# their sessions, warehouses and racks, payment methods, reasons, QC phrases,
+# grading, settings, the audit log, and every chatbot table — a chatbot task
+# that named a unit keeps everything but that link.
+#
+# This is the app's one sanctioned mass delete, and it is a deliberate fresh
+# start, not a tool: the ledger is append-only everywhere else.
+#
+# Safety: a pg_dump first (ops/backup, label before-reset), the database's name
+# typed back, one transaction, and TRUNCATE without CASCADE — if any table
+# not named here still points at one that is, PostgreSQL refuses the whole
+# thing and nothing is deleted. Restore: pg_restore --clean from the dump.
+setopt err_exit no_unset pipe_fail
+
+release=${0:A:h:h}
+if [[ -n ${NUSANTARA_HOME:-} ]]; then
+  home=$NUSANTARA_HOME
+elif [[ ${release:h:t} == releases ]]; then
+  home=${release:h:h}
+else
+  home=/opt/nusantara
+fi
+pgbin=${PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
+dbname=${NUSANTARA_DB:-$(sed -nE "s#^DATABASE_URL=['\"]?[^/]*//[^/]*/([A-Za-z0-9_]+).*#\1#p" $home/etc/common.env 2>/dev/null | head -n 1)}
+[[ -n $dbname ]] || { print -u2 "reset-transactions: no database named in $home/etc/common.env"; exit 78 }
+# The same database, for the backup this takes first.
+export NUSANTARA_HOME=$home NUSANTARA_DB=$dbname
+dry=0
+[[ ${1:-} == --dry-run ]] && dry=1
+
+export PGPASSFILE=$home/etc/pgpass
+psql=($pgbin/psql --host=127.0.0.1 --username=nusantara --dbname=$dbname
+  -X -v ON_ERROR_STOP=1 --quiet)
+
+# Pagedangan's rows, table by table: any at all and this stops — asked
+# first, and again inside the transaction that empties the tables.
+ONLY_GADING_SERPONG=$(cat <<'SQL'
+DO $$
+DECLARE
+  t text;
+  n bigint;
+  found text := '';
+BEGIN
+  FOR t IN SELECT c.table_name FROM information_schema.columns c
+            WHERE c.table_schema = current_schema() AND c.column_name = 'storeId'
+              AND c.table_name NOT IN ('StoreChange', 'AuditLog')
+            ORDER BY 1 LOOP
+    EXECUTE format('SELECT count(*) FROM %I WHERE "storeId" <> %L', t, 'main') INTO n;
+    IF n > 0 THEN
+      found := found || format('%s %s, ', t, n);
+    END IF;
+  END LOOP;
+  IF found <> '' THEN
+    RAISE EXCEPTION 'Pagedangan has rows in this database (%) — this empties whole tables and would take them too', rtrim(found, ', ');
+  END IF;
+END $$;
+SQL
+)
+only_gading_serpong() { print -r -- $ONLY_GADING_SERPONG | $psql }
+
+counts() {
+  $psql -At -F ' ' <<'SQL'
+SELECT 'units', count(*) FROM "Unit"
+UNION ALL SELECT 'serial-history', count(*) FROM "UnitEvent"
+UNION ALL SELECT 'stock-moves', count(*) FROM "StockMove"
+UNION ALL SELECT 'inbound-invoices', count(*) FROM "PurchaseOrder"
+UNION ALL SELECT 'sales', count(*) FROM "Order"
+UNION ALL SELECT 'payments', count(*) FROM "Payment"
+UNION ALL SELECT 'customer-purchases', count(*) FROM "CustomerPurchase"
+UNION ALL SELECT 'change-requests', count(*) FROM "ChangeRequest"
+UNION ALL SELECT 'reservations', count(*) FROM "Reservation"
+UNION ALL SELECT 'customer-returns', count(*) FROM "UnitReturn"
+UNION ALL SELECT 'stock-takes', count(*) FROM "OpnameSession"
+UNION ALL SELECT 'service-visits', count(*) FROM "ServiceVisit"
+UNION ALL SELECT 'discounts', count(*) FROM "Discount"
+UNION ALL SELECT 'payouts', count(*) FROM "Settlement"
+UNION ALL SELECT 'expenses', count(*) FROM "Expense"
+UNION ALL SELECT 'incomes', count(*) FROM "ManualIncome"
+UNION ALL SELECT 'reconciliations', count(*) FROM "Reconciliation"
+UNION ALL SELECT 'statement-lines', count(*) FROM "BankStatementLine"
+UNION ALL SELECT 'customers-with-old-debt', count(*) FROM "Customer" WHERE "openingBalance" IS NOT NULL
+UNION ALL SELECT 'kept:variants', count(*) FROM "Sku"
+UNION ALL SELECT 'kept:suppliers', count(*) FROM "Supplier"
+UNION ALL SELECT 'kept:customers', count(*) FROM "Customer"
+UNION ALL SELECT 'kept:staff', count(*) FROM "Staff"
+UNION ALL SELECT 'kept:chat-messages', count(*) FROM "WaMessage";
+SQL
+}
+
+print "Database: $dbname"
+only_gading_serpong || { print -u2 "reset-transactions: refused — nothing changed."; exit 1 }
+counts | column -t
+(( dry )) && { print "\n--dry-run: nothing changed."; exit 0 }
+
+print "\nBacking up first…"
+# The backup beside this script, from the same release.
+zsh ${0:A:h}/backup before-reset
+
+print
+print "This deletes everything listed above except the 'kept' rows, for good."
+print -n "Type the database name ($dbname) to go ahead: "
+read -r answer </dev/tty
+[[ $answer == $dbname ]] || { print "Not confirmed. Nothing changed."; exit 1 }
+
+{ print "BEGIN;"; print -r -- $ONLY_GADING_SERPONG; cat <<'SQL'
+-- The one kept table that points at a unit. PostgreSQL will not TRUNCATE a
+-- table another table holds a foreign key to — even with every value null —
+-- so the constraint is lifted for this transaction and put back exactly as
+-- it was (its own definition, read here) once "Unit" is empty.
+UPDATE "ChatAction" SET "unitId" = NULL WHERE "unitId" IS NOT NULL;
+CREATE TEMP TABLE kept_fk ON COMMIT DROP AS
+  SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
+   WHERE conname = 'ChatAction_unitId_fkey'
+     AND conrelid = '"ChatAction"'::regclass;
+DO $$ BEGIN
+  IF (SELECT count(*) FROM kept_fk) <> 1 THEN
+    RAISE EXCEPTION 'ChatAction_unitId_fkey not found: this script is older than the schema';
+  END IF;
+END $$;
+ALTER TABLE "ChatAction" DROP CONSTRAINT "ChatAction_unitId_fkey";
+
+-- No CASCADE, on purpose: a table left out of this list that still refers to
+-- one in it makes PostgreSQL refuse the statement, and the transaction with it.
+-- RESTART IDENTITY puts StoreChange back to 0, so every open till's cursor is
+-- "ahead" and it reloads instead of showing what was deleted.
+TRUNCATE TABLE
+  "PurchaseOrder", "PurchaseOrderItem", "PurchaseOrderItemSerial",
+  "PurchaseOrderFee", "PurchaseOrderPackage", "ArrivalPhoto", "StockIn",
+  "SupplierReturn", "SupplierReturnItem", "SupplierDeposit",
+  "DepositAllocation",
+  "Unit", "UnitAttribute", "UnitEvent", "UnitNote", "UnitNotePhoto",
+  "StockMove", "StockAdjustment",
+  "Order", "OrderItem", "OrderFee", "OrderAdjustment", "TradeIn", "Payment",
+  "PaymentLog", "Shipment", "ShipmentItem", "ShipmentEvent",
+  "WarrantyClaim", "UnitReturn",
+  "OpnameSession", "OpnameCount", "OpnameScan", "OpnameScopeLocation",
+  "OpnameScopeRack", "OpnameScopeCategory", "OpnameScopeCondition",
+  "OpnameSurplus",
+  "ServiceVisit", "ServiceFee",
+  "Discount", "DiscountSku",
+  "Settlement", "SettlementFee", "SettlementLog",
+  "Expense", "ManualIncome",
+  -- Reconciliation (2026-10-27) points at Payment, Expense, ManualIncome and
+  -- SupplierDeposit, all emptied here.
+  "Reconciliation", "ReconciliationEdit", "BankStatementLine",
+  "BankStatementMatch", "ReconciliationAside",
+  "Reservation", "ReservationItem", "ReservationProposal",
+  "ReservationProposalItem",
+  "Shift", "PettyCashEntry",
+  -- Added 2026-12-04, when the second shop's reset found them missing:
+  -- purchases from a customer (2026-10-31), write-downs, and the edit and
+  -- delete requests (2026-11-13), which point at sales, invoices and money.
+  "CustomerPurchase", "CustomerPurchaseItem", "UnitWriteDown",
+  "ChangeRequest",
+  "StoreChange", "IdempotencyKey"
+  RESTART IDENTITY;
+
+DO $$ BEGIN
+  EXECUTE 'ALTER TABLE "ChatAction" ADD CONSTRAINT "ChatAction_unitId_fkey" '
+    || (SELECT def FROM kept_fk);
+END $$;
+
+-- Receivable: the debts carried over from B2Soft. Their payments were rows
+-- of "Payment", already gone above.
+UPDATE "Customer"
+   SET "openingBalance" = NULL, "openingBalanceAt" = NULL
+ WHERE "openingBalance" IS NOT NULL OR "openingBalanceAt" IS NOT NULL;
+
+-- Income & Expense: opening cash and bank, and the closed-books date. Absent
+-- reads as zero and "open".
+DELETE FROM "AppSetting"
+ WHERE key IN ('finance.openingCash', 'finance.openingBank',
+               'finance.openingBalanceAt', 'finance.booksClosedAt');
+
+COMMIT;
+SQL
+} | $psql
+
+print "\nDone. What is left:"
+counts | column -t
+print "\nEvery open POS tab reloads itself on its next poll (a few seconds)."

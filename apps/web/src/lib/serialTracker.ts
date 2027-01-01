@@ -34,8 +34,10 @@
  *
  * Pure: no React, no store. `test/serialTracker.test.ts` is the spec.
  */
+import { costIndex } from "./service.js";
 import type { MockDb, UnitEvent, UnitStatus } from "../mock/seed.js";
 import { resolveSerialQuery } from "./serialInput.js";
+import { warehouseLabel } from "./warehouses.js";
 
 /** A unit's newest ledger row, as far as the list is concerned. */
 export interface TrackerMovement {
@@ -68,13 +70,23 @@ export interface TrackerRow {
    * the ledger existed might.
    */
   readonly last?: TrackerMovement;
+  /**
+   * The COGS / harga modal — the invoice price plus the unit's share of the
+   * invoice's fees plus its service charges (`costIndex`, as Inventory reads
+   * it) — and what it asks (its own `Unit.price`, never the variant's). Both
+   * only once the unit has reached inventory, never while it is in QC (owner
+   * ask 2026-11-05).
+   */
+  readonly cogs?: number;
+  readonly sellPrice?: number;
 }
 
 /** What the list is built from — the store, narrowed to what it reads. */
 export type TrackerSource = Pick<
   MockDb,
   "units" | "skus" | "models" | "warehouses" | "events"
->;
+> &
+  Partial<Pick<MockDb, "pos" | "services" | "writeDowns">>;
 
 /** Each serial's newest event, by ledger order. */
 export function latestEvents(
@@ -101,10 +113,18 @@ export function trackerRows(db: TrackerSource): TrackerRow[] {
   const models = new Map(db.models.map((m) => [m.id, m]));
   const warehouses = new Map(db.warehouses.map((w) => [w.id, w]));
   const last = latestEvents(db.events);
+  const costOf = costIndex({
+    pos: db.pos ?? [],
+    units: db.units,
+    events: db.events,
+    services: db.services ?? [],
+    writeDowns: db.writeDowns ?? [],
+  });
   return db.units.map((u) => {
     const sku = skus.get(u.skuId);
     const model = sku === undefined ? undefined : models.get(sku.modelId);
     const e = last.get(u.serial);
+    const where = warehouses.get(u.locationId);
     return {
       serial: u.serial,
       skuId: u.skuId,
@@ -114,10 +134,16 @@ export function trackerRows(db: TrackerSource): TrackerRow[] {
       variant: sku?.variantLabel ?? "",
       status: u.status,
       locationId: u.locationId,
-      warehouse: warehouses.get(u.locationId)?.name ?? "",
+      warehouse: where ? warehouseLabel(where) : "",
       ...(e === undefined
         ? {}
         : { last: { type: e.type, at: e.at, seq: e.seq } }),
+      ...(u.status === "QC"
+        ? {}
+        : {
+            cogs: costOf(u).total,
+            ...(u.price === undefined ? {} : { sellPrice: u.price }),
+          }),
     };
   });
 }

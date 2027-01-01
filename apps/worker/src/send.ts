@@ -24,9 +24,13 @@
 
 import { z } from "zod";
 import {
+  CHATBOT_STORE,
   claimOutbox,
+  enqueueOutbox,
+  INSTAGRAM_OUTBOX_KINDS,
   markOutboxFailed,
   markOutboxSent,
+  recoverStuckOutbox,
   type PrismaClient,
 } from "@nusantara/db";
 import type { Logger } from "@nusantara/logging";
@@ -34,6 +38,7 @@ import {
   canSend,
   sendImage,
   sendText,
+  splitForWhatsApp,
   uploadMedia,
   WINDOW_MS,
   type WhatsAppCredentials,
@@ -57,23 +62,30 @@ const waReplyPayload = z.object({
 });
 
 /**
- * A WA_IMAGE intent: one photograph of one unit (owner ask 2026-09-21).
+ * A WA_IMAGE intent: one photograph of one unit (owner ask 2026-09-21), or a
+ * picture staff sent from their own device (owner ask 2026-10-27).
  *
- * It names a `UnitNotePhoto` and carries no bytes. Reading them at SEND time
- * rather than at draft time is what keeps the transaction that decided to send
- * a picture from carrying a megabyte of it, and it is what makes the queue
- * readable: an outbox row is an intent, and an intent with an image inlined
- * into a JSON column is a blob store nobody meant to build.
+ * It names a `UnitNotePhoto` (`photoId`) or a `ChatMedia` (`chatMediaId`) —
+ * exactly one — and carries no bytes. Reading them at SEND time rather than at
+ * draft time is what keeps the transaction that decided to send a picture from
+ * carrying a megabyte of it, and it is what makes the queue readable: an
+ * outbox row is an intent, and an intent with an image inlined into a JSON
+ * column is a blob store nobody meant to build.
  */
-const waImagePayload = z.object({
-  to: z
-    .string()
-    .trim()
-    .regex(/^\d{6,20}$/),
-  photoId: z.string().trim().min(1),
-  caption: z.string().trim().optional(),
-  inReplyTo: z.string().trim().optional(),
-});
+const waImagePayload = z
+  .object({
+    to: z
+      .string()
+      .trim()
+      .regex(/^\d{6,20}$/),
+    photoId: z.string().trim().min(1).optional(),
+    chatMediaId: z.string().trim().min(1).optional(),
+    caption: z.string().trim().optional(),
+    inReplyTo: z.string().trim().optional(),
+  })
+  .refine((p) => (p.photoId === undefined) !== (p.chatMediaId === undefined), {
+    message: "a WA_IMAGE names exactly one of photoId and chatMediaId",
+  });
 
 export interface SendDeps {
   readonly db: PrismaClient;
@@ -82,6 +94,11 @@ export interface SendDeps {
   readonly maxSendsPerTick: number;
   readonly fetchImpl?: typeof fetch;
   readonly now?: () => Date;
+  /**
+   * How long a claimed row may stay SENDING before it is put back
+   * (`recoverStuckOutbox`). Defaults to `OUTBOX_STUCK_MS`.
+   */
+  readonly stuckMs?: number;
 }
 
 export interface SendPassResult {
@@ -105,8 +122,39 @@ export async function sendPass(deps: SendDeps): Promise<SendPassResult> {
   let sent = 0;
   let failed = 0;
 
+  // First, what a worker claimed and never finished — killed mid-send by a
+  // deploy, or crashed. Nothing else ever looks at a SENDING row again
+  // (2026-10-27 audit), so without this a reply stays unsent for ever.
+  try {
+    const recovered = await recoverStuckOutbox(db, now(), deps.stuckMs);
+    for (const r of recovered) {
+      logger[r.status === "FAILED" ? "error" : "warn"](
+        {
+          evt: "worker.send.recovered",
+          ctx: { outboxId: r.id, attempts: r.attempts, status: r.status },
+        },
+        r.status === "FAILED"
+          ? "an outbox row was left claimed and had no attempts left — failed"
+          : "an outbox row was left claimed by a worker that never finished — requeued",
+      );
+    }
+  } catch (err) {
+    logger.error(
+      {
+        evt: "worker.send.recover_failed",
+        ...(err instanceof Error
+          ? { err: { name: err.name, message: err.message } }
+          : {}),
+      },
+      "could not look for outbox rows left claimed",
+    );
+  }
+
   for (let i = 0; i < deps.maxSendsPerTick; i += 1) {
-    const row = await claimOutbox(db, now());
+    // Every kind but Instagram's, which `igSendPass` sends (2026-11-16).
+    const row = await claimOutbox(db, now(), {
+      except: INSTAGRAM_OUTBOX_KINDS,
+    });
     if (!row) break;
 
     try {
@@ -117,7 +165,8 @@ export async function sendPass(deps: SendDeps): Promise<SendPassResult> {
         continue;
       }
       if (row.kind !== "WA_REPLY") {
-        // IG_REPLY, IG_DM and ALERT have no sender yet. This retries with the
+        // ALERT has no sender yet (the IG_* kinds are igSend.ts's and never
+        // reach this pass). This retries with the
         // normal backoff and ends in FAILED, which is the right outcome: the
         // row surfaces in the queue as unsendable rather than being quietly
         // dropped or spinning forever. Implementing those senders is what
@@ -170,14 +219,50 @@ export async function sendPass(deps: SendDeps): Promise<SendPassResult> {
         continue;
       }
 
+      // Over WhatsApp's 4,096-character limit (2026-11-30): send it in parts.
+      // A failure on the FIRST part retries the row as always. Once a part
+      // has gone, the row is never retried — that would send the customer
+      // the first part again — so the parts still to go become a new row of
+      // their own, with its own retries.
+      const [first, ...more] = splitForWhatsApp(parsed.data.body);
       const result = await sendText({
         credentials,
         to: parsed.data.to,
-        body: parsed.data.body,
+        body: first ?? parsed.data.body,
         ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
       });
+      for (let i = 0; i < more.length; i += 1) {
+        try {
+          await sendText({
+            credentials,
+            to: parsed.data.to,
+            body: more[i]!,
+            ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+          });
+        } catch (err) {
+          const rest = more.slice(i).join("\n\n");
+          await db.$transaction(async (tx) => {
+            await enqueueOutbox(tx, {
+              kind: "WA_REPLY",
+              payload: { to: parsed.data.to, body: rest },
+            });
+          });
+          logger.warn(
+            {
+              evt: "worker.send.part_requeued",
+              ctx: { outboxId: row.id, part: i + 2, of: more.length + 1 },
+              err: {
+                message: err instanceof Error ? err.message : String(err),
+              },
+            },
+            "part of a long reply failed; the rest was queued on its own",
+          );
+          break;
+        }
+      }
 
-      await markOutboxSent(db, row.id, now());
+      // The id is what an edit or an unsend from the inbox names later.
+      await markOutboxSent(db, row.id, now(), result.waMessageId);
       sent += 1;
       logger.info(
         {
@@ -266,15 +351,13 @@ async function sendPhoto(
     return false;
   }
 
-  const photo = await db.unitNotePhoto.findUnique({
-    where: { id: parsed.data.photoId },
-    select: { data: true, contentType: true, url: true },
-  });
+  const photo = await imageOf(db, parsed.data);
   /*
    * A photo row with no bytes is one that was LINKED rather than uploaded
-   * (`UnitNotePhoto.url` with a null `data`). There is nothing to push to
-   * Graph and nothing this side can do about it, so it is exhausted at once
-   * rather than retried six times against the same absent column.
+   * (`UnitNotePhoto.url` with a null `data`), or one purged since it was
+   * queued. There is nothing to push to Graph and nothing this side can do
+   * about it, so it is exhausted at once rather than retried six times
+   * against the same absent column.
    */
   if (!photo || !photo.data || photo.data.length === 0) {
     await markOutboxFailed(db, row, "the photo has no stored image", {
@@ -284,7 +367,13 @@ async function sendPhoto(
     logger.warn(
       {
         evt: "worker.send.photo_missing",
-        ctx: { outboxId: row.id, photoId: parsed.data.photoId },
+        ctx: {
+          outboxId: row.id,
+          ...(parsed.data.photoId ? { photoId: parsed.data.photoId } : {}),
+          ...(parsed.data.chatMediaId
+            ? { chatMediaId: parsed.data.chatMediaId }
+            : {}),
+        },
       },
       "a queued photo had no bytes to send",
     );
@@ -314,13 +403,41 @@ async function sendPhoto(
     ...(parsed.data.caption ? { caption: parsed.data.caption } : {}),
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
   });
-  await markOutboxSent(db, row.id, now());
+  await markOutboxSent(db, row.id, now(), result.waMessageId);
   logger.info(
     {
       evt: "worker.send.photo_sent",
       ctx: { outboxId: row.id, waMessageId: result.waMessageId },
     },
-    "sent a unit photo",
+    parsed.data.chatMediaId ? "sent a staff picture" : "sent a unit photo",
   );
   return true;
+}
+
+/**
+ * The bytes a WA_IMAGE names: a unit's QC photo, or a picture staff uploaded.
+ *
+ * A `ChatMedia` row is read only when it belongs to the number the row is
+ * addressed to. The API writes both from one request, so they always agree;
+ * a payload that names another thread's picture is a bug, and sending one
+ * customer's picture to another is the one outcome worse than not sending.
+ */
+async function imageOf(
+  db: PrismaClient,
+  p: { to: string; photoId?: string; chatMediaId?: string },
+): Promise<{ data: Uint8Array | null; contentType: string | null } | null> {
+  if (p.photoId) {
+    return db.unitNotePhoto.findFirst({
+      // A Gading Serpong unit's photo only: the chatbot's store (2026-12-04).
+      where: { id: p.photoId, note: { unit: { storeId: CHATBOT_STORE } } },
+      select: { data: true, contentType: true },
+    });
+  }
+  if (!p.chatMediaId) return null;
+  const media = await db.chatMedia.findUnique({
+    where: { id: p.chatMediaId },
+    select: { from: true, data: true, contentType: true },
+  });
+  if (!media || media.from !== p.to) return null;
+  return { data: media.data, contentType: media.contentType };
 }

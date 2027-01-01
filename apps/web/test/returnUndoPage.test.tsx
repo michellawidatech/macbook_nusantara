@@ -14,7 +14,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ReturnHistoryTable } from "../src/routes/returns/ReturnHistoryTable.js";
-import { getDb, mutate } from "../src/mock/store.js";
+import { appendEvent, getDb, mutate } from "../src/mock/store.js";
+import { returnNote } from "../src/lib/returnUndo.js";
 import { orderBalance } from "../src/lib/salePayments.js";
 import type { SaleSource } from "../src/lib/channels.js";
 
@@ -78,8 +79,22 @@ function afterAReturn({ source = "OFFLINE" as SaleSource } = {}) {
       reason: "Rusak",
       date: "2026-09-21T03:00:00.000Z",
       status: "ARRIVED",
-      beforeGrade: "A",
-      afterGrade: "B",
+    });
+    // The return's own ledger row: it took the unit from A to B, and says so
+    // in its note (`returnNote`) — what the undo reads to put A back.
+    d.events = d.events.filter((e) => e.serial !== SOLD);
+    d.events.push({
+      id: "ev-undo-1",
+      serial: SOLD,
+      seq: 1,
+      type: "RETUR_PELANGGAN",
+      at: "2026-09-21T03:00:00.000Z",
+      fromStatus: "TERJUAL",
+      toStatus: "TERSEDIA",
+      locationId: base.locationId,
+      note: returnNote({ why: "Rusak", code: SG, before: "A", after: "B" }),
+      refCode: SG,
+      staff: "Tester",
     });
   });
 }
@@ -192,9 +207,8 @@ describe("correcting a return", () => {
       within(dialog).getByRole("button", { name: /Save the correction/ }),
     );
 
-    await vi.waitFor(() => expect(rec().afterGrade).toBe("C"));
     // The unit follows, because it still said what this return recorded.
-    expect(unit().grade).toBe("C");
+    await vi.waitFor(() => expect(unit().grade).toBe("C"));
     // And it is still the same return, against the same unit.
     expect(rec().serial).toBe(SOLD);
     expect(rec().status).toBe("ARRIVED");
@@ -204,6 +218,7 @@ describe("correcting a return", () => {
     mutate((d) => {
       const u = d.units.find((x) => x.serial === SOLD)!;
       u.grade = "A";
+      appendEvent(d, SOLD, { type: "DICATAT", note: "Graded B → A" });
     });
     renderHistory();
     await userEvent.click(
@@ -219,7 +234,9 @@ describe("correcting a return", () => {
       within(dialog).getByRole("button", { name: /Save the correction/ }),
     );
 
-    await vi.waitFor(() => expect(rec().afterGrade).toBe("C"));
+    expect(
+      await screen.findByText("The return is corrected."),
+    ).toBeInTheDocument();
     // Somebody else's answer, taken after this return: not overwritten.
     expect(unit().grade).toBe("A");
   });

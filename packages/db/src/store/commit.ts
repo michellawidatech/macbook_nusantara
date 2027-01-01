@@ -5,9 +5,12 @@
  * In ONE transaction, in this order:
  *
  *  1. take the store lock, so change-feed ids commit in the order they were
- *     issued and two commits never interleave;
+ *     issued and two commits never interleave — and refuse a changeset that
+ *     names a row of the other store (`assertChangesetInStore`);
  *  2. number the documents: every provisional code (`SI-2026/09-Tk3x9q2a`)
- *     gets the next real one from `next_doc_code`, everywhere it was written;
+ *     gets the next real one of the commit's store from `next_doc_code`
+ *     (`SI-2026/09-000094`, Pagedangan's `SI-PGD-2026/09-000001`),
+ *     everywhere it was written;
  *  3. lock the rows the changeset touches, and every unit an event names;
  *  4. on a till, refuse the commit if any row is no longer what the browser
  *     based its change on (409) — skipped for the B2Soft import, which only
@@ -37,6 +40,8 @@ import {
   type SingletonName,
 } from "@nusantara/store";
 import { Prisma, type PrismaClient, type Tx } from "../client.js";
+import { nextDocCode } from "../docCodes.js";
+import type { StoreKey } from "../stores.js";
 import { adapterOf } from "./adapters/index.js";
 import {
   writeAppleDbHidden,
@@ -44,6 +49,7 @@ import {
   writeSettings,
 } from "./adapters/singletons.js";
 import { lastEvents } from "./adapters/units.js";
+import { activityRows } from "./activity.js";
 import {
   type RowWrite,
   type SingletonOf,
@@ -55,12 +61,15 @@ import {
 } from "./context.js";
 import { StoreConflictError, StoreValidationError } from "./errors.js";
 import {
+  assertStoreContext,
   currentCursor,
   encodeRow,
   projectDelta,
   projectSingleton,
   type StoreDelta,
 } from "./project.js";
+import { assertChangesetInStore } from "./scope.js";
+import { assertNotFrozen } from "./freeze.js";
 
 /** Collections whose rows are only ever inserted. */
 const APPEND_ONLY: ReadonlySet<CollectionName> = new Set<CollectionName>([
@@ -87,12 +96,17 @@ const CORRECTABLE: ReadonlySet<CollectionName> = new Set<CollectionName>([
 export interface CommitInput {
   /** The signed-in person on a till; the migration's own account in an import. */
   readonly staffId: string;
+  /** The store the changeset is written in — the session's. */
+  readonly store: StoreKey;
   /** The changeset as it arrived — untrusted. */
   readonly changes: unknown;
   readonly mode?: StoreMode;
   readonly now?: Date;
   /** Transaction timeout. A till's default is 20 s; an import sets its own. */
   readonly timeoutMs?: number;
+  /** Where the save came from, for the activity log (`activity.ts`). */
+  readonly requestId?: string | null;
+  readonly ip?: string | null;
 }
 
 export interface CommitResult extends StoreDelta {
@@ -145,6 +159,8 @@ interface Plan {
   readonly rows: (RowWrite<unknown> & {
     next?: unknown;
     readonly wireBase?: unknown;
+    /** The row as it arrived — for the activity log, which shows wire form. */
+    wireNext?: unknown;
   })[];
   readonly order?: readonly string[];
 }
@@ -154,9 +170,13 @@ interface SingletonPlan {
   readonly base: unknown;
   readonly next: unknown;
   readonly wireBase: unknown;
+  readonly wireNext: unknown;
 }
 
-function plan(changes: unknown): {
+function plan(
+  changes: unknown,
+  mode: StoreMode,
+): {
   plans: Plan[];
   singletons: SingletonPlan[];
 } {
@@ -167,11 +187,17 @@ function plan(changes: unknown): {
     );
   }
   const env = parsed.data;
-  for (const name of Object.keys(env.collections)) {
+  for (const [name, c] of Object.entries(env.collections)) {
     if (!isCollectionName(name)) {
       throw new StoreValidationError(`Koleksi "${name}" tidak dikenal.`);
     }
-    if (!COLLECTIONS[name].writable) {
+    // Salespeople are accounts (2026-12-04); an import (the demo shop, the
+    // B2Soft history) may still insert old salespeople — insert, nothing more.
+    const importsOnly =
+      mode === "import" &&
+      name === "salesmen" &&
+      c.rows.every((r) => r.base === undefined && r.next !== undefined);
+    if (!COLLECTIONS[name].writable && !importsOnly) {
       throw new StoreValidationError(
         `${name} tidak bisa diubah lewat sini.`,
         name,
@@ -207,7 +233,7 @@ function plan(changes: unknown): {
           r.key,
         );
       }
-      return { key: r.key, base, next, wireBase: r.base };
+      return { key: r.key, base, next, wireBase: r.base, wireNext: r.next };
     });
     plans.push(
       c.order === undefined ? { name, rows } : { name, rows, order: c.order },
@@ -224,6 +250,7 @@ function plan(changes: unknown): {
       base: decode(schema, s.base, name),
       next: decode(schema, s.next, name),
       wireBase: s.base,
+      wireNext: s.next,
     });
   }
   return { plans, singletons };
@@ -235,8 +262,24 @@ function translate(e: unknown): unknown {
     return e;
   if (e instanceof Prisma.PrismaClientKnownRequestError) {
     if (e.code === "P2002") {
+      // `Customer.phone` is the one unique a person types at the counter
+      // (owner report 2026-12-01): say so in their words, not the column's.
+      if (
+        e.meta?.["modelName"] === "Customer" &&
+        String(e.meta?.["target"] ?? "").includes("phone")
+      ) {
+        return new StoreValidationError(
+          "Nomor telepon ini sudah tersimpan untuk pelanggan lain — pilih pelanggan itu dari daftar.",
+        );
+      }
+      // A key is kept per store (`storeId, serial`, `storeId, code`…), and
+      // the store is never what the person typed: name the rest.
+      const target = e.meta?.["target"];
+      const fields = Array.isArray(target)
+        ? target.filter((f) => f !== "storeId").join(",")
+        : String(target ?? "");
       return new StoreValidationError(
-        `Data dengan nilai yang sama sudah ada (${String(e.meta?.["target"] ?? "")}).`,
+        `Data dengan nilai yang sama sudah ada (${fields}).`,
       );
     }
     if (e.code === "P2003") {
@@ -301,16 +344,22 @@ function renamesIn(plans: readonly Plan[]): Map<string, string> {
   return out;
 }
 
+/** The commit's store's units — a serial names one unit in each store. */
 async function verifyLedger(ctx: WriteContext): Promise<void> {
   const serials = new Set([...ctx.unitsWritten, ...ctx.ledgerAfter.keys()]);
   for (const s of ctx.archivedSerials) serials.delete(s);
   if (serials.size === 0) return;
   const units = await ctx.tx.unit.findMany({
-    where: { serial: { in: [...serials] }, archivedAt: null },
+    where: {
+      serial: { in: [...serials] },
+      storeId: ctx.store,
+      archivedAt: null,
+    },
     select: { id: true, serial: true, status: true, locationId: true },
   });
   const lasts = await lastEvents(
     ctx.tx,
+    ctx.store,
     units.map((u) => u.id),
   );
   for (const u of units) {
@@ -352,8 +401,9 @@ export async function commitStore(
   db: PrismaClient,
   input: CommitInput,
 ): Promise<CommitResult> {
+  assertStoreContext(input);
   const mode = input.mode ?? "live";
-  const { plans, singletons } = plan(input.changes);
+  const { plans, singletons } = plan(input.changes, mode);
   const provisional = provisionalCodesIn(
     plans.map((p) => p.rows.map((r) => r.next)),
   );
@@ -373,7 +423,9 @@ export async function commitStore(
     if (!APPEND_ONLY.has(p.name) && !correctable) continue;
     for (const r of p.rows) {
       if (r.base === undefined) continue;
-      if (correctable && r.next !== undefined) continue;
+      // A correction, or an undo (2026-10-29: an adjustment taken back
+      // leaves no row) — each adapter judges which rows may go.
+      if (correctable) continue;
       if (
         p.name === "events" &&
         (r.next === undefined || onlySerialDiffers(r.base, r.next))
@@ -381,7 +433,7 @@ export async function commitStore(
         continue;
       throw new StoreValidationError(
         p.name === "events"
-          ? "Riwayat unit tidak bisa diubah — hanya serialnya yang boleh dikoreksi, dan hanya kejadian terakhirnya yang boleh dihapus."
+          ? "Riwayat unit tidak bisa diubah — hanya serialnya yang boleh dikoreksi."
           : correctable
             ? `Catatan ${p.name} tidak bisa dihapus.`
             : `Catatan ${p.name} tidak bisa diubah setelah tersimpan.`,
@@ -400,27 +452,38 @@ export async function commitStore(
     return await db.$transaction(
       async (tx) => {
         await takeStoreLock(tx);
+        // 1½. Nothing of the other store — not a row, not an id inside one,
+        // not a key in a list's new order.
+        await assertChangesetInStore(
+          tx,
+          input.store,
+          plans.map((p) => ({
+            name: p.name,
+            rows: [...p.rows, ...(p.order ?? []).map((key) => ({ key }))],
+          })),
+        );
         const ctx = new WriteContext(
           tx,
           input.staffId,
+          input.store,
           mode,
           input.now ?? new Date(),
         );
         for (const [from, to] of serialRenames) ctx.serialRenames.set(from, to);
 
-        // 2. Numbers.
+        // 2. Numbers — the store's own: Pagedangan's carry its mark.
         const codes: Record<string, string> = {};
         for (const code of provisional) {
           const prefix = PROVISIONAL_CODE.exec(code)?.[1];
           if (prefix === undefined) continue;
-          const [row] = await tx.$queryRaw<{ code: string }[]>`
-            SELECT next_doc_code(${prefix}) AS code`;
-          if (row !== undefined) codes[code] = row.code;
+          codes[code] = await nextDocCode(tx, prefix, ctx.store);
         }
         if (Object.keys(codes).length > 0) {
           for (const p of plans) {
             for (const r of p.rows) {
               if (r.next !== undefined) r.next = replaceStrings(r.next, codes);
+              if (r.wireNext !== undefined)
+                r.wireNext = replaceStrings(r.wireNext, codes);
             }
           }
         }
@@ -444,10 +507,11 @@ export async function commitStore(
             p.name === "units"
               ? [...new Set([...keys, ...eventSerials])]
               : keys,
+            ctx.store,
           );
         }
         if (unitPlan === undefined && eventSerials.size > 0) {
-          await adapterOf("units").lock(tx, [...eventSerials]);
+          await adapterOf("units").lock(tx, [...eventSerials], ctx.store);
         }
         const touchedSerials = new Set([
           ...(unitPlan?.rows.map((r) => r.key) ?? []),
@@ -455,7 +519,11 @@ export async function commitStore(
         ]);
         if (touchedSerials.size > 0) {
           const before = await tx.unit.findMany({
-            where: { serial: { in: [...touchedSerials] }, archivedAt: null },
+            where: {
+              serial: { in: [...touchedSerials] },
+              storeId: ctx.store,
+              archivedAt: null,
+            },
             select: { id: true, serial: true, status: true, locationId: true },
           });
           for (const u of before) {
@@ -510,6 +578,10 @@ export async function commitStore(
           }
         }
 
+        // 4½. A reconciled day is frozen (2026-12-17, ./freeze.ts).
+        if (mode === "live")
+          await assertNotFrozen(tx, ctx.store, input.staffId, plans, ctx.now);
+
         // 5. Write.
         for (const p of plans) {
           await adapterOf(p.name).write(
@@ -537,6 +609,52 @@ export async function commitStore(
         // 6. The projection says what the ledger says.
         await verifyLedger(ctx);
 
+        // 6½. Who did it (2026-10-22) — in this transaction, so a refused
+        // save leaves no line and a landed one cannot lose it.
+        if (mode === "live") {
+          const activity = activityRows(
+            [
+              ...plans.flatMap((p) =>
+                p.rows
+                  .filter(
+                    (r) => !ctx.quietActivity.has(`${p.name}\u0000${r.key}`),
+                  )
+                  .map((r) => ({
+                    collection: p.name,
+                    key: r.key,
+                    base: r.wireBase,
+                    next: r.next === undefined ? undefined : r.wireNext,
+                  })),
+              ),
+              ...singletons.map((s) => ({
+                collection: s.name,
+                key: s.name === "myWarehouseId" ? ctx.staffId : "*",
+                base: s.wireBase,
+                next: s.wireNext,
+              })),
+            ],
+            {
+              staffId: ctx.staffId,
+              at: ctx.now,
+              requestId: input.requestId ?? null,
+              ip: input.ip ?? null,
+            },
+          );
+          for (const own of ctx.ownActivity) {
+            activity.push({
+              at: ctx.now,
+              staffId: ctx.staffId,
+              requestId: input.requestId ?? null,
+              ip: input.ip ?? null,
+              ...own,
+            });
+          }
+          if (activity.length > 0)
+            await tx.auditLog.createMany({
+              data: activity.map((a) => ({ ...a, storeId: ctx.store })),
+            });
+        }
+
         // 7. Tell the other tills, and answer.
         const entries: [string, string][] = [];
         for (const [collection, keys] of ctx.touched) {
@@ -545,7 +663,7 @@ export async function commitStore(
         for (const name of ctx.touchedSingletons) {
           entries.push([name, name === "myWarehouseId" ? ctx.staffId : "*"]);
         }
-        await recordStoreChanges(tx, entries);
+        await recordStoreChanges(tx, ctx.store, entries);
         if (mode === "live" && Math.random() < 0.02)
           await pruneStoreChanges(tx);
 

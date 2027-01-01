@@ -37,6 +37,7 @@
  * which raises the line's quantity. The caller decides what a unit costs and
  * whether one may still be added.
  */
+import { ScanButton } from "./ScanButton";
 import type { ReactNode } from "react";
 import { Button, Flex, Modal, Typography } from "antd";
 import { useTranslation } from "react-i18next";
@@ -63,13 +64,27 @@ export interface UnitDetailsModalProps<R extends UnitDetailRow> {
   readonly grade: (row: R) => ReactNode;
   readonly battery: (row: R) => ReactNode;
   readonly description: (row: R) => ReactNode;
+  /** "Never serviced / opened" (2026-10-28). Omitted where it is not asked. */
+  readonly serviced?: (row: R) => ReactNode;
   readonly sellPrice: (row: R) => ReactNode;
   /** The row's own buttons — decisions, photos. Omitted where there are none. */
   readonly actions?: (row: R) => ReactNode;
+  /**
+   * How wide the widest row's buttons are, cell padding included. The column
+   * is laid out `fixed`, so buttons wider than it do not widen it — they
+   * spill left over the sell price (owner report 2026-10-08).
+   */
+  readonly actionsWidth?: number;
   /** Another unit on this line. Omitted when the quantity cannot grow. */
   readonly onAddUnit?: () => void;
   /** Anything the caller wants under the table. */
   readonly footer?: ReactNode;
+  /** The Done button's own action; `onClose` when absent. */
+  readonly onDone?: () => void;
+  /** "Done & accept 2 units" when some are ready (2026-11-04). */
+  readonly doneLabel?: string;
+  /** Grey while nothing has changed and nothing is ready. */
+  readonly doneDisabled?: boolean;
 }
 
 export function UnitDetailsModal<R extends UnitDetailRow>({
@@ -82,10 +97,15 @@ export function UnitDetailsModal<R extends UnitDetailRow>({
   grade,
   battery,
   description,
+  serviced,
   sellPrice,
   actions,
+  actionsWidth = COLUMN.actionsPair,
   onAddUnit,
   footer,
+  onDone,
+  doneLabel,
+  doneDisabled,
 }: UnitDetailsModalProps<R>) {
   const { t } = useTranslation();
 
@@ -131,10 +151,20 @@ export function UnitDetailsModal<R extends UnitDetailRow>({
       width: 240,
       render: (_: unknown, r: R) => description(r),
     },
+    ...(serviced
+      ? [
+          {
+            title: t("qc.neverServiced", "Never serviced / opened"),
+            key: "serviced",
+            width: 236,
+            render: (_: unknown, r: R) => serviced(r),
+          },
+        ]
+      : []),
     {
       title: t("inbound.sellPrice", "Sell price"),
       key: "sell",
-      width: COLUMN.money,
+      width: COLUMN.moneyInput,
       render: (_: unknown, r: R) => sellPrice(r),
     },
     ...(actions
@@ -144,7 +174,7 @@ export function UnitDetailsModal<R extends UnitDetailRow>({
             // than labelling a row of buttons as if it were a field.
             title: "",
             key: "actions",
-            width: COLUMN.actionsPair,
+            width: actionsWidth,
             align: "right" as const,
             render: (_: unknown, r: R) => actions(r),
           },
@@ -152,12 +182,15 @@ export function UnitDetailsModal<R extends UnitDetailRow>({
       : []),
   ];
 
+  // As wide as the columns need, and no wider than the screen: every column
+  // is declared, so their sum is the grid, and 48 is the dialog's padding.
+  const grid = columns.reduce((sum, c) => sum + c.width, 0);
+
   return (
     <Modal
       open={open}
       onCancel={onClose}
-      // As wide as the columns need, and no wider than the screen.
-      width="min(1180px, calc(100vw - 32px))"
+      width={`min(${Math.max(1180, grid + 48)}px, calc(100vw - 32px))`}
       title={
         <Flex vertical gap={2}>
           <Typography.Text strong style={{ fontSize: TYPE.lg }}>
@@ -171,13 +204,22 @@ export function UnitDetailsModal<R extends UnitDetailRow>({
         </Flex>
       }
       footer={
-        <Button type="primary" onClick={onClose}>
-          {t("common.done", "Done")}
+        <Button
+          type="primary"
+          disabled={doneDisabled}
+          onClick={onDone ?? onClose}
+        >
+          {doneLabel ?? t("common.done", "Done")}
         </Button>
       }
       destroyOnHidden
     >
       <Flex vertical gap={SPACE.md}>
+        {/* Phone only (2026-11-16): the camera, or the handheld, into the
+            next unit waiting for a serial — the page's own scan target. */}
+        <Flex justify="flex-end">
+          <ScanButton />
+        </Flex>
         <EditableTable<R>
           size="small"
           rowKey="key"

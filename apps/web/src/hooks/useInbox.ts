@@ -24,17 +24,22 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  CONVERSATION_PAGE,
   getConversation,
   listThreads,
+  type InboxChannel,
   type InboxConversation,
   type InboxThread,
 } from "../lib/inboxApi.js";
+import { ApiRequestError } from "../lib/api.js";
 
 /** Fast enough that a reply feels prompt, slow enough to be free. */
 export const POLL_MS = 5_000;
 
 export interface UseInboxResult {
   threads: InboxThread[];
+  /** The server says an A/B test is running (the list's tabs follow it). */
+  abRunning: boolean;
   conversation: InboxConversation | null;
   /** True only until the first response — a poll must not show a spinner. */
   loading: boolean;
@@ -42,18 +47,36 @@ export interface UseInboxResult {
   error: Error | null;
   /** Refetch now. Call after sending, so the reply appears without waiting. */
   refresh: () => void;
+  /**
+   * One page of older messages. The conversation is then polled at the larger
+   * size, so a message arriving meanwhile cannot open a gap between the pages.
+   */
+  loadOlder: () => void;
+  /** True from `loadOlder` until the longer conversation has arrived. */
+  loadingOlder: boolean;
 }
 
 export function useInbox(
   activePhone: string | null | undefined,
+  /** Which inbox's threads (2026-11-16). WhatsApp unless told otherwise. */
+  channel: InboxChannel = "whatsapp",
 ): UseInboxResult {
   const [threads, setThreads] = useState<InboxThread[]>([]);
+  const [abRunning, setAbRunning] = useState(false);
   const [conversation, setConversation] = useState<InboxConversation | null>(
     null,
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
   const [nonce, setNonce] = useState(0);
+  // Another channel: the other inbox's threads must not linger under the
+  // new switch while its list loads. Reset in the render it changed in.
+  const [listedChannel, setListedChannel] = useState(channel);
+  if (listedChannel !== channel) {
+    setListedChannel(channel);
+    setThreads([]);
+    setLoading(true);
+  }
 
   const refresh = useCallback(() => {
     setNonce((n) => n + 1);
@@ -62,6 +85,22 @@ export function useInbox(
   // Read inside the effect so changing threads does not restart the timer.
   const phoneRef = useRef(activePhone);
   phoneRef.current = activePhone;
+
+  // How many of the newest messages to ask for: a page, plus one more for
+  // every "load older". Another thread starts again at one page.
+  const limitRef = useRef(CONVERSATION_PAGE);
+  const [limitFor, setLimitFor] = useState(activePhone);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  if (limitFor !== activePhone) {
+    setLimitFor(activePhone);
+    limitRef.current = CONVERSATION_PAGE;
+    setLoadingOlder(false);
+  }
+  const loadOlder = useCallback(() => {
+    limitRef.current += CONVERSATION_PAGE;
+    setLoadingOlder(true);
+    setNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,21 +112,47 @@ export function useInbox(
       controllers.add(controller);
       const phone = phoneRef.current;
       try {
-        const [list, thread] = await Promise.all([
-          listThreads(controller.signal),
+        // Settled separately: a conversation that 404s — cleared, or deleted
+        // by the owner (2026-10-27) — must not stop the list beside it from
+        // updating, or the list keeps showing the thread that went.
+        const [list, thread] = await Promise.allSettled([
+          listThreads(channel, controller.signal),
           phone
-            ? getConversation(phone, controller.signal)
+            ? getConversation(phone, controller.signal, limitRef.current)
             : Promise.resolve(null),
         ]);
-        if (cancelled) return;
-        setThreads(list.threads);
+        if (cancelled || controller.signal.aborted) return;
+        if (list.status === "fulfilled") {
+          setThreads(list.value.threads);
+          setAbRunning(list.value.abRunning === true);
+        }
         // Only if the user has not switched threads while this was in flight.
-        if (phoneRef.current === phone) setConversation(thread);
-        setError(null);
+        const gone =
+          thread.status === "rejected" &&
+          thread.reason instanceof ApiRequestError &&
+          thread.reason.status === 404;
+        if (phoneRef.current === phone) {
+          if (thread.status === "fulfilled") setConversation(thread.value);
+          else if (gone) setConversation(null);
+          setLoadingOlder(false);
+        }
+        // A thread that is gone is not worth an error banner — the list
+        // beside it is still correct.
+        const failed =
+          list.status === "rejected"
+            ? list.reason
+            : thread.status === "rejected" && !gone
+              ? thread.reason
+              : null;
+        setError(
+          failed === null
+            ? null
+            : failed instanceof Error
+              ? failed
+              : new Error(String(failed)),
+        );
       } catch (err) {
         if (cancelled || controller.signal.aborted) return;
-        // A thread whose messages were all deleted 404s. That is not worth an
-        // error banner — the list beside it is still correct.
         setError(err instanceof Error ? err : new Error(String(err)));
       } finally {
         controllers.delete(controller);
@@ -119,7 +184,16 @@ export function useInbox(
       for (const c of controllers) c.abort();
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [activePhone, nonce]);
+  }, [activePhone, channel, nonce]);
 
-  return { threads, conversation, loading, error, refresh };
+  return {
+    threads,
+    abRunning,
+    conversation,
+    loading,
+    error,
+    refresh,
+    loadOlder,
+    loadingOlder,
+  };
 }

@@ -573,6 +573,22 @@ export function releasedText(v: Cell | undefined): string | undefined {
   return undefined;
 }
 
+/**
+ * A report's release time as an ISO instant. Shopee writes the shop's own
+ * wall clock — "2026-11-15 21:50:37", Asia/Jakarta, no zone — or a bare date.
+ * Undefined for anything else rather than a guess: the instant decides whether
+ * a payout is already inside the Shopee balance's starting figure.
+ */
+export function releasedInstant(text: string | undefined): string | undefined {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2})?))?$/.exec(
+    (text ?? "").trim(),
+  );
+  if (m === null) return undefined;
+  const time = m[2] === undefined ? "00:00:00" : m[2].padEnd(8, ":00");
+  const ms = Date.parse(`${m[1]}T${time}+07:00`);
+  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+}
+
 /** One order in the report — every row it has, added up. */
 export interface IncomeLine {
   /** Normalised — see `normaliseOrderNo`. */
@@ -919,9 +935,9 @@ export type PayoutStatus =
 /** Why a recordable row is not ticked when the preview opens. */
 export type PayoutReview =
   /** More than a plain payout: a compensation, a refund, a correction. */
-  | { readonly kind: "PARTS" }
-  /** Shopee paid this much more than its own published fees leave room for. */
-  | { readonly kind: "ABOVE_RATES"; readonly amount: number };
+  {
+    readonly kind: "PARTS";
+  };
 
 /** One waiting sale with what the file says it paid out. */
 export interface PayoutRow<P> {
@@ -955,7 +971,7 @@ export interface PayoutRow<P> {
  * So for a stated payout the lines are, in order of preference: the fee lines
  * the report itself printed, or else the published rates for the sale's
  * category — and either way closed on Shopee's figure by `closeOnPayout`,
- * which is where "Biaya Lainnya" and "Pembayaran Tambahan" come from.
+ * which is where "Others" and "Pembayaran Tambahan" come from.
  *
  * `facts(p, estimating)` describes the sale; `estimating` is true only for a
  * row with no stated payout, which is the one place the conditional
@@ -1010,7 +1026,7 @@ export function payoutRows<P>(
       };
     }
     const stated = (line.fees ?? []).map((f) => statedFee(f.label, f.amount));
-    const { fees, unexplained } =
+    const { fees } =
       stated.length > 0
         ? closeOnPayout(stated, g, line.payout)
         : reconcileEstimate(facts(pending, false), line.payout);
@@ -1019,8 +1035,13 @@ export function payoutRows<P>(
     if (parts.length > 1 || parts.some((x) => !x.payout || x.amount <= 0)) {
       review.push({ kind: "PARTS" });
     }
-    if (unexplained < 0)
-      review.push({ kind: "ABOVE_RATES", amount: -unexplained });
+    /*
+     * Shopee paying MORE than the fees leave room for (`unexplained < 0`) is
+     * not a question for a person (owner, 2026-11-15): the till records a
+     * Shopee sale at the store price and Shopee sold it at its own. The
+     * Pembayaran Tambahan line is still written — it is what lands the real
+     * payout in the Shopee balance — but the row is ticked and not flagged.
+     */
     return {
       ...base,
       status: "STATED" as const,

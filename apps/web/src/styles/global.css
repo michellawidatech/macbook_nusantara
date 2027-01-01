@@ -103,6 +103,17 @@ body {
  * The sheet is then pulled to the page origin, since a modal is positioned
  * partway down a scrolled viewport and would otherwise print onto page three.
  */
+/*
+ * The faktur stays mounted behind a sale's P&L view (2026-12-08) so that
+ * Print still prints it; only the screen hides it. Print never sees this
+ * rule, so the sheet comes off the printer exactly as before.
+ */
+@media screen {
+  .invoice-screen-hidden {
+    display: none;
+  }
+}
+
 /* Only the print stylesheet below ever shows this. See `.label-print-only`. */
 .label-print-only {
   display: none;
@@ -142,19 +153,25 @@ body {
     page-break-inside: avoid;
   }
 
+  /*
+   * The faktur prints LANDSCAPE (owner ask 2026-11-13: "the invoice needs to
+   * be rotated 90 degrees"). The sheet is a wide table — No · Perincian · Qty
+   * · Harga · Diskon · Jumlah — and the extra width goes to Perincian, so a
+   * product name and its serial sit on one line instead of wrapping.
+   */
   @page {
-    size: A4 portrait;
-    margin: 12mm;
+    size: A4 landscape;
+    margin: 10mm;
   }
 
   /*
    * Serial labels on sticker stock.
    *
    * Same visibility switch as the invoice, but the geometry is the opposite:
-   * an invoice wants a 12mm margin and a sticker sheet wants none, because the
-   * die-cut positions are absolute and any page margin shifts every label off
-   * its backing. `@page` cannot be scoped to an element, so the sheet claims a
-   * NAMED page instead — that is the one way both roots can print correctly
+   * an invoice wants a 12mm margin and a sticker wants none, because the
+   * sticker is the page and any page margin shifts the label off its backing.
+   * `@page` cannot be scoped to an element, so the sheet claims a NAMED page
+   * instead — that is the one way both roots can print correctly
    * from the same stylesheet without one overwriting the other.
    */
   .label-print-root,
@@ -171,43 +188,21 @@ body {
     padding: 0 !important;
     background: #fff !important;
     color: #000 !important;
-    page: label-sheet;
   }
 
   /*
-   * The unscaled sheet, which exists only to be printed.
-   *
-   * The dialog shows a `transform: scale`d preview so a whole 210mm page fits
-   * on screen (see `ScaledSheet`), and a transform is inherited by the printer
-   * as faithfully as by the screen — a preview at 0.8 would print at 0.8, and
-   * every sticker would miss its backing by a growing margin down the page.
-   * So the preview is `.no-print` and this second, untransformed copy is what
-   * the paper gets. It is `display: none` on screen and only here.
+   * The copy that prints. The dialog's preview outlines and spaces out each
+   * sticker, so it is `.no-print` and this plain copy is what the printer
+   * gets. It is `display: none` on screen and only here.
    */
   .label-print-only {
     display: block !important;
   }
 
-  /* A sticker split across two sheets of paper is a wasted sticker. */
+  /* One sticker per page, never split (2026-10-22: always 50 × 30 mm). */
   .label-cell {
     page-break-inside: avoid;
     break-inside: avoid;
-  }
-
-  /*
-   * The DEFAULT sheet size, and only the default.
-   *
-   * Page setup became a per-print decision on 2026-08-28 — A4, F4, Letter, or
-   * a thermal roll whose page is one sticker — and a stylesheet cannot hold a
-   * decision somebody makes in a dialog. `LabelSheet` emits a `<style>` with
-   * the chosen size, which is later in the document than this file and
-   * therefore wins; `@page` has no selector, so document order is the only
-   * lever either of them has. This stays as what prints if that element is
-   * ever missing.
-   */
-  @page label-sheet {
-    size: A4 portrait;
-    margin: 0;
   }
 }
 
@@ -412,6 +407,17 @@ body {
 }
 .pos-shelf-row[aria-disabled="true"]:hover {
   background: transparent;
+}
+/*
+ * The row's grade, left of the name (owner ask 2026-10-08). One width on
+ * every row, holding a tag or nothing, so the names line up down the list;
+ * wide enough for "New" / "Baru", and a letter sits in its middle.
+ */
+.pos-shelf-grade {
+  flex: none;
+  width: 44px;
+  display: flex;
+  justify-content: center;
 }
 
 /*
@@ -761,6 +767,25 @@ body {
     var(--nusantara-surface, #ffffff)
   ) !important;
 }
+/*
+ * Reconciliation's daily dialog (2026-10-27): an amount somebody corrected is
+ * yellow, a transaction added from the dialog blue — what Save is about to
+ * write, visible before it is written. On the cells, as above.
+ */
+.recon-row-changed > td {
+  background: color-mix(
+    in srgb,
+    var(--nusantara-warning, #faad14) 22%,
+    var(--nusantara-surface, #ffffff)
+  ) !important;
+}
+.recon-row-added > td {
+  background: color-mix(
+    in srgb,
+    #1677ff 14%,
+    var(--nusantara-surface, #ffffff)
+  ) !important;
+}
 .shopee-legend-swatch {
   display: inline-block;
   width: 12px;
@@ -822,6 +847,24 @@ body {
 }
 
 /*
+ * Inventory's units, nested under their line since 2026-10-02 rather than in
+ * a 1440px popup. antd pads the expanded row on every side; at a laptop's
+ * width that padding is exactly what pushed Sell price under the pinned
+ * per-unit buttons, so the nested table is given the row's full width.
+ */
+.inventory-lines .ant-table-expanded-row > .ant-table-cell {
+  padding: 0 !important;
+}
+.inventory-lines .ant-table-expanded-row-fixed {
+  padding: 0 !important;
+  margin: 0 !important;
+}
+/* antd indents a nested table 40px to sit under the chevron. */
+.inventory-lines .ant-table-expanded-row .ant-table {
+  margin: 0 !important;
+}
+
+/*
  * The two marks on an invoice line (owner ask 2026-09-24): *"add a button
  * called 'Add outside invoice' … and mark that row as yellow. If there is a
  * unit that is not arrived, mark it as red."*
@@ -878,4 +921,295 @@ body {
  */
 .ant-table-content {
   overflow-x: auto;
+}
+
+/*
+ * A table header's date-range filter (ProTable `dateRange`): the calendar is
+ * part of the filter, in the flow below the From/Until box, not a popup laid
+ * over the page (owner report 2026-10-23 — a popup anchored in the narrow
+ * filter dropdown spilled over the sider, hid OK and could not be clicked).
+ * `!important` because rc-trigger writes the popup's position inline.
+ */
+.pro-table-date-filter .ant-picker-dropdown {
+  position: static !important;
+  inset: auto !important;
+  transform: none !important;
+  padding: 0;
+  z-index: auto;
+  /* Keep the whole two-month panel inside the screen. */
+  max-width: calc(100vw - 32px);
+  overflow-x: auto;
+  /* Under the From/Until box, above Reset / OK (it is mounted last). */
+  order: 1;
+}
+.pro-table-date-filter > .pro-table-date-filter-actions {
+  order: 2;
+}
+.pro-table-date-filter .ant-picker-dropdown .ant-picker-range-arrow {
+  display: none;
+}
+.pro-table-date-filter .ant-picker-panel-container {
+  box-shadow: none;
+}
+
+/* A reservation request nobody answered in time (2026-10-27): at the bottom of
+   the Requests tab, dimmed — read, not acted on. */
+.request-row-expired > td {
+  opacity: 0.55;
+}
+
+/*
+ * ── The phone layout (owner-approved mockup, 2026-11-16) ──────────────────
+ *
+ * Every class below is put on an element only while `compact`, so none of
+ * these rules can reach a desktop screen.
+ */
+
+/* A bottom sheet: rounded top, never taller than most of the screen, the
+   body scrolling between a fixed title and a pinned footer. */
+.nusantara-bottom-sheet .ant-drawer-content-wrapper {
+  max-height: 88vh;
+}
+.nusantara-bottom-sheet .ant-drawer-section {
+  border-radius: 16px 16px 0 0;
+  max-height: 88vh;
+}
+.nusantara-bottom-sheet .ant-drawer-footer {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+
+/* Tap-to-select chips in the Filters sheet. */
+.nusantara-chip.ant-btn {
+  height: 40px;
+  padding-inline: 16px;
+}
+.nusantara-chip.is-on.ant-btn {
+  border-color: var(--nusantara-primary);
+  background: var(--nusantara-primary-bg);
+  color: var(--nusantara-primary-text, var(--nusantara-primary));
+  font-weight: 600;
+}
+
+/* What is filtered, as a row of removable pills that scrolls sideways rather
+   than wrapping into a wall above the list. */
+.nusantara-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.nusantara-chip-row::-webkit-scrollbar {
+  display: none;
+}
+.nusantara-filter-chip.ant-tag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding-inline: 14px 10px;
+  border-radius: 18px;
+  font-size: 14px;
+  margin: 0;
+  background: var(--nusantara-brand-deep);
+  border-color: var(--nusantara-brand-deep);
+  color: #fff;
+}
+.nusantara-filter-chip.ant-tag .ant-tag-close-icon {
+  color: rgba(255, 255, 255, 0.85);
+  margin-inline-start: 8px;
+  font-size: 12px;
+}
+
+/*
+ * Full-screen dialogs on a phone (2026-11-16). `ThemeProvider` puts
+ * `nusantara-sheet-full` on every Modal and side Drawer while `compact`; a
+ * confirmation keeps antd's small centred box. ✕ on the left, the title
+ * beside it, the body scrolling, the footer pinned with the main button
+ * taking the width. `!important` only where antd writes an inline style (the
+ * width a caller passes, the `top` it positions by).
+ */
+.nusantara-sheet-full .ant-modal-wrap {
+  overflow: hidden;
+}
+.nusantara-sheet-full .ant-modal:not(.ant-modal-confirm) {
+  top: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 100%;
+  height: 100dvh;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.nusantara-sheet-full .ant-modal:not(.ant-modal-confirm) .ant-modal-container {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+}
+.nusantara-sheet-full .ant-modal:not(.ant-modal-confirm) .ant-modal-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  margin: 0;
+  padding: env(safe-area-inset-top) 16px 0 56px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+.nusantara-sheet-full .ant-modal:not(.ant-modal-confirm) .ant-modal-title {
+  font-size: 18px;
+}
+.nusantara-sheet-full .ant-modal:not(.ant-modal-confirm) .ant-modal-close {
+  top: calc(8px + env(safe-area-inset-top));
+  left: 8px;
+  right: auto;
+  width: 40px;
+  height: 40px;
+}
+.nusantara-sheet-full .ant-modal:not(.ant-modal-confirm) .ant-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none !important;
+  overflow-y: auto;
+  padding: 16px;
+  -webkit-overflow-scrolling: touch;
+}
+.nusantara-sheet-full
+  .ant-modal:not(.ant-modal-confirm)
+  .ant-modal-container:not(:has(.ant-modal-header))
+  .ant-modal-body {
+  padding-top: 56px;
+}
+.nusantara-sheet-full .ant-modal:not(.ant-modal-confirm) .ant-modal-footer {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(0, 0, 0, 0.06);
+  background: var(--nusantara-surface, #fff);
+}
+.nusantara-sheet-full
+  .ant-modal:not(.ant-modal-confirm)
+  .ant-modal-footer
+  .ant-btn {
+  flex: 1 1 0;
+  margin: 0 !important;
+  height: 48px;
+}
+.nusantara-sheet-full
+  .ant-modal:not(.ant-modal-confirm)
+  .ant-modal-footer
+  .ant-btn-primary {
+  flex-grow: 2;
+}
+/* A form whose buttons live in its body (EmbeddedFooter) pins them too. */
+.nusantara-sheet-full .nusantara-embedded-footer {
+  position: sticky;
+  bottom: -16px;
+  z-index: 2;
+  margin-inline: -16px;
+  margin-bottom: -16px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom)) !important;
+  background: var(--nusantara-surface, #fff);
+}
+.nusantara-sheet-full .nusantara-embedded-footer > .ant-btn {
+  flex: 1 1 auto;
+  height: 48px;
+}
+/* A side drawer is the whole width. */
+.nusantara-sheet-full.ant-drawer .ant-drawer-content-wrapper {
+  width: 100% !important;
+}
+.nusantara-sheet-full.ant-drawer .ant-drawer-footer {
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+
+/* Stock In / Stock Out's type, as tiles on a phone (mockup b1). */
+.nusantara-type-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.nusantara-type-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  background: var(--nusantara-surface, #fff);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.nusantara-type-tile.is-on {
+  border: 2px solid var(--nusantara-primary);
+  background: var(--nusantara-primary-bg);
+  color: var(--nusantara-primary-text, var(--nusantara-primary));
+}
+.nusantara-type-tile-icon {
+  font-size: 20px;
+  display: inline-flex;
+}
+
+/* QC's grade as four big buttons on a phone (mockup f1). */
+.nusantara-grade-buttons {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+.nusantara-grade-button {
+  min-height: 52px;
+  border-radius: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  background: var(--nusantara-surface, #fff);
+  color: inherit;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nusantara-grade-button.is-on {
+  border: 2px solid var(--nusantara-primary);
+  background: var(--nusantara-primary-bg);
+  color: var(--nusantara-primary-text, var(--nusantara-primary));
+}
+
+/* Figure cards above a list, two to a row on a phone. */
+.nusantara-stat-grid {
+  display: grid !important;
+  grid-template-columns: 1fr 1fr;
+}
+.nusantara-stat-grid > .ant-card {
+  min-width: 0 !important;
+}
+.nusantara-stat-grid > .ant-card .ant-card-body {
+  padding: 12px;
+}
+.nusantara-stat-grid .ant-statistic-content {
+  font-size: 18px;
+}
+
+/*
+ * The P&L views' quiet tables (2026-12-09, `PnlTableTheme`): the colours come
+ * from the nested theme; this says what a token cannot — a 13px header that
+ * never wraps, and tabular figures in every cell so a column of rupiah lines
+ * up digit for digit.
+ */
+.pnl-table .ant-table-thead > tr > th {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.pnl-table .ant-table-tbody > tr > td {
+  font-variant-numeric: tabular-nums;
 }

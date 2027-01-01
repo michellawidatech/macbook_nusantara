@@ -43,6 +43,20 @@
  * return) wait for the serial, because they are about a particular unit.
  * The first serial read against the order marks it arrived.
  */
+import { useLayoutMode } from "../../layouts/useLayoutMode";
+import { receiveInto, canBuyBack } from "../../lib/buyBack.js";
+import {
+  applyUnitEdit,
+  changedSerials,
+  parsePopupEdits,
+  withEdits,
+  type PopupEdits,
+  type UnitEdit,
+} from "../../lib/popupEdits.js";
+import {
+  NeverServicedField,
+  NeverServicedText,
+} from "../../components/NeverServicedField";
 import {
   useEffect,
   useMemo,
@@ -64,11 +78,10 @@ import {
   Descriptions,
   Dropdown,
   Flex,
-  Form,
   Input,
-  InputNumber,
   Modal,
   Result,
+  Segmented,
   Select,
   Switch,
   Table,
@@ -78,7 +91,6 @@ import {
 } from "antd";
 import type { MenuProps } from "antd";
 import {
-  CameraOutlined,
   CheckCircleFilled,
   CheckOutlined,
   CloseCircleOutlined,
@@ -96,13 +108,14 @@ import {
   UnlockOutlined,
 } from "@ant-design/icons";
 import { PageContainer } from "../../components/PageContainer";
+import { PhotoStackButton } from "../../components/PhotoStackButton";
 import { useTranslation } from "react-i18next";
 import { MoneyInput } from "../../components/MoneyInput";
 import { CommitMoneyInput } from "../../components/CommitMoneyInput";
 import { EditableTable } from "../../components/EditableTable";
 import { EnumTag } from "../../components/EnumTag";
 import { PrintLabelsModal } from "../../components/LabelSheet";
-import { isPriceInRange } from "../../lib/unitPrice.js";
+import { isPriceInRange, startingPrice } from "../../lib/unitPrice.js";
 import { labelsFor, type LabelDatum } from "../../lib/labels.js";
 import { fmtRp, fmtDate, fmtNone } from "../../lib/format.js";
 import {
@@ -114,7 +127,9 @@ import {
   canReopenQc,
   payTargetOfFee,
   paymentFor,
+  notArrivedCount,
   poClosed,
+  readyToClose,
   poPaymentStatus,
   poTotals,
   unitStage,
@@ -158,7 +173,17 @@ import {
   type PurchaseLine,
 } from "../../lib/invoiceLines.js";
 import { poRowShares, rowKey } from "../../lib/landedCost.js";
-import { costBreakdown, serviceLocationOf } from "../../lib/service.js";
+import { costBreakdown } from "../../lib/service.js";
+import { sendToServiceBlock } from "../../lib/serviceActions.js";
+import { SendToServiceModal } from "../../components/SendToServiceModal";
+import {
+  QC_REJECT_REASON,
+  SupplierReturnModal,
+} from "../../components/SupplierReturnModal";
+import {
+  supplierReturnBlock,
+  withdrawSupplierReturnMoney,
+} from "../../lib/supplierReturn.js";
 import {
   CODE128_HINT,
   BASE_MAX_LENGTH,
@@ -175,7 +200,6 @@ import { BatteryFields } from "../../components/BatteryFields";
 import { GradeTag } from "../../components/GradeTag";
 import { UnitPhotos } from "../../components/UnitPhotos";
 import { UNIT_STATUS } from "../../i18n/enumLabels.js";
-import { RP_SYMBOL, moneyFormatter, moneyParser } from "../../components/money";
 import { planSerialFill, type FillPlan } from "../../lib/scanFill.js";
 import { rendered } from "../../lib/rendered.js";
 import { useScanTarget } from "../../hooks/useScanTarget.js";
@@ -196,9 +220,7 @@ import {
   getDb,
   mutate,
   nextId,
-  docCode,
   appendEvent,
-  ensureReason,
   currentStaffName,
   ensureQcDescription,
   addQcPhoto,
@@ -213,8 +235,30 @@ import {
 import { InboxSlashOutlined } from "../../components/InboxSlashIcon";
 import { UnitDetailsModal } from "../../components/UnitDetailsModal";
 import { ExpenseModal } from "./ExpenseModal.js";
+import {
+  InvoiceMoneyRequestModal,
+  type InvoiceMoneyEdits,
+} from "./InvoiceMoneyRequestModal.js";
+import { useCanApprove } from "../../hooks/useCanApprove.js";
+import { useStaff } from "../../hooks/useStaff.js";
+import { InboundProfitLossView } from "../../components/InboundProfitLossView";
+import { QuietNotice } from "../../components/QuietNotice";
+import {
+  pendingFor,
+  usePendingChangeRequests,
+} from "../../hooks/useChangeRequests.js";
+import {
+  ChangeRequestMenu,
+  ChangeRequestedTag,
+} from "../../components/ChangeRequestParts";
+import {
+  invoiceChangeSummary,
+  sendChangeRequest,
+} from "../../lib/changeRequests.js";
 import { draftKey, usePersistentState } from "../../hooks/usePersistentState";
 import { isRecord } from "../../lib/draftGuards.js";
+import { isPickableMethod } from "../../lib/accounts.js";
+import { warehouseLabel, warehouseLabelOf } from "../../lib/warehouses.js";
 
 /**
  * The DOM ids of a row's boxes — what Enter and the scanner hand the caret
@@ -225,6 +269,14 @@ const serialFieldId = (key: string) => `receiving-serial-${key}`;
 const descFieldId = (key: string) => `receiving-desc-${key}`;
 const gradeFieldId = (key: string) => `receiving-grade-${key}`;
 const sellFieldId = (key: string) => `receiving-sell-${key}`;
+
+/**
+ * The widest a unit row's buttons get: *Accept* with its word, then service,
+ * return, not arrived, delete and photos as icons — plus the cell's padding.
+ * Measured, not guessed; at `COLUMN.actionsPair` they spilled left over the
+ * sell price box (owner report 2026-10-08).
+ */
+const UNIT_ACTIONS_WIDTH = 264;
 
 /**
  * The statuses in which a machine's money can still be corrected here.
@@ -302,6 +354,8 @@ interface QcDraft {
   readonly grade?: string;
   readonly battery?: BatteryDraft;
   readonly description?: readonly string[];
+  /** "Never serviced / opened" (2026-10-28); absent = not answered. */
+  readonly neverServiced?: boolean;
   readonly photos?: readonly { readonly id: string; readonly url: string }[];
 }
 
@@ -340,9 +394,63 @@ function gradeNote(grade: string | undefined): string {
   return `Graded ${grade}`;
 }
 
-export function InboundDetailPage() {
-  const { poId = "" } = useParams();
-  const db = useDb();
+/**
+ * One unit of one invoice, opened from somewhere else (owner ask 2026-10-31:
+ * *"for the Waiting for QC, when we click one of them we should immediately
+ * open the specific unit, so not through the QC page"*). The page then draws
+ * nothing but that unit's popup — the same cells, the same rules, the same
+ * row decisions — unlocked, as if *Edit invoice* had been pressed.
+ */
+export interface InboundUnitTarget {
+  readonly poId: string;
+  /** Receiving-row keys, for slots nobody has scanned yet. */
+  readonly rowKeys: readonly string[];
+  /** Serials, for units already in hand. */
+  readonly serials: readonly string[];
+  readonly onClose: () => void;
+}
+
+/**
+ * The instant a supplier payment is filed at: the picked DAY at a clock time —
+ * the one it already had when only the day is unchanged (an edit), otherwise
+ * now — so a day's payments still sort by when they were entered.
+ */
+export function paymentInstant(
+  day: dayjs.Dayjs,
+  before?: string,
+  now: Date = new Date(),
+): string {
+  if (before !== undefined && dayjs(before).isSame(day, "day")) return before;
+  return day
+    .hour(now.getHours())
+    .minute(now.getMinutes())
+    .second(now.getSeconds())
+    .millisecond(now.getMilliseconds())
+    .toISOString();
+}
+
+export function InboundDetailPage({
+  embedded,
+}: { readonly embedded?: InboundUnitTarget } = {}) {
+  const params = useParams();
+  const { compact } = useLayoutMode();
+  const poId = embedded?.poId ?? params.poId ?? "";
+  const storeDb = useDb();
+  /*
+   * The popup's held answers (2026-11-04): grade, description, never
+   * serviced, battery and sell price of units that already have a serial,
+   * kept per field on this device until Done (lib/popupEdits.ts). The page
+   * reads the store with them laid on top, so the cells, Accept and *Done &
+   * accept n* all see them; nothing else is held.
+   */
+  const [edits, setEdits] = usePersistentState<PopupEdits>(
+    (embedded?.poId ?? params.poId)
+      ? draftKey(`inbound.popup.${embedded?.poId ?? params.poId}`)
+      : null,
+    {},
+    (raw) => parsePopupEdits(raw, getDb().units),
+  );
+  const db = useMemo(() => withEdits(storeDb, edits), [storeDb, edits]);
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { message, modal } = App.useApp();
@@ -365,6 +473,13 @@ export function InboundDetailPage() {
    * from their own account: the invoice is settled, the balance untouched.
    */
   const [payInBalance, setPayInBalance] = useState(true);
+  /**
+   * The day the money moved (owner ask 2026-11-18: *"make the payment date in
+   * invoice have a date and that change must be reflected in the income and
+   * expense"*). It is `PoPayment.at`, which is what Income & Expense dates the
+   * row by — so a transfer recorded a day late lands on the day it left.
+   */
+  const [payDate, setPayDate] = useState(() => dayjs());
   /** What the payment being recorded is settling. */
   const [payTarget, setPayTarget] = useState<PayTarget>("ORDER");
   /** The expense dialog: closed, `"new"`, or the id of the one being edited. */
@@ -418,17 +533,46 @@ export function InboundDetailPage() {
     ),
   );
   /** QC answered before the serial, by row — see `QcDraft`. */
-  const [qcDrafts, setQcDrafts] = usePersistentState<Record<string, QcDraft>>(
-    INBOUND_DRAFT(poId, "qc"),
-    {},
-    mapOf<QcDraft>(isRecord),
-  );
+  const [qcDrafts, setQcDrafts, , qcDraftsKept] = usePersistentState<
+    Record<string, QcDraft>
+  >(INBOUND_DRAFT(poId, "qc"), {}, mapOf<QcDraft>(isRecord));
   /** Battery boxes being typed on a unit's row — written when left. */
   const [batteryTyping, setBatteryTyping] = usePersistentState<
     Record<string, BatteryDraft>
   >(INBOUND_DRAFT(poId, "battery"), {}, mapOf<BatteryDraft>(isRecord));
   /** Which line's units are open, or null. */
   const [detailsKey, setDetailsKey] = useState<string | null>(null);
+  /** The unit popup is open: its answers are held until Done. */
+  const popupOpen = embedded !== undefined || detailsKey !== null;
+  /** Hold one unit's answers while the popup is open; write them otherwise. */
+  const editUnit = (serial: string, e: UnitEdit, write: () => void) => {
+    if (!popupOpen) return write();
+    setEdits((m) => ({ ...m, [serial]: { ...m[serial], ...e } }));
+  };
+  /** Write the held answers of `serials` (all when absent) onto the units. */
+  const saveEdits = (d: MockDb, serials?: readonly string[]) => {
+    for (const [serial, e] of Object.entries(edits)) {
+      if (serials && !serials.includes(serial)) continue;
+      const u = d.units.find((x) => x.serial === serial);
+      if (!u) continue;
+      const before = u.grade;
+      applyUnitEdit(u, e, (p) => ensureQcDescription(d, p));
+      if (u.grade !== before)
+        appendEvent(d, serial, {
+          type: "DICATAT",
+          refCode: po?.code,
+          note: gradeNote(u.grade),
+        });
+    }
+  };
+  const dropEdits = (serials?: readonly string[]) =>
+    setEdits((m) =>
+      serials
+        ? Object.fromEntries(
+            Object.entries(m).filter(([s]) => !serials.includes(s)),
+          )
+        : {},
+    );
   /** The row whose photos are open, or null. */
   const [photosRow, setPhotosRow] = useState<string | null>(null);
   /*
@@ -444,12 +588,8 @@ export function InboundDetailPage() {
    * the desk at the moment somebody decides a machine needs a repair.
    */
   const [sendingToService, setSendingToService] = useState<string | null>(null);
-  const [serviceForm] = Form.useForm<{
-    ship: boolean;
-    shippingFee?: number;
-    serviceFee?: number;
-    note?: string;
-  }>();
+  /** The unit the Return-to-supplier dialog is open on (2026-10-26). */
+  const [returningSerial, setReturningSerial] = useState<string | null>(null);
   /**
    * Where normalising moved a row's key (old key → line id).
    *
@@ -462,6 +602,19 @@ export function InboundDetailPage() {
 
   const po = db.pos.find((p) => p.id === poId);
   const units = useMemo(() => (po ? unitsOfPo(db, po.id) : []), [db, po]);
+  /** Approvals (2026-11-13) — see `askApprover`. Above the early return. */
+  const canApprove = useCanApprove();
+  const pendingRequests = usePendingChangeRequests();
+  const [askingMoney, setAskingMoney] = useState(false);
+  /**
+   * The invoice's own P&L (owner ask 2026-12-08: *"have a tab to see the
+   * inbound and invoice in the PnL page, then in inbound"*): what its units
+   * have earned, cost and lost (`InboundProfitLossView`). Finance accounts
+   * only — the faktur's P&L check (`canViewFinance`); outside the signed-in
+   * shell there is no staff, so never. Every visit opens on the invoice.
+   */
+  const finance = useStaff()?.canViewFinance === true;
+  const [face, setFace] = useState<"invoice" | "pnl">("invoice");
 
   /**
    * Arriving from the list's *Add payment* (owner brief 2026-09-19): the
@@ -481,6 +634,7 @@ export function InboundDetailPage() {
     setPayAmount(undefined);
     setPayTarget("ORDER");
     setPayInBalance(true);
+    setPayDate(dayjs());
     // Once, on arrival — not every time the order re-renders.
   }, []);
 
@@ -533,6 +687,7 @@ export function InboundDetailPage() {
       cancelText: t("inbound.cancel", "Cancel"),
       onOk: () => {
         mutate((d) => {
+          saveEdits(d, serials);
           for (const serial of serials) {
             appendEvent(d, serial, {
               type: "QC_SELESAI",
@@ -542,11 +697,13 @@ export function InboundDetailPage() {
             });
           }
         });
+        dropEdits(serials);
         message.success(
           t("inbound.acceptAllDone", "{{count}} unit(s) accepted into stock.", {
             count: serials.length,
           }),
         );
+        offerToClose();
       },
     });
   };
@@ -693,21 +850,30 @@ export function InboundDetailPage() {
     /** QC answered before the serial — written in this same mutation. */
     qc?: QcDraft,
   ) => {
-    d.units.push({
-      serial,
-      skuId,
-      status: "QC",
-      locationId: order.locationId,
-      buy: unitCost,
-      description: "",
-      poId: order.id,
-      /*
-       * Priced from the moment the machine exists: what the bench typed, or
-       * what the shop asks for the product it turned out to be. It is the
-       * asking price, and QC's job is to move it where the machine deserves.
-       */
-      price: price ?? d.skus.find((x) => x.id === skuId)?.price ?? 0,
-    });
+    /*
+     * Priced from the moment the unit exists: what the bench typed, or what
+     * the shop asks for the product it turned out to be. It is the asking
+     * price, and QC's job is to move it where the unit deserves. A variant
+     * asking Rp 0 has not been priced, and its unit is not either.
+     */
+    const start =
+      price ?? startingPrice(d.skus.find((x) => x.id === skuId)?.price);
+    // A unit the shop sold and is buying back comes in as the same unit
+    // (owner 2026-11-17, `lib/buyBack.ts`); one it still holds never reaches
+    // here — `commitSerial` refuses it first.
+    if (
+      !receiveInto(d, {
+        serial,
+        skuId,
+        status: "QC",
+        locationId: order.locationId,
+        buy: unitCost,
+        description: "",
+        poId: order.id,
+        ...(start === undefined ? {} : { price: start }),
+      })
+    )
+      return;
     if (line) line.serial = serial;
     appendEvent(d, serial, {
       type: "DITERIMA",
@@ -747,6 +913,7 @@ export function InboundDetailPage() {
         qc.description.map((p) => ensureQcDescription(d, p)).filter(Boolean),
       );
     }
+    if (qc.neverServiced !== undefined) u.neverServiced = qc.neverServiced;
     for (const photo of qc.photos ?? []) addQcPhoto(d, serial, photo.url);
     if (qc.grade !== undefined) {
       u.grade = qc.grade;
@@ -777,6 +944,8 @@ export function InboundDetailPage() {
     if (!unit) return;
     unit.serial = to;
     for (const e of d.events) if (e.serial === from) e.serial = to;
+    // A unit in QC may already have its value written down (2026-11-24).
+    for (const w of d.writeDowns ?? []) if (w.serial === from) w.serial = to;
     const order = d.pos.find((p) => p.id === poId);
     for (const item of order?.items ?? []) {
       if (item.serial === from) item.serial = to;
@@ -922,18 +1091,9 @@ export function InboundDetailPage() {
    */
   const scanSerial = async (raw: string) => {
     if (raw.trim() === "") return;
-    // A locked order takes nothing, and the scanner is the one input on this
+    // A read-only order takes nothing, and the scanner is the one input on this
     // page that no `disabled` prop can reach — it listens at the document.
     const target = getDb().pos.find((p) => p.id === poId);
-    if (target && poClosed(target)) {
-      message.info(
-        t(
-          "inbound.scanClosed",
-          "This invoice is closed. Reopen it before recording anything.",
-        ),
-      );
-      return;
-    }
     // Read-only means read-only for the scanner too (2026-09-24). It is the
     // one input a `disabled` prop cannot reach, so a bench that scanned onto a
     // page nobody had put into edit would mint units invisibly.
@@ -988,7 +1148,9 @@ export function InboundDetailPage() {
       const plan = planSerialFill(
         forms,
         fill,
-        (s) => !mine.has(s) && d.units.some((u) => u.serial === s),
+        // A sold unit may be bought back (owner 2026-11-17).
+        (s) =>
+          !mine.has(s) && d.units.some((u) => u.serial === s && !canBuyBack(u)),
       );
       out.plan = plan;
       if (plan.kind !== "fill") return;
@@ -1123,12 +1285,16 @@ export function InboundDetailPage() {
     const serial = row.unit.serial;
     const next = value ?? undefined;
     if (next === row.unit.price) return;
-    mutate((d) => {
-      const u = d.units.find((x) => x.serial === serial)!;
-      // Never left blank on a machine that exists: an empty box means "back
-      // to what the shop asks", not "unpriced".
-      u.price = next ?? d.skus.find((x) => x.id === u.skuId)?.price ?? 0;
-    });
+    editUnit(serial, { price: next ?? null }, () =>
+      mutate((d) => {
+        const u = d.units.find((x) => x.serial === serial)!;
+        // An empty box takes the unit's own price away, and the unit quotes
+        // what its variant asks (`priceOf`) — the hint the box shows. Writing
+        // that figure in instead made a Rp 0 variant's box impossible to empty.
+        if (next === undefined) delete u.price;
+        else u.price = next;
+      }),
+    );
   };
 
   const commitSerial = (
@@ -1226,7 +1392,10 @@ export function InboundDetailPage() {
       return;
     }
     clearSerialFault(row.key);
-    if (getDb().units.some((u) => u.serial === serial)) {
+    const known = getDb().units.find((u) => u.serial === serial);
+    // A unit the shop SOLD can be bought back on an invoice (owner
+    // 2026-11-17); only one it still holds is refused.
+    if (known !== undefined && !canBuyBack(known)) {
       message.error(
         t(
           "inbound.serialTaken",
@@ -1286,6 +1455,48 @@ export function InboundDetailPage() {
       );
       noteArrival(wasArrived);
       if (advance) focusNextWaiting(landed);
+    } else if (known !== undefined) {
+      /*
+       * The serial typed over this unit is one the shop SOLD (owner report
+       * 2026-11-18: a half-typed "C02ST1HX" recorded first, then the whole
+       * C02ST1HXGYFH typed over it). Renaming would leave two units with one
+       * serial; this unit was the typo and the sold one is coming back. So
+       * the typo goes — row and history, as Delete takes them — and the sold
+       * unit is bought back in its place with everything recorded on it:
+       * product, cost, grade, description, battery, price and the line.
+       */
+      const typo = stored;
+      editOrder(({ d, order }) => {
+        const was = d.units.find((u) => u.serial === typo);
+        if (!was) return;
+        d.units = d.units.filter((u) => u.serial !== typo);
+        d.events = d.events.filter((e) => e.serial !== typo);
+        if (!receiveInto(d, { ...was, serial })) return;
+        for (const item of order.items) {
+          if (item.serial === typo) item.serial = serial;
+        }
+        appendEvent(d, serial, {
+          type: "DITERIMA",
+          toStatus: "QC",
+          refCode: order.code,
+          note: `Received against ${order.code}`,
+        });
+        if (was.grade !== undefined) {
+          appendEvent(d, serial, {
+            type: "DICATAT",
+            refCode: order.code,
+            note: gradeNote(was.grade),
+          });
+        }
+      });
+      message.success(
+        t(
+          "inbound.serialBoughtBack",
+          "{{serial}} was sold before — it is back on this invoice, and {{typo}} is gone.",
+          { serial, typo },
+        ),
+      );
+      if (advance) focusNextWaiting(live.key);
     } else {
       mutate((d) => renameUnit(d, stored, serial));
       message.success(
@@ -1329,16 +1540,18 @@ export function InboundDetailPage() {
     }
     const serial = r.unit.serial;
     if (grade === r.unit.grade) return;
-    mutate((d) => {
-      const u = d.units.find((x) => x.serial === serial);
-      if (!u) return;
-      u.grade = grade;
-      appendEvent(d, serial, {
-        type: "DICATAT",
-        refCode: po?.code,
-        note: gradeNote(grade),
-      });
-    });
+    editUnit(serial, { grade: grade ?? null }, () =>
+      mutate((d) => {
+        const u = d.units.find((x) => x.serial === serial);
+        if (!u) return;
+        u.grade = grade;
+        appendEvent(d, serial, {
+          type: "DICATAT",
+          refCode: po?.code,
+          note: gradeNote(grade),
+        });
+      }),
+    );
     /*
      * Graded New AFTER its serial was filed, so the serial was taken as a
      * second-hand one and never held to a new unit's shape. It is said, not
@@ -1370,13 +1583,29 @@ export function InboundDetailPage() {
   const commitDescription = (r: ReceivingRow, parts: readonly string[]) => {
     if (!r.unit) return holdQc(r.key, { description: parts });
     const serial = r.unit.serial;
-    mutate((d) => {
-      const u = d.units.find((x) => x.serial === serial);
-      if (!u) return;
-      u.description = joinDescription(
-        parts.map((p) => ensureQcDescription(d, p)).filter(Boolean),
-      );
-    });
+    editUnit(serial, { description: parts }, () =>
+      mutate((d) => {
+        const u = d.units.find((x) => x.serial === serial);
+        if (!u) return;
+        u.description = joinDescription(
+          parts.map((p) => ensureQcDescription(d, p)).filter(Boolean),
+        );
+      }),
+    );
+  };
+
+  /** "Never serviced / opened" — on the unit, or held for the row. */
+  const commitServiced = (r: ReceivingRow, next: boolean | undefined) => {
+    if (!r.unit) return holdQc(r.key, { neverServiced: next });
+    const serial = r.unit.serial;
+    editUnit(serial, { neverServiced: next ?? null }, () =>
+      mutate((d) => {
+        const u = d.units.find((x) => x.serial === serial);
+        if (!u) return;
+        if (next === undefined) delete u.neverServiced;
+        else u.neverServiced = next;
+      }),
+    );
   };
 
   /** Which battery reading a row starts on — from its product's chip and year. */
@@ -1430,16 +1659,26 @@ export function InboundDetailPage() {
     ) {
       return;
     }
-    mutate((d) => {
-      const u = d.units.find((x) => x.serial === serial);
-      if (!u) return;
-      u.batteryHealth = next.batteryHealth;
-      u.cycleCount = next.cycleCount;
-      u.fcc = next.fcc;
-    });
+    editUnit(
+      serial,
+      {
+        batteryHealth: next.batteryHealth ?? null,
+        cycleCount: next.cycleCount ?? null,
+        fcc: next.fcc ?? null,
+      },
+      () =>
+        mutate((d) => {
+          const u = d.units.find((x) => x.serial === serial);
+          if (!u) return;
+          u.batteryHealth = next.batteryHealth;
+          u.cycleCount = next.cycleCount;
+          u.fcc = next.fcc;
+        }),
+    );
   };
 
   if (!po) {
+    if (embedded) return null;
     return (
       <PageContainer title={t("inbound.inboundOrder", "Inbound order")}>
         <Result
@@ -1488,12 +1727,54 @@ export function InboundDetailPage() {
    * A CLOSED invoice cannot be unlocked at all; reopening it is the way in,
    * which is the whole point of closing it.
    */
-  const [editing, setEditing] = useState(false);
-  const locked = closed || !editing;
+  const [editing, setEditing] = useState(embedded !== undefined);
+  /*
+   * Two locks since 2026-11-04 (owner: *"close invoice just for finance,
+   * product that is not QCed yet will still be open"*). Closing freezes the
+   * invoice's facts, lines, expenses and money; the bench — QC, accept,
+   * arrival, the scanner — needs only Edit invoice.
+   */
+  const moneyLocked = closed || !editing;
+  const qcLocked = !editing;
+  /*
+   * The money that has gone out is an approver's (2026-11-13: "QC can still
+   * work for everyone. Just that they cannot change the buy price"). For
+   * anybody else a priced line's price and discount, an expense's amount and
+   * a payment are read-only, and *Request edit* asks for the change. A draft
+   * is still being typed and stays open.
+   */
+  const askApprover = !canApprove && po.status !== "DRAFT";
 
-  const bench = serviceLocationOf(db.warehouses);
-  const benchName =
-    db.warehouses.find((w) => w.id === bench)?.name ?? bench ?? "";
+  /**
+   * The discount off the whole invoice, corrected in place (2026-11-25). It
+   * was typed only on the order form, so a payment keyed into that box by
+   * mistake — Rp 53.290.000 off a Rp 53.290.000 invoice — left an invoice
+   * worth nothing that no screen could put right. Capped at the goods: a
+   * discount larger than them would make the supplier owe the shop.
+   */
+  // Undefined is "nothing typed"; null is a box somebody emptied (= Rp 0).
+  const [discountDraft, setDiscountDraft] = useState<number | null | undefined>(
+    undefined,
+  );
+  const commitDiscount = (v: number | null) => {
+    setDiscountDraft(undefined);
+    const next = Math.max(0, Math.round(v ?? 0));
+    if (next === po.discount) return;
+    if (next > totals.subtotal) {
+      message.error(
+        t(
+          "inbound.invoiceDiscountTooBig",
+          "A discount cannot be more than the products are worth ({{amount}}).",
+          { amount: fmtRp(totals.subtotal) },
+        ),
+      );
+      return;
+    }
+    mutate((d) => {
+      const order = d.pos.find((p) => p.id === poId);
+      if (order) order.discount = next;
+    });
+  };
 
   /** An expense's name as the page shows it: its label, else its kind. */
   const feeName = (fee: PoFee) =>
@@ -1501,149 +1782,20 @@ export function InboundDetailPage() {
       ? `${t(PO_FEE_KIND_LABEL[fee.kind])} · ${fee.label}`
       : t(PO_FEE_KIND_LABEL[fee.kind]);
 
-  /**
-   * A unit that fails QC, and goes back to whoever sold it. The managed reason
-   * is written FIRST, so nothing ever points at a reason Settings has not
-   * heard of; the claim is opened at what the invoice says it cost, and the
-   * decision can be taken back from the row.
+  /*
+   * ~~`rejectToSupplier`~~ went on 2026-10-26: the QC row's Return and the
+   * accepted row's ⋯ open the one `SupplierReturnModal`, which asks the
+   * credit (the unit price by default) and where the money went — rule C
+   * takes it off this invoice's unpaid balance first.
    */
-  const rejectToSupplier = (serial: string) => {
-    modal.confirm({
-      title: t("inbound.rejectTitle", "Return this unit to the supplier?"),
-      content: t(
-        "inbound.rejectBody",
-        "{{serial}} will not enter inventory. Its history stays tracked either way, and you can take this back from the row afterwards.",
-        { serial },
-      ),
-      okText: t("inbound.rejectOk", "Return to supplier"),
-      onOk: () =>
-        mutate((d) => {
-          const u = d.units.find((x) => x.serial === serial)!;
-          const reasonLabel = "Rejected at QC";
-          ensureReason(d, "RETURN_SUPPLIER", reasonLabel);
-          const code = docCode("SP");
-          d.returns.unshift({
-            id: nextId("r"),
-            code,
-            kind: "SUPPLIER",
-            serial,
-            reason: reasonLabel,
-            date: new Date().toISOString().slice(0, 10),
-            status: "DONE",
-            fromQc: true,
-            supplierId: d.pos.find((p) => p.id === u.poId)?.supplierId,
-            expectedCredit: u.buy,
-          });
-          appendEvent(d, serial, {
-            type: "RETUR_SUPPLIER",
-            toStatus: "RETUR_SUPPLIER",
-            // `refCode` is the return document, not the order. It is what a
-            // reopen reads to know which claim to withdraw.
-            refCode: code,
-            note: reasonLabel,
-          });
-        }),
-    });
-  };
 
-  /**
-   * A unit that needs a repair.
-   *
-   * ⚠️ The location moves NOW (owner ask 2026-09-25: *"no need to mark as
-   * 'received' first"*), which REVERSES the 2026-09-09 rule that a unit does
-   * not arrive by being sent. The confirmation at /stock/service was what
-   * wrote `Unit.locationId`, so with it gone something else has to, or the
-   * bench's warehouse holds nothing and the shelf it left still counts it.
-   * The status goes to SERVIS in the same breath, as it always did — a unit
-   * promised to a repairer is not sellable from that moment.
-   *
-   * The courier fee and the "does it travel" question stay: what a journey
-   * COSTS is still a fact, and it is asked for while the number is on the
-   * desk. What went is only the second confirmation.
+  /*
+   * ~~`sendToService`~~ went on 2026-10-26: every door into service opens the
+   * one `SendToServiceModal`, which asks where the unit is serviced (its own
+   * warehouse by default — never "the bench" by `Location.kind`) and how each
+   * charge was paid. The location still moves NOW when it travels (owner ask
+   * 2026-09-25: *"no need to mark as 'received' first"*).
    */
-  const sendToService = () => {
-    const serial = sendingToService!;
-    serviceForm.validateFields().then((v) => {
-      const now = new Date().toISOString();
-      mutate((d) => {
-        const u = d.units.find((x) => x.serial === serial)!;
-        const reasonLabel = "On Service";
-        ensureReason(d, "ADJUSTMENT", reasonLabel);
-        const travelling =
-          v.ship && bench !== undefined && bench !== u.locationId;
-        /*
-         * ⚠️ Read BEFORE the event, which writes the projection. The visit is
-         * what sends the unit back afterwards, so `fromLocationId` has to be
-         * where it SET OUT from — read after, it is the bench, and *Back in
-         * stock* would default to returning it to the bench it is already on.
-         * `InventoryPage`'s adjustment reads its `cameFrom` the same way.
-         */
-        const cameFrom = u.locationId;
-        appendEvent(d, serial, {
-          type: "DICATAT",
-          toStatus: "SERVIS",
-          ...(travelling ? { toLocationId: bench } : {}),
-          refCode: po.code,
-          note: travelling
-            ? `Sent to service — ${benchName}`
-            : "Sent to service",
-        });
-        // The rack belongs to the warehouse it is leaving.
-        if (travelling) u.rackId = undefined;
-        const fees = [];
-        if (travelling && (v.shippingFee ?? 0) > 0) {
-          fees.push({
-            id: nextId("svcf"),
-            kind: "SHIPPING" as const,
-            // Translated where it is WRITTEN — the string is stored and frozen
-            // in whatever language the bench happened to be in.
-            label: t("inbound.serviceShipLabel", "Transfer to the bench"),
-            amount: v.shippingFee!,
-            at: now,
-            staff: currentStaffName(),
-          });
-        }
-        if ((v.serviceFee ?? 0) > 0) {
-          fees.push({
-            id: nextId("svcf2"),
-            kind: "LABOUR" as const,
-            label: t("inbound.serviceFeeRaised", "Quoted at QC"),
-            amount: v.serviceFee!,
-            at: now,
-            staff: currentStaffName(),
-          });
-        }
-        d.services.push({
-          id: nextId("svc"),
-          serial,
-          fromLocationId: cameFrom,
-          openedAt: now,
-          // Always. There is no arrival step to set it later (2026-09-25).
-          arrivedAt: now,
-          fees,
-          ...(v.note ? { note: v.note } : {}),
-          raisedBy: "QC",
-          poId: po.id,
-          staff: currentStaffName(),
-        });
-      });
-      setSendingToService(null);
-      serviceForm.resetFields();
-      message.success(
-        v.ship && bench
-          ? t(
-              "inbound.serviceSentShipping",
-              "{{serial}} is now at {{bench}}.",
-              { serial, bench: benchName },
-            )
-          : t(
-              "inbound.serviceSentHere",
-              "{{serial}} is at the service bench.",
-              { serial },
-            ),
-      );
-    });
-  };
 
   /**
    * Take a QC decision back — the owner's fourth ask of 2026-08-27.
@@ -1675,16 +1827,20 @@ export function InboundDetailPage() {
             d.units.find((u) => u.serial === serial)?.status ===
             "RETUR_SUPPLIER"
           ) {
+            // Whichever door raised it (2026-10-26): the QC row, the ⋯ of an
+            // accepted row, Inventory or the Returns page.
             const claim = d.returns.find(
               (r) =>
                 r.kind === "SUPPLIER" &&
                 r.serial === serial &&
-                r.fromQc &&
                 r.status !== "CANCELLED",
             );
             if (claim) {
               claim.status = "CANCELLED";
               withdrawn = claim.code;
+              // Its credit comes off the invoice again; a refund already
+              // received stays — the money really arrived.
+              withdrawSupplierReturnMoney(d, claim.id);
             }
           }
           const visit = d.services.findIndex(
@@ -1713,6 +1869,8 @@ export function InboundDetailPage() {
   /** QC passed: into sellable stock. `qcReady` is the gate, on the button. */
   const acceptUnit = async (serial: string) => {
     await mutate((d) => {
+      // Its held answers go with it — they are what made it ready.
+      saveEdits(d, [serial]);
       appendEvent(d, serial, {
         type: "QC_SELESAI",
         toStatus: "TERSEDIA",
@@ -1720,11 +1878,13 @@ export function InboundDetailPage() {
         note: "QC passed",
       });
     });
+    dropEdits([serial]);
     message.success(
       t("inbound.qcAccepted", "{{serial}} passed QC and is in stock.", {
         serial,
       }),
     );
+    offerToClose();
   };
 
   /*
@@ -1992,7 +2152,7 @@ export function InboundDetailPage() {
   };
 
   const warehouseName = (id: string) =>
-    db.warehouses.find((w) => w.id === id)?.name ?? id;
+    warehouseLabelOf(db.warehouses, id) ?? id;
 
   // ── The invoice's lines ─────────────────────────────────────────────────
 
@@ -2058,7 +2218,7 @@ export function InboundDetailPage() {
    * the next thing anybody types.
    */
   const addLines = (skuId: string, qty: number, outside = false) => {
-    if (locked) return;
+    if (moneyLocked) return;
     if (isCounted(skuId)) {
       addCounted(skuId, qty, outside);
       return;
@@ -2240,6 +2400,67 @@ export function InboundDetailPage() {
     });
   };
 
+  /** What the invoice bills for the piece behind a row; 0 when unpriced. */
+  const pieceCost = (r: ReceivingRow) =>
+    po.items.find((i) => i.id === r.itemId)?.unitCost ?? 0;
+
+  /**
+   * *Request edit* on the money (2026-11-13): the writes the page's own boxes
+   * and dialogs would make, as ONE mutation for `sendChangeRequest` to run on
+   * a copy — `normaliseLines` first, as `editOrder` does, then each line's
+   * price and discount through `spread`, each expense the way `ExpenseModal`
+   * changes or removes it, each payment as the payment dialog does.
+   */
+  const moneyEditsOf =
+    (edits: InvoiceMoneyEdits) =>
+    (d: MockDb): void => {
+      const order = d.pos.find((p) => p.id === poId);
+      if (!order) return;
+      normaliseLines(order, d.units, () => nextId("poi"), countedIn(d));
+      for (const e of edits.lines) {
+        const l = lines.find((x) => x.key === e.key);
+        if (!l) continue;
+        const mine = spread(
+          order,
+          l,
+          e.unitCost,
+          Math.min(e.discount, e.unitCost * l.qty),
+        );
+        writeUnitCosts(d, mine);
+      }
+      for (const f of edits.fees) {
+        if (f.amount === null) {
+          order.fees = order.fees.filter((x) => x.id !== f.id);
+          order.payments = order.payments.filter((p) => p.feeId !== f.id);
+          continue;
+        }
+        const fee = order.fees.find((x) => x.id === f.id);
+        if (!fee) continue;
+        fee.amount = f.amount;
+        // Lowered below what was paid for it: its own payments come down
+        // with it, newest first — as ExpenseModal does.
+        const mine = order.payments.filter((p) => p.feeId === f.id);
+        let over = mine.reduce((n, p) => n + p.amount, 0) - f.amount;
+        for (const p of [...mine].reverse()) {
+          if (over <= 0) break;
+          const cut = Math.min(p.amount, over);
+          over -= cut;
+          if (cut === p.amount)
+            order.payments = order.payments.filter((x) => x.id !== p.id);
+          else p.amount -= cut;
+        }
+      }
+      if (edits.discount !== undefined) order.discount = edits.discount;
+      for (const p of edits.payments) {
+        if (p.amount === null) {
+          order.payments = order.payments.filter((x) => x.id !== p.id);
+          continue;
+        }
+        const pay = order.payments.find((x) => x.id === p.id);
+        if (pay) pay.amount = p.amount;
+      }
+    };
+
   /** Each identified unit's `buy`, from the piece it stands on. */
   const writeUnitCosts = (d: MockDb, pieces: readonly PoItem[]) => {
     for (const line of pieces) {
@@ -2291,7 +2512,9 @@ export function InboundDetailPage() {
         // The asking price follows the product until somebody has priced this
         // unit: still the old product's price means nobody has.
         if (u.price !== undefined && u.price === was?.price && now) {
-          u.price = now.price;
+          const start = startingPrice(now.price);
+          if (start === undefined) delete u.price;
+          else u.price = start;
         }
         u.skuId = to;
         appendEvent(d, u.serial, {
@@ -2485,7 +2708,7 @@ export function InboundDetailPage() {
                 showSearch
                 optionFilterProp="label"
                 style={{ width: "100%" }}
-                disabled={locked}
+                disabled={moneyLocked}
                 aria-label={t("inbound.supplier", "Supplier")}
                 value={supplier?.id}
                 placeholder={t("inbound.pickSupplier", "Pick a supplier")}
@@ -2508,7 +2731,7 @@ export function InboundDetailPage() {
               <Flex vertical gap={4}>
                 <Input
                   style={{ width: "100%" }}
-                  disabled={locked || po.noInvoice}
+                  disabled={moneyLocked || po.noInvoice}
                   aria-label={t("inbound.invoice", "Invoice")}
                   placeholder={
                     po.noInvoice
@@ -2533,7 +2756,7 @@ export function InboundDetailPage() {
                  * which state the invoice was in.
                  */}
                 <Checkbox
-                  disabled={locked}
+                  disabled={moneyLocked}
                   checked={po.noInvoice === true}
                   onChange={(e) => {
                     const on = e.target.checked;
@@ -2559,7 +2782,7 @@ export function InboundDetailPage() {
             children: (
               <DatePicker
                 style={{ width: "100%" }}
-                disabled={locked}
+                disabled={moneyLocked}
                 allowClear={false}
                 aria-label={t("inbound.ordered", "Ordered")}
                 // A named month cannot be read the American way round.
@@ -2581,12 +2804,12 @@ export function InboundDetailPage() {
             children: (
               <Select
                 style={{ width: "100%" }}
-                disabled={locked}
+                disabled={moneyLocked}
                 aria-label={t("inbound.warehouse", "Warehouse")}
                 value={po.locationId}
                 options={db.warehouses.map((w) => ({
                   value: w.id,
-                  label: w.name,
+                  label: warehouseLabel(w),
                 }))}
                 onChange={(v: string) =>
                   setPo((order) => {
@@ -2602,7 +2825,7 @@ export function InboundDetailPage() {
             children: (
               <Select
                 style={{ width: "100%" }}
-                disabled={locked}
+                disabled={moneyLocked}
                 aria-label={t("inbound.orderStatus", "Order status")}
                 value={po.status}
                 options={PO_STATUSES.map((code) => ({
@@ -2659,11 +2882,11 @@ export function InboundDetailPage() {
 
   /** A row's product and serial are the bench's while it waits or sits in QC. */
   const rowOpen = (r: ReceivingRow) =>
-    !locked && (r.unit === null ? !r.notArrived : r.unit.status === "QC");
+    !qcLocked && (r.unit === null ? !r.notArrived : r.unit.status === "QC");
 
   /** A row's money is editable a little longer — see `MONEY_EDITABLE`. */
   const moneyOpen = (r: ReceivingRow) =>
-    !locked &&
+    !moneyLocked &&
     (r.unit === null ? !r.notArrived : MONEY_EDITABLE.includes(r.unit.status));
 
   const serialCell = (r: ReceivingRow) => {
@@ -2706,7 +2929,7 @@ export function InboundDetailPage() {
           // Tells the scanner this box is where a scan was aimed, so a burst
           // typed into it lands natively instead of being reported as a stray.
           data-scan-target=""
-          disabled={locked}
+          disabled={qcLocked}
           // Generous on purpose: a second-hand serial is taken as read and
           // held to no length, and a box that stopped short would swallow the
           // end of one without a word.
@@ -2791,6 +3014,7 @@ export function InboundDetailPage() {
             buy: r.unitCost,
             shippingTax: share,
             repair: 0,
+            writeDown: 0,
             total: r.unitCost + share,
           };
         })();
@@ -2913,6 +3137,20 @@ export function InboundDetailPage() {
     );
   };
 
+  const servicedCell = (r: ReceivingRow) => {
+    if (r.notArrived) return none;
+    const value = r.unit
+      ? r.unit.neverServiced
+      : qcDrafts[r.key]?.neverServiced;
+    if (!rowOpen(r)) return <NeverServicedText value={value} />;
+    return (
+      <NeverServicedField
+        value={value}
+        onChange={(next) => commitServiced(r, next)}
+      />
+    );
+  };
+
   /**
    * The grade, picked by hand (owner brief 2026-09-19: *"Grade (manual drop
    * down)"*) — and the condition with it: *New* is sealed stock, a letter is
@@ -2924,6 +3162,30 @@ export function InboundDetailPage() {
     if (r.notArrived) return none;
     const grade = gradeShown(r);
     if (!rowOpen(r)) return <GradeTag grade={grade} plain />;
+    // Four big buttons on a phone (mockup f1, 2026-11-16): a grade is one
+    // tap, and a picked one taps off again.
+    if (compact)
+      return (
+        <div
+          role="radiogroup"
+          aria-label={t("inbound.grade", "Grade")}
+          className="nusantara-grade-buttons"
+        >
+          {GRADE_CHOICES.map((g, i) => (
+            <button
+              key={g}
+              type="button"
+              role="radio"
+              aria-checked={grade === g}
+              id={i === 0 ? gradeFieldId(r.key) : undefined}
+              className={`nusantara-grade-button${grade === g ? " is-on" : ""}`}
+              onClick={() => commitGrade(r, grade === g ? undefined : g)}
+            >
+              {g === NEW_GRADE ? t("inbound.gradeNew", "New") : g}
+            </button>
+          ))}
+        </div>
+      );
     return (
       <Flex gap={2} align="center">
         <Select<string>
@@ -2952,18 +3214,26 @@ export function InboundDetailPage() {
       return <Typography.Text type="secondary">{fmtRp(0)}</Typography.Text>;
     }
     const asking = skuOf(actualSkuOf(r))?.price ?? null;
-    const stored = r.unit ? (r.unit.price ?? asking) : asking;
-    const typed = prices[r.key];
-    const shown = typed !== undefined ? typed : stored;
+    const own = r.unit?.price ?? null;
     if (!moneyOpen(r)) {
-      return <Typography.Text>{fmtRp(shown)}</Typography.Text>;
+      return <Typography.Text>{fmtRp(own ?? asking)}</Typography.Text>;
     }
+    /*
+     * The box holds THIS unit's price and nothing else; what the variant asks
+     * is the grey hint behind it (owner report 2026-10-08: "why the price
+     * cannot be removed"). Filled in as a value, a variant at Rp 0 — every
+     * variant the go-live import made — put a Rp 0 in every box that came
+     * straight back the moment it was emptied.
+     */
+    const typed = prices[r.key];
     return (
       <CommitMoneyInput
         id={sellFieldId(r.key)}
         label={t("inbound.sellPrice", "Sell price")}
-        value={shown}
-        placeholder={asking === null ? undefined : fmtRp(asking)}
+        value={typed !== undefined ? typed : own}
+        placeholder={
+          startingPrice(asking) === undefined ? undefined : fmtRp(asking)
+        }
         onChange={(v) => setPrices((p) => ({ ...p, [r.key]: v }))}
         onCommit={(v) => commitSellPrice(r, v)}
       />
@@ -2977,10 +3247,11 @@ export function InboundDetailPage() {
       : t("inbound.unitN", "unit {{n}}", { n: numberOf(r) });
 
   /** How many photos a row holds — the unit's, or the ones held for it. */
-  const photoCount = (r: ReceivingRow) =>
+  const photoUrls = (r: ReceivingRow): string[] =>
     r.unit
-      ? qcPhotosOf(db, r.unit.serial).length
-      : (qcDrafts[r.key]?.photos?.length ?? 0);
+      ? qcPhotosOf(db, r.unit.serial).map((p) => p.url)
+      : (qcDrafts[r.key]?.photos ?? []).map((p) => p.url);
+  const photoCount = (r: ReceivingRow) => photoUrls(r).length;
 
   /**
    * One of the row's decisions, as an icon with its name in a tooltip. A
@@ -3078,7 +3349,7 @@ export function InboundDetailPage() {
         icon: <CloseCircleOutlined aria-hidden />,
         danger: true,
         disabledWhy: serial === null ? needsSerial : null,
-        onClick: () => serial !== null && rejectToSupplier(serial),
+        onClick: () => serial !== null && setReturningSerial(serial),
       });
 
     /**
@@ -3108,10 +3379,19 @@ export function InboundDetailPage() {
         aria: t("inbound.deleteUnitRowAria", "Delete unit {{n}}", { n }),
         icon: <DeleteOutlined aria-hidden />,
         danger: true,
+        // A billed piece coming off the invoice is the invoice's money
+        // (2026-11-13); an unpriced one was never billed.
+        disabledWhy:
+          askApprover && pieceCost(r2) > 0
+            ? t(
+                "inbound.deleteRowNeedsApprover",
+                "Taking a billed unit off the invoice needs an approver.",
+              )
+            : null,
         onClick: () => deleteUnitRow(r2),
       });
 
-    if (!locked) {
+    if (!qcLocked) {
       if (state === "WAITING" || state === "NO_PRODUCT") {
         shown.push(accept(null, false), service(null), giveBack(null));
         if (r.itemId !== null) shown.push(notArrived(r), deleteRow(r));
@@ -3161,6 +3441,61 @@ export function InboundDetailPage() {
           );
         }
         const serial = r.unit.serial;
+        /*
+         * An ACCEPTED unit can go to service from here too (owner ask
+         * 2026-10-26), through the same dialog the QC row opens. A held one
+         * is the customer's — drawn, switched off, saying why.
+         */
+        const block = sendToServiceBlock(r.unit.status);
+        if (block === undefined || block === "HELD") {
+          more.push({
+            key: "service",
+            icon: <ToolOutlined aria-hidden />,
+            disabled: block === "HELD",
+            label:
+              block === "HELD" ? (
+                <Tooltip
+                  title={t(
+                    "service.heldCannotGo",
+                    "Reserved for a customer — release the hold first.",
+                  )}
+                >
+                  <span>{t("inbound.serviceOk", "Send to service")}</span>
+                </Tooltip>
+              ) : (
+                t("inbound.serviceOk", "Send to service")
+              ),
+          });
+          onMore["service"] = () => setSendingToService(serial);
+        }
+        /*
+         * An accepted unit can go back to its supplier too (owner ask
+         * 2026-10-26: *"even if it is already accepted and QCed, it can still
+         * be returned or serviced"*) — the same dialog as the QC row's.
+         */
+        const returnBlock = supplierReturnBlock(r.unit.status);
+        if (returnBlock === undefined || returnBlock === "HELD") {
+          const returnLabel = t("inbound.rejectOk", "Return to supplier");
+          more.push({
+            key: "return",
+            icon: <CloseCircleOutlined aria-hidden />,
+            disabled: returnBlock === "HELD",
+            label:
+              returnBlock === "HELD" ? (
+                <Tooltip
+                  title={t(
+                    "service.heldCannotGo",
+                    "Reserved for a customer — release the hold first.",
+                  )}
+                >
+                  <span>{returnLabel}</span>
+                </Tooltip>
+              ) : (
+                returnLabel
+              ),
+          });
+          onMore["return"] = () => setReturningSerial(serial);
+        }
         if (canReopenQc(r.unit)) {
           item(
             "reopen",
@@ -3191,17 +3526,14 @@ export function InboundDetailPage() {
         {shown}
         {!r.notArrived && (rowOpen(r) || photos > 0) && (
           <Tooltip title={t("inbound.photosTip", "Photos")}>
-            <Button
-              size="small"
-              type="text"
-              icon={<CameraOutlined aria-hidden />}
-              aria-label={t("inbound.photosAria", "Photos of {{name}}", {
+            <PhotoStackButton
+              urls={photoUrls(r)}
+              issueKey={r.unit ? r.unit.serial : `draft:${r.key}`}
+              ariaLabel={t("inbound.photosAria", "Photos of {{name}}", {
                 name,
               })}
               onClick={() => setPhotosRow(r.key)}
-            >
-              {photos > 0 ? photos : null}
-            </Button>
+            />
           </Tooltip>
         )}
         {more.length > 0 && (
@@ -3229,27 +3561,106 @@ export function InboundDetailPage() {
    * revision — the scanner still aims at the serial box, a refusal is still
    * outlined in red, and the row's decisions still sit on the right.
    */
-  const openLine = lines.find((l) => l.key === detailsKey);
+  /** Is this the one row an embedded popup is about? */
+  const isTarget = (row: ReceivingRow) =>
+    embedded !== undefined &&
+    (embedded.rowKeys.includes(row.key) ||
+      (row.unit !== null && embedded.serials.includes(row.unit.serial)));
+  const openLine = embedded
+    ? lines.find((l) => l.units.some(({ row }) => isTarget(row)))
+    : lines.find((l) => l.key === detailsKey);
+  // Every waiting unit asked for, whichever line it is on: one product at two
+  // prices is two lines.
+  const targetRows = lines
+    .flatMap((l) => l.units)
+    .filter(({ row }) => isTarget(row))
+    .map(({ row }, i) => ({ key: row.key, n: i + 1, row }));
+  const closePopup = () =>
+    embedded ? embedded.onClose() : setDetailsKey(null);
+  /** The popup's units that pass QC and are still in it: Done accepts them. */
+  const readySerials = (
+    embedded
+      ? targetRows.map((r) => r.row)
+      : (openLine?.units.map(({ row }) => row) ?? [])
+  ).flatMap((row) =>
+    row.unit && row.unit.status === "QC" && qcReady(row.unit)
+      ? [row.unit.serial]
+      : [],
+  );
   const detailsModal = openLine !== undefined && (
     <UnitDetailsModal<{ key: string; n: number; row: ReceivingRow }>
       open
-      onClose={() => setDetailsKey(null)}
+      onClose={() => {
+        if (changedSerials(storeDb, edits).length === 0) {
+          dropEdits();
+          return closePopup();
+        }
+        modal.confirm({
+          title: t("inbound.discardTitle", "Discard changes?"),
+          okText: t("inbound.discard", "Discard"),
+          cancelText: t("inbound.keepEditing", "Keep editing"),
+          onOk: () => {
+            dropEdits();
+            closePopup();
+          },
+        });
+      }}
+      onDone={() => {
+        const accept = readySerials;
+        void mutate((d) => {
+          saveEdits(d);
+          for (const serial of accept)
+            appendEvent(d, serial, {
+              type: "QC_SELESAI",
+              toStatus: "TERSEDIA",
+              refCode: po.code,
+              note: "QC passed",
+            });
+        }).then((ok) => {
+          // Refused: the answers stay held and the popup stays open.
+          if (!ok) return;
+          dropEdits();
+          closePopup();
+          if (accept.length > 0) offerToClose();
+        });
+      }}
+      doneLabel={
+        readySerials.length > 0
+          ? t("inbound.doneAccept", "Done & accept {{n}} units", {
+              n: readySerials.length,
+            })
+          : t("common.done", "Done")
+      }
+      doneDisabled={
+        readySerials.length === 0 && changedSerials(storeDb, edits).length === 0
+      }
       product={
         openLine.skuId === ""
           ? t("inbound.noProductYet", "the unpicked lines")
           : `${skuCode(openLine.skuId)} — ${skuLabel(openLine.skuId)}`
       }
-      subtitle={t(
-        "inbound.detailsSubtitle",
-        "{{count}} unit(s) · {{price}} each · {{cogs}} COGS for the line",
-        {
-          count: openLine.qty,
-          price: fmtRp(openLine.unitCost),
-          cogs: fmtRp(lineCogs(openLine)),
-        },
-      )}
-      rows={openLine.units.map(({ row, n }) => ({ key: row.key, n, row }))}
-      {...(locked
+      subtitle={
+        embedded
+          ? t("inbound.waitingSubtitle", "{{count}} unit(s) · {{code}}", {
+              count: targetRows.length,
+              code: po.code,
+            })
+          : t(
+              "inbound.detailsSubtitle",
+              "{{count}} unit(s) · {{price}} each · {{cogs}} COGS for the line",
+              {
+                count: openLine.qty,
+                price: fmtRp(openLine.unitCost),
+                cogs: fmtRp(lineCogs(openLine)),
+              },
+            )
+      }
+      rows={
+        embedded
+          ? targetRows
+          : openLine.units.map(({ row, n }) => ({ key: row.key, n, row }))
+      }
+      {...(moneyLocked || embedded
         ? {}
         : {
             /*
@@ -3264,8 +3675,10 @@ export function InboundDetailPage() {
       grade={({ row }) => gradeCell(row)}
       battery={({ row }) => batteryCell(row)}
       description={({ row }) => descriptionCell(row)}
+      serviced={({ row }) => servicedCell(row)}
       sellPrice={({ row }) => sellCell(row)}
       actions={({ row }) => actionsCell(row)}
+      actionsWidth={UNIT_ACTIONS_WIDTH}
     />
   );
 
@@ -3345,7 +3758,7 @@ export function InboundDetailPage() {
 
   /** A counted line's arrival, which is the one thing it has instead of units. */
   const countedActions = (l: PurchaseLine) => {
-    if (!l.counted || locked || l.notArrived > 0) return null;
+    if (!l.counted || qcLocked || l.notArrived > 0) return null;
     const missing = l.qty - l.received;
     // Every row of the group, not just its first: a line imported as two rows
     // of one product at one price is one row on screen and two on the ledger.
@@ -3402,7 +3815,7 @@ export function InboundDetailPage() {
       title={t("inbound.unitsSection", "Units")}
       extra={
         <Flex gap={8} wrap justify="end">
-          {!locked && !arrived && summary.waiting > 0 && (
+          {!qcLocked && !arrived && summary.waiting > 0 && (
             <Button
               type="primary"
               icon={<InboxOutlined aria-hidden />}
@@ -3416,7 +3829,7 @@ export function InboundDetailPage() {
            * each unit's Accept N times, not a different decision: same gate,
            * same event. Disabled rather than hidden when none is ready.
            */}
-          {!locked && units.length > 0 && (
+          {!qcLocked && units.length > 0 && (
             <Tooltip
               title={
                 readyToAccept.length === 0
@@ -3460,7 +3873,8 @@ export function InboundDetailPage() {
         <PurchaseLinesTable
           lines={lines}
           skus={db.skus}
-          closed={locked}
+          closed={moneyLocked}
+          pricesLocked={askApprover}
           cogsOf={lineCogs}
           onSetProduct={setLineProduct}
           onSetQty={setLineQty}
@@ -3468,6 +3882,13 @@ export function InboundDetailPage() {
           onSetDiscount={setLineDiscount}
           onOpenDetails={(l) => setDetailsKey(l.key)}
           sellPriceOf={sellPriceOfLine}
+          // A price held for a row with no serial yet counts too; one being
+          // typed over a unit's stored price is the one the bench sees.
+          unitPricesOf={(l) =>
+            l.units.map(({ row }) =>
+              prices[row.key] !== undefined ? prices[row.key] : row.unit?.price,
+            )
+          }
           onSetSellPrice={setSellPrice}
           emptyText={
             <>
@@ -3492,7 +3913,7 @@ export function InboundDetailPage() {
           // (2026-09-28).
           actionsWidth={COLUMN.actionsWide}
           actions={
-            locked || !lines.some((l) => l.counted)
+            moneyLocked || !lines.some((l) => l.counted)
               ? undefined
               : (l) =>
                   !l.counted ? null : (
@@ -3532,15 +3953,23 @@ export function InboundDetailPage() {
                         />
                       </Tooltip>
                       <Tooltip
-                        title={t(
-                          "inbound.invoiceRemove",
-                          "Remove from the invoice",
-                        )}
+                        title={
+                          askApprover && l.unitCost > 0
+                            ? t(
+                                "inbound.deleteRowNeedsApprover",
+                                "Taking a billed unit off the invoice needs an approver.",
+                              )
+                            : t(
+                                "inbound.invoiceRemove",
+                                "Remove from the invoice",
+                              )
+                        }
                       >
                         <Button
                           size="small"
                           type="text"
                           danger
+                          disabled={askApprover && l.unitCost > 0}
                           icon={<DeleteOutlined aria-hidden />}
                           aria-label={t(
                             "inbound.invoiceRemoveAria",
@@ -3562,7 +3991,7 @@ export function InboundDetailPage() {
          * A product added from here is a line on the invoice (owner ask
          * 2026-09-19, kept), of a quantity — never a row per unit.
          */}
-        {!locked && (
+        {!moneyLocked && (
           <AddLineBar
             skus={db.skus}
             onAdd={addLines}
@@ -3629,7 +4058,7 @@ export function InboundDetailPage() {
         <Typography.Text style={{ whiteSpace: "nowrap" }}>
           {fmtRp(s.due)}
         </Typography.Text>
-        {!locked && (
+        {!moneyLocked && !(askApprover && s.fee.amount > 0) && (
           <Button
             size="small"
             type="text"
@@ -3657,13 +4086,29 @@ export function InboundDetailPage() {
     <Card
       // "Purchase", matching the order form's review step (owner decision
       // 2026-08-26).
-      title={t("inbound.purchase", "Purchase")}
+      title={
+        <Flex gap={8} align="center">
+          {t("inbound.purchase", "Purchase")}
+          <ChangeRequestedTag
+            requests={pendingFor(pendingRequests.requests, {
+              purchaseOrderId: po.id,
+            })}
+          />
+        </Flex>
+      }
       extra={
         <Flex gap={8} wrap justify="end">
+          {askApprover && !closed && (
+            <ChangeRequestMenu
+              size="middle"
+              label={po.code}
+              onRequestEdit={() => setAskingMoney(true)}
+            />
+          )}
           <Button
             type="primary"
             icon={<PlusOutlined aria-hidden />}
-            disabled={locked}
+            disabled={moneyLocked}
             onClick={() => setExpense("new")}
           >
             {t("inbound.addExpense", "Add expense")}
@@ -3671,13 +4116,14 @@ export function InboundDetailPage() {
           <Button
             type="primary"
             icon={<PlusOutlined aria-hidden />}
-            disabled={locked}
+            disabled={moneyLocked}
             onClick={() => {
               setPaying({});
               setPayMethod("TUNAI");
               setPayAmount(undefined);
               setPayTarget("ORDER");
               setPayInBalance(true);
+              setPayDate(dayjs());
             }}
           >
             {t("inbound.recordPayment", "Record payment")}
@@ -3687,21 +4133,52 @@ export function InboundDetailPage() {
     >
       <Flex gap={32} wrap align="flex-start">
         <Flex vertical gap={10} style={{ minWidth: 300, flex: "1 1 300px" }}>
+          {/* How many units the invoice bought (owner ask 2026-10-22) — every
+              line's quantity, a counted product's pieces included. */}
+          <Flex justify="space-between" gap={16}>
+            <span>{t("inbound.unitsPurchased", "Total units purchased")}</span>
+            <span data-testid="units-purchased">
+              {po.items.reduce((n, i) => n + i.qty, 0)}
+            </span>
+          </Flex>
           <Flex vertical>
             <Flex justify="space-between" gap={16}>
               <span>{t("inbound.productsTotal", "Products")}</span>
               <span>{fmtRp(totals.subtotal)}</span>
             </Flex>
-            {/* A discount is negotiated off the GOODS. */}
-            {po.discount > 0 && (
-              <Flex justify="space-between" gap={16}>
+            {/* A discount is negotiated off the GOODS. Editable by an
+                approver while the invoice is being edited (2026-11-25: a
+                payment typed into the order form's Discount box by mistake
+                could not be taken back anywhere); everybody else asks for it
+                through *Request edit*. */}
+            {!moneyLocked && !askApprover ? (
+              <Flex justify="space-between" align="center" gap={16}>
                 <Typography.Text type="secondary">
                   {t("inbound.discount", "Discount")}
                 </Typography.Text>
-                <Typography.Text type="secondary">
-                  −{fmtRp(po.discount)}
-                </Typography.Text>
+                <div style={{ width: 180 }}>
+                  <CommitMoneyInput
+                    id="invoice-discount"
+                    label={t("inbound.invoiceDiscount", "Invoice discount")}
+                    value={
+                      discountDraft === undefined ? po.discount : discountDraft
+                    }
+                    onChange={setDiscountDraft}
+                    onCommit={commitDiscount}
+                  />
+                </div>
               </Flex>
+            ) : (
+              po.discount > 0 && (
+                <Flex justify="space-between" gap={16}>
+                  <Typography.Text type="secondary">
+                    {t("inbound.discount", "Discount")}
+                  </Typography.Text>
+                  <Typography.Text type="secondary">
+                    −{fmtRp(po.discount)}
+                  </Typography.Text>
+                </Flex>
+              )
             )}
             <Flex justify="flex-end">{standingNote(totals.goods)}</Flex>
           </Flex>
@@ -3766,8 +4243,32 @@ export function InboundDetailPage() {
             {
               title: t("inbound.method", "Method"),
               dataIndex: "method",
-              render: (code: string) =>
-                db.paymentMethods.find((m) => m.code === code)?.label ?? code,
+              render: (code: string, p) => {
+                // A supplier return's credit (2026-10-26) names its return.
+                const ret =
+                  p.returnId === undefined
+                    ? undefined
+                    : db.returns.find((r) => r.id === p.returnId);
+                if (code === "RETUR_SUPPLIER" || ret !== undefined)
+                  return (
+                    <Flex vertical gap={0}>
+                      <Typography.Text>
+                        {t("inbound.returnCredit", "Supplier return credit")}
+                      </Typography.Text>
+                      {ret && (
+                        <Typography.Text
+                          type="secondary"
+                          style={{ fontSize: TYPE.sm }}
+                        >
+                          {ret.code} · {ret.serial}
+                        </Typography.Text>
+                      )}
+                    </Flex>
+                  );
+                return (
+                  db.paymentMethods.find((m) => m.code === code)?.label ?? code
+                );
+              },
             },
             {
               title: t("inbound.appliedTo", "Applied to"),
@@ -3797,22 +4298,41 @@ export function InboundDetailPage() {
               width: COLUMN.actions,
               render: (_, p) => {
                 const fromDeposit = p.fromDepositId !== undefined;
+                /*
+                 * A supplier return's credit is the RETURN's money (2026-10-26):
+                 * withdrawing the return on the Returns page or reopening QC
+                 * takes it off. Edited here, the two would disagree.
+                 */
+                const fromReturn =
+                  p.returnId !== undefined || p.method === "RETUR_SUPPLIER";
+                const lockedWhy = fromDeposit
+                  ? t(
+                      "inbound.depositPaymentLocked",
+                      "Paid out of a deposit — correct it on the supplier's account, so the money goes back to the deposit.",
+                    )
+                  : fromReturn
+                    ? t(
+                        "inbound.returnCreditLocked",
+                        "The credit of a supplier return — withdraw the return to take it off.",
+                      )
+                    : askApprover
+                      ? t(
+                          "inbound.paymentNeedsApprover",
+                          "Correcting a payment needs an approver — use Request edit on the Purchase card.",
+                        )
+                      : undefined;
                 return (
                   <Flex gap={4} justify="end">
                     <Tooltip
                       title={
-                        fromDeposit
-                          ? t(
-                              "inbound.depositPaymentLocked",
-                              "Paid out of a deposit — correct it on the supplier's account, so the money goes back to the deposit.",
-                            )
-                          : t("inbound.editPayment", "Edit this payment")
+                        lockedWhy ??
+                        t("inbound.editPayment", "Edit this payment")
                       }
                     >
                       <Button
                         size="small"
                         type="text"
-                        disabled={locked || fromDeposit}
+                        disabled={moneyLocked || lockedWhy !== undefined}
                         aria-label={t(
                           "inbound.editPaymentAria",
                           "Edit the payment of {{amount}}",
@@ -3825,24 +4345,21 @@ export function InboundDetailPage() {
                           setPayAmount(p.amount);
                           setPayTarget(targetOf(p));
                           setPayInBalance(p.inBalance !== false);
+                          setPayDate(dayjs(p.at));
                         }}
                       />
                     </Tooltip>
                     <Tooltip
                       title={
-                        fromDeposit
-                          ? t(
-                              "inbound.depositPaymentLocked",
-                              "Paid out of a deposit — correct it on the supplier's account, so the money goes back to the deposit.",
-                            )
-                          : t("inbound.deletePayment", "Delete this payment")
+                        lockedWhy ??
+                        t("inbound.deletePayment", "Delete this payment")
                       }
                     >
                       <Button
                         size="small"
                         type="text"
                         danger
-                        disabled={locked || fromDeposit}
+                        disabled={moneyLocked || lockedWhy !== undefined}
                         aria-label={t(
                           "inbound.deletePaymentAria",
                           "Delete the payment of {{amount}}",
@@ -3959,6 +4476,7 @@ export function InboundDetailPage() {
     const amount = payAmount;
     const editingId = paying?.id;
     const inBalance = payInBalance;
+    const day = payDate;
     mutate((d) => {
       const order = d.pos.find((p) => p.id === po.id)!;
       if (editingId === undefined) {
@@ -3966,7 +4484,7 @@ export function InboundDetailPage() {
           id: nextId("pp"),
           method,
           amount,
-          at: new Date().toISOString(),
+          at: paymentInstant(day),
           appliedTo,
           ...(fee ? { feeId: fee.id } : {}),
           ...(inBalance ? {} : { inBalance: false }),
@@ -3975,7 +4493,8 @@ export function InboundDetailPage() {
       }
       const row = order.payments.find((x) => x.id === editingId);
       if (row === undefined) return;
-      // `at` is left alone: it is when the money MOVED.
+      // The day is what staff picked; on the same day the recorded time stays.
+      row.at = paymentInstant(day, row.at);
       row.method = method;
       row.amount = amount;
       row.appliedTo = appliedTo;
@@ -4000,7 +4519,7 @@ export function InboundDetailPage() {
             },
           ),
     );
-    offerToClose();
+    offerAfterPayment();
   };
 
   /**
@@ -4014,8 +4533,15 @@ export function InboundDetailPage() {
    * the render before this payment.
    */
   const offerToClose = () => {
-    const after = getDb().pos.find((p) => p.id === po.id);
-    if (!after || poClosed(after) || !poTotals(after).fullyPaid) return;
+    const d = getDb();
+    const after = d.pos.find((p) => p.id === po.id);
+    if (!after || poClosed(after)) return;
+    // Only once it is paid AND every unit is accepted (2026-11-04). The slots
+    // are read from the store, not this render: it may be gone by now.
+    const waiting = receivingSummary(
+      receivingRows(after, d.units, countedIn(d)),
+    ).waiting;
+    if (!readyToClose(after, d.units, waiting)) return;
     modal.confirm({
       title: t("inbound.paidInFullTitle", "This invoice is paid in full"),
       content: t(
@@ -4032,9 +4558,178 @@ export function InboundDetailPage() {
     });
   };
 
+  /**
+   * After a payment (2026-11-04, owner: *"when we pay in full, suggest to mark
+   * all as arrived, instead of closing the invoice"*). A paid invoice whose
+   * units have not arrived is asked about arrival; one that has, and whose
+   * units are all accepted, is offered closing.
+   */
+  const offerAfterPayment = () => {
+    const d = getDb();
+    const after = d.pos.find((p) => p.id === po.id);
+    if (!after || poClosed(after) || !poTotals(after).fullyPaid) return;
+    const n = notArrivedCount(after);
+    if (n > 0) {
+      modal.confirm({
+        title: t(
+          "inbound.markAllArrivedTitle",
+          "Mark all {{n}} units as arrived?",
+          { n },
+        ),
+        okText: t("inbound.markArrived", "Mark arrived"),
+        cancelText: t("inbound.notYet", "Not yet"),
+        onOk: () =>
+          mutate((dd) => {
+            dd.pos.find((p) => p.id === po.id)!.status = "RECEIVED";
+          }),
+      });
+      return;
+    }
+    offerToClose();
+  };
+
   const photosRowData = photosRow
     ? rows.find((r) => r.key === photosRow)
     : undefined;
+
+  /** The dialogs a unit's row opens — the page's, and an embedded popup's. */
+  const rowDialogs = (
+    <>
+      {/*
+       * A row's photos. Before the serial they are held against the row and
+       * written onto the unit with it (`applyQcDraft`); a photo taken after
+       * the unit has left QC is not evidence of what arrived, so they are
+       * added only while it is open.
+       */}
+      <Modal
+        open={photosRowData !== undefined}
+        title={
+          photosRowData
+            ? t("inbound.photosTitle", "Photos · {{what}}", {
+                what: `#${numberOf(photosRowData)} · ${skuLabel(actualSkuOf(photosRowData))}`,
+              })
+            : ""
+        }
+        onCancel={() => setPhotosRow(null)}
+        footer={
+          <Button onClick={() => setPhotosRow(null)}>
+            {t("common.close", "Close")}
+          </Button>
+        }
+        destroyOnHidden
+      >
+        {photosRowData &&
+          (photosRowData.unit ? (
+            <UnitPhotos
+              serial={photosRowData.unit.serial}
+              editable={rowOpen(photosRowData)}
+              size={72}
+              max={12}
+            />
+          ) : (
+            <Flex vertical gap={12}>
+              {/* Held on this device until the serial is filed, and the
+                  device refused: say so before a refresh does (client report
+                  2026-10-21). */}
+              {!qcDraftsKept &&
+                (qcDrafts[photosRowData.key]?.photos ?? []).length > 0 && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    title={t(
+                      "inbound.photosNotKept",
+                      "This device has no room to keep these photos. Fill in the serial to save them — a refresh before that loses them.",
+                    )}
+                  />
+                )}
+              <UnitPhotos
+                issueKey={`draft:${photosRowData.key}`}
+                draft={{
+                  photos: qcDrafts[photosRowData.key]?.photos ?? [],
+                  onAdd: (urls) =>
+                    setQcDrafts((m) => {
+                      const key = photosRowData.key;
+                      const held = m[key]?.photos ?? [];
+                      return {
+                        ...m,
+                        [key]: {
+                          ...m[key],
+                          photos: [
+                            ...held,
+                            ...urls.map((url) => ({ id: nextId("dph"), url })),
+                          ],
+                        },
+                      };
+                    }),
+                  onRemove: (id) =>
+                    setQcDrafts((m) => {
+                      const key = photosRowData.key;
+                      return {
+                        ...m,
+                        [key]: {
+                          ...m[key],
+                          photos: (m[key]?.photos ?? []).filter(
+                            (p) => p.id !== id,
+                          ),
+                        },
+                      };
+                    }),
+                }}
+                editable={rowOpen(photosRowData)}
+                size={72}
+                max={12}
+              />
+            </Flex>
+          ))}
+      </Modal>
+
+      {/* Sending a unit for a repair: the one dialog every door opens. */}
+      <SendToServiceModal
+        serial={sendingToService}
+        raisedBy="QC"
+        poId={po.id}
+        refCode={po.code}
+        onClose={() => setSendingToService(null)}
+      />
+
+      {/* Back to the supplier, with its money: the one dialog every door opens. */}
+      <SupplierReturnModal
+        serial={returningSerial}
+        defaultReason={
+          returningSerial !== null &&
+          db.units.find((u) => u.serial === returningSerial)?.status === "QC"
+            ? QC_REJECT_REASON
+            : undefined
+        }
+        onClose={() => setReturningSerial(null)}
+      />
+    </>
+  );
+
+  // Opened on one unit from elsewhere: its popup, and the dialogs its row
+  // opens, and nothing of the page. A unit no line accounts for has no popup
+  // to open on, so it says where it is instead.
+  if (embedded) {
+    return (
+      <>
+        {detailsModal || (
+          <Modal
+            open
+            onCancel={embedded.onClose}
+            title={po.code}
+            okText={t("inbound.openInvoice", "Open the invoice")}
+            onOk={() => navigate(`/inbound/${po.id}`)}
+          >
+            {t(
+              "inbound.unitNotOnALine",
+              "This unit is on no line of the invoice. Open the invoice to grade it.",
+            )}
+          </Modal>
+        )}
+        {rowDialogs}
+      </>
+    );
+  }
 
   return (
     <PageContainer
@@ -4058,7 +4753,17 @@ export function InboundDetailPage() {
       }
       actions={
         closed
-          ? undefined
+          ? [
+              {
+                key: "edit",
+                label: editing
+                  ? t("inbound.saveInvoice", "Save invoice")
+                  : t("inbound.editInvoice", "Edit invoice"),
+                icon: editing ? <CheckOutlined /> : <EditOutlined />,
+                type: "primary",
+                onClick: () => setEditing((v) => !v),
+              },
+            ]
           : [
               /*
                * Edit invoice, beside Close invoice (owner ask 2026-09-24).
@@ -4098,13 +4803,18 @@ export function InboundDetailPage() {
            * closed order that took three steps to reopen would be an order
            * staff work around by raising a second one.
            */
-          <Alert
-            type="info"
-            showIcon
-            title={t("inbound.closedTitle", "This invoice is closed")}
-            description={t(
+          /*
+           * 2026-12-09 (owner: "so many AI slop design"): a slim neutral line
+           * — when, and that it is read-only — with the longer explanation in
+           * a focusable info tip, rather than the info alert's sage block.
+           */
+          <QuietNotice
+            testId="inbound-closed"
+            label={t("inbound.closedTitle", "This invoice is closed")}
+            icon={<LockOutlined />}
+            info={t(
               "inbound.closedBody",
-              "Closed {{when}}. Nothing on the order can be changed — reopen it to record a payment, edit a line or grade a unit.",
+              "Closed {{when}}. Its money and lines are read-only — reopen it to record a payment or edit a line. QC still works behind Edit invoice.",
               { when: fmtDate(po.closedAt!) },
             )}
             action={
@@ -4116,7 +4826,11 @@ export function InboundDetailPage() {
                 {t("inbound.reopenInvoice", "Reopen")}
               </Button>
             }
-          />
+          >
+            {t("inbound.closedShort", "Closed {{when}} · read-only", {
+              when: fmtDate(po.closedAt!),
+            })}
+          </QuietNotice>
         )}
         {/*
          * No banner while the page is merely read-only (owner ask
@@ -4130,188 +4844,50 @@ export function InboundDetailPage() {
          * pinned with the code and the two buttons rather than left here to
          * scroll away.
          */}
-        {header}
-        {unitsCard}
-        {money}
+        {finance && (
+          <Flex align="center" gap={SPACE.md} wrap>
+            <Segmented<"invoice" | "pnl">
+              value={face}
+              onChange={setFace}
+              aria-label={t("inboundPnl.switch", "Invoice or profit & loss")}
+              options={[
+                {
+                  value: "invoice",
+                  label: t("invoicePnl.viewFaktur", "Invoice"),
+                },
+                {
+                  value: "pnl",
+                  label: t("invoicePnl.viewPnl", "Profit & loss"),
+                },
+              ]}
+            />
+            {/* The P&L has no invoice header above it, so who and when go
+                here, quietly (2026-12-09) — not as a caption in the view. */}
+            {face === "pnl" && (
+              <Typography.Text type="secondary" data-testid="inbound-pnl-meta">
+                {[supplier?.name, po.date ? fmtDate(po.date) : ""]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Typography.Text>
+            )}
+          </Flex>
+        )}
+        {finance && face === "pnl" ? (
+          <Card>
+            <InboundProfitLossView db={storeDb} poId={po.id} saleLinks />
+          </Card>
+        ) : (
+          <>
+            {header}
+            {unitsCard}
+            {money}
+          </>
+        )}
       </Flex>
 
       {detailsModal}
 
-      {/*
-       * A row's photos. Before the serial they are held against the row and
-       * written onto the unit with it (`applyQcDraft`); a photo taken after
-       * the unit has left QC is not evidence of what arrived, so they are
-       * added only while it is open.
-       */}
-      <Modal
-        open={photosRowData !== undefined}
-        title={
-          photosRowData
-            ? t("inbound.photosTitle", "Photos · {{what}}", {
-                what: `#${numberOf(photosRowData)} · ${skuLabel(actualSkuOf(photosRowData))}`,
-              })
-            : ""
-        }
-        onCancel={() => setPhotosRow(null)}
-        footer={
-          <Button onClick={() => setPhotosRow(null)}>
-            {t("common.close", "Close")}
-          </Button>
-        }
-        destroyOnHidden
-      >
-        {photosRowData &&
-          (photosRowData.unit ? (
-            <UnitPhotos
-              serial={photosRowData.unit.serial}
-              editable={rowOpen(photosRowData)}
-              size={72}
-              max={12}
-            />
-          ) : (
-            <UnitPhotos
-              draft={{
-                photos: qcDrafts[photosRowData.key]?.photos ?? [],
-                onAdd: (urls) =>
-                  setQcDrafts((m) => {
-                    const key = photosRowData.key;
-                    const held = m[key]?.photos ?? [];
-                    return {
-                      ...m,
-                      [key]: {
-                        ...m[key],
-                        photos: [
-                          ...held,
-                          ...urls.map((url) => ({ id: nextId("dph"), url })),
-                        ],
-                      },
-                    };
-                  }),
-                onRemove: (id) =>
-                  setQcDrafts((m) => {
-                    const key = photosRowData.key;
-                    return {
-                      ...m,
-                      [key]: {
-                        ...m[key],
-                        photos: (m[key]?.photos ?? []).filter(
-                          (p) => p.id !== id,
-                        ),
-                      },
-                    };
-                  }),
-              }}
-              editable={rowOpen(photosRowData)}
-              size={72}
-              max={12}
-            />
-          ))}
-      </Modal>
-
-      {/*
-       * Sending a machine for a repair (owner revision 2026-09-09). A form
-       * rather than a `modal.confirm`, because whether the machine has to
-       * travel decides whether a courier's charge makes any sense to ask for.
-       */}
-      <Modal
-        open={sendingToService !== null}
-        centered
-        title={t("inbound.serviceTitle", "Send this unit to service?")}
-        okText={t("inbound.serviceOk", "Send to service")}
-        onCancel={() => {
-          setSendingToService(null);
-          serviceForm.resetFields();
-        }}
-        onOk={sendToService}
-        destroyOnHidden
-      >
-        <Form
-          form={serviceForm}
-          layout="vertical"
-          // Shipped by default: the bench is a different building, and a
-          // machine graded in warehouse 1 has to get there.
-          initialValues={{ ship: bench !== undefined }}
-        >
-          <Typography.Paragraph type="secondary">
-            {t(
-              "inbound.serviceBody",
-              "{{serial}} stops being sellable now. You can take this back from the row afterwards.",
-              { serial: sendingToService ?? "" },
-            )}
-          </Typography.Paragraph>
-          {bench && (
-            <Form.Item
-              name="ship"
-              valuePropName="checked"
-              label={t("inbound.serviceShip", "Send it to {{bench}}", {
-                bench: benchName,
-              })}
-              tooltip={t(
-                "inbound.serviceShipHint",
-                "Leave this off if the repairer collects it, or if the unit is not moving. Turning it on files the unit at the bench straight away.",
-              )}
-            >
-              <Switch />
-            </Form.Item>
-          )}
-          <Form.Item noStyle shouldUpdate={(a, b) => a.ship !== b.ship}>
-            {({ getFieldValue }) =>
-              bench && getFieldValue("ship") ? (
-                <Form.Item
-                  name="shippingFee"
-                  label={t(
-                    "inbound.serviceShippingFee",
-                    "Cost of getting it there",
-                  )}
-                  tooltip={t(
-                    "inbound.serviceShippingFeeHint",
-                    "The courier between the two warehouses. It joins what this unit has cost the shop.",
-                  )}
-                >
-                  <InputNumber
-                    min={0}
-                    precision={0}
-                    prefix={RP_SYMBOL}
-                    formatter={moneyFormatter}
-                    parser={moneyParser}
-                    style={{ width: "100%" }}
-                  />
-                </Form.Item>
-              ) : null
-            }
-          </Form.Item>
-          <Form.Item
-            name="serviceFee"
-            label={t("inbound.serviceFee", "Service fee")}
-            tooltip={t(
-              "inbound.serviceFeeHint2",
-              "Only if you already know it. Anything the repairer bills later is added at the bench, where it can also be corrected.",
-            )}
-          >
-            <InputNumber
-              min={0}
-              precision={0}
-              prefix={RP_SYMBOL}
-              formatter={moneyFormatter}
-              parser={moneyParser}
-              placeholder={t("inbound.serviceFeeHint", "If you know it")}
-              style={{ width: "100%" }}
-            />
-          </Form.Item>
-          <Form.Item
-            name="note"
-            label={t("inbound.serviceProblem", "What is wrong with it")}
-          >
-            <Input.TextArea
-              rows={2}
-              placeholder={t(
-                "inbound.serviceProblemHint",
-                "Optional — what the bench should look at",
-              )}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
+      {rowDialogs}
 
       <Modal
         open={paying !== null}
@@ -4350,7 +4926,11 @@ export function InboundDetailPage() {
               placeholder={t("inbound.pickMethod", "How the money moved")}
               aria-label={t("inbound.method", "Method")}
               options={db.paymentMethods
-                .filter((m) => (m.forPo && m.active) || m.code === payMethod)
+                .filter(
+                  (m) =>
+                    (m.forPo && m.active && isPickableMethod(m.code)) ||
+                    m.code === payMethod,
+                )
                 .map((m) => ({ value: m.code, label: m.label }))}
             />
             {payAmount !== undefined && payAmount > 0 && !payMethod && (
@@ -4371,6 +4951,21 @@ export function InboundDetailPage() {
               onChange={setPayTarget}
               aria-label={t("inbound.appliedTo", "Applied to")}
               options={payOptions}
+            />
+          </Flex>
+          <Flex vertical gap={4}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t("inbound.paymentDate", "Payment date")}
+            </Typography.Text>
+            <DatePicker
+              value={payDate}
+              onChange={(v) => v && setPayDate(v)}
+              allowClear={false}
+              format="DD MMM YYYY"
+              // Money cannot have moved tomorrow.
+              disabledDate={(d) => d.isAfter(dayjs(), "day")}
+              aria-label={t("inbound.paymentDate", "Payment date")}
+              getPopupContainer={(el) => el.parentElement ?? document.body}
             />
           </Flex>
           <Flex vertical gap={4}>
@@ -4427,6 +5022,34 @@ export function InboundDetailPage() {
         po={po}
         editing={expense}
         onClose={() => setExpense(null)}
+      />
+
+      <InvoiceMoneyRequestModal
+        open={askingMoney}
+        po={po}
+        lines={lines}
+        skus={db.skus}
+        feeName={feeName}
+        payments={po.payments.filter(
+          (p) =>
+            p.fromDepositId === undefined &&
+            p.returnId === undefined &&
+            p.method !== "RETUR_SUPPLIER",
+        )}
+        onClose={() => setAskingMoney(false)}
+        onSend={(edits, note) =>
+          sendChangeRequest(
+            {
+              kind: "EDIT",
+              target: { purchaseOrderId: po.id },
+              label: po.invoice ? `${po.code} · ${po.invoice}` : po.code,
+              note,
+              summarise: (c) =>
+                invoiceChangeSummary(t, c.before, c.after, po.id),
+            },
+            moneyEditsOf(edits),
+          )
+        }
       />
 
       <PrintLabelsModal

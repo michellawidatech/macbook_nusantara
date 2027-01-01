@@ -28,6 +28,7 @@
  * balance rather than refusing the entry.
  */
 import { useEffect, useMemo, useState } from "react";
+import { receiveInto, canBuyBack } from "../../lib/buyBack.js";
 import { useNavigate } from "react-router-dom";
 import dayjs, { type Dayjs } from "dayjs";
 import {
@@ -57,6 +58,7 @@ import { MoneyInput } from "../../components/MoneyInput";
 import { CommitMoneyInput } from "../../components/CommitMoneyInput";
 import { RP_SYMBOL } from "../../components/money";
 import { fmtRp, fmtNone } from "../../lib/format.js";
+import { startingPrice } from "../../lib/unitPrice.js";
 import { BatteryFields } from "../../components/BatteryFields";
 import { UnitDetailsModal } from "../../components/UnitDetailsModal";
 import { PurchaseLinesTable } from "./PurchaseLinesTable.js";
@@ -94,13 +96,15 @@ import {
 import { FORM_CENTRE } from "../../theme/tokens";
 import { usePersistentState } from "../../hooks/usePersistentState";
 import {
-  INBOUND_DRAFT_KEY,
+  inboundDraftKey,
   inboundDraftHasContent,
   parseInboundDraft,
   type InboundDraft,
 } from "../../lib/inboundDraft.js";
 import { useTranslation } from "react-i18next";
 import type { MockDb, Po, PoItem } from "../../mock/seed.js";
+import { isPickableMethod } from "../../lib/accounts.js";
+import { warehouseLabel, warehouseLabelOf } from "../../lib/warehouses.js";
 
 /**
  * What the popup behind a line has been told about one of its units (owner
@@ -173,7 +177,7 @@ export function InboundFormPage() {
   const { t } = useTranslation();
   const db = useDb();
   const navigate = useNavigate();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   /**
    * The wizard, mirrored to this device on every keystroke (owner ask
    * 2026-09-15).
@@ -186,7 +190,7 @@ export function InboundFormPage() {
    * things.
    */
   const [stored, setStored, clearStored] =
-    usePersistentState<InboundDraft | null>(INBOUND_DRAFT_KEY, null, (raw) =>
+    usePersistentState<InboundDraft | null>(inboundDraftKey(), null, (raw) =>
       raw === null ? null : parseInboundDraft(raw),
     );
   // Read at mount and never again: `stored` changes on every keystroke once
@@ -337,7 +341,10 @@ export function InboundFormPage() {
     set(v ?? undefined);
 
   const poMethods = useMemo(
-    () => db.paymentMethods.filter((m) => m.forPo && m.active),
+    () =>
+      db.paymentMethods.filter(
+        (m) => m.forPo && m.active && isPickableMethod(m.code),
+      ),
     [db.paymentMethods],
   );
   /** What a line is worth, net of the discount knocked off that line. */
@@ -473,13 +480,18 @@ export function InboundFormPage() {
         const serial = serialOf(u).trim();
         const line = mine[i];
         if (serial === "" || line === undefined) return;
-        if (d.units.some((x) => x.serial === serial)) return;
+        // A unit the shop still holds is not received twice; a SOLD one is
+        // bought back as the same unit (owner 2026-11-17, `lib/buyBack.ts`).
+        const known = d.units.find((x) => x.serial === serial);
+        if (known !== undefined && !canBuyBack(known)) return;
         any = true;
         const battery = batteryPatch(
           u.battery,
           defaultBatteryModeOfSku(d, l.skuId!),
         );
-        d.units.push({
+        const start =
+          u.price ?? startingPrice(d.skus.find((x) => x.id === l.skuId)?.price);
+        receiveInto(d, {
           serial,
           skuId: l.skuId!,
           status: "QC",
@@ -494,7 +506,9 @@ export function InboundFormPage() {
                     .filter(Boolean),
                 ),
           poId: order.id,
-          price: u.price ?? d.skus.find((x) => x.id === l.skuId)?.price ?? 0,
+          // What the bench typed, or what the variant asks — never a Rp 0
+          // nobody typed (`startingPrice`).
+          ...(start === undefined ? {} : { price: start }),
           ...(u.grade === undefined ? {} : { grade: u.grade }),
           ...battery,
         });
@@ -523,6 +537,32 @@ export function InboundFormPage() {
    * in exactly one field and having two functions is how they come to differ
    * in two.
    */
+  /**
+   * A discount that wipes out the goods is asked about first (2026-11-25):
+   * the shop typed a Rp 53.290.000 payment into the Discount box and placed
+   * an invoice worth nothing. A real 100% discount is rare enough to confirm.
+   */
+  const confirmAndSave = () => {
+    if (subtotal > 0 && discountRp >= subtotal) {
+      modal.confirm({
+        title: t(
+          "inboundForm.wholeDiscountTitle",
+          "The discount takes the whole invoice off",
+        ),
+        content: t(
+          "inboundForm.wholeDiscountBody",
+          "A discount of {{amount}} makes the products worth nothing. If this was meant to be a payment, go back and enter it under Total paid now instead.",
+          { amount: fmtRp(discountRp) },
+        ),
+        okText: t("inboundForm.wholeDiscountOk", "Save with this discount"),
+        cancelText: t("inboundForm.wholeDiscountCancel", "Go back"),
+        onOk: () => save("ORDERED"),
+      });
+      return;
+    }
+    save("ORDERED");
+  };
+
   const save = (status: "DRAFT" | "ORDERED" = "ORDERED") => {
     const err = step1Error();
     if (err) {
@@ -756,7 +796,7 @@ export function InboundFormPage() {
               style={{ width: "100%" }}
               options={db.warehouses.map((w) => ({
                 value: w.id,
-                label: w.name,
+                label: warehouseLabel(w),
               }))}
             />
           </Form.Item>
@@ -1106,8 +1146,12 @@ export function InboundFormPage() {
           <CommitMoneyInput
             id={`inbound-form-sell-${u.key}`}
             label={t("inbound.sellPrice", "Sell price")}
-            value={u.price ?? asking}
-            {...(asking === null ? {} : { placeholder: fmtRp(asking) })}
+            // The unit's own price; the variant's is the hint behind it, so
+            // an emptied box stays empty (owner report 2026-10-08).
+            value={u.price ?? null}
+            {...(startingPrice(asking) === undefined
+              ? {}
+              : { placeholder: fmtRp(asking) })}
             onChange={(v) =>
               editUnit(openLine.key, u.key, { price: v ?? undefined })
             }
@@ -1151,6 +1195,12 @@ export function InboundFormPage() {
           // the moment it is typed (owner ask 2026-09-24).
           sellPriceOf={(view) =>
             db.skus.find((s) => s.id === view.skuId)?.price ?? 0
+          }
+          // Nothing is a unit until Save: the popup's prices are the drafts.
+          unitPricesOf={(view) =>
+            (lines.find((x) => x.key === view.key)?.units ?? []).map(
+              (u) => u.price,
+            )
           }
           onSetSellPrice={(view, v) => {
             if (view.skuId === "") return;
@@ -1255,7 +1305,7 @@ export function InboundFormPage() {
             {
               key: "w",
               label: t("inboundForm.arrivingAt", "Arriving at"),
-              children: db.warehouses.find((w) => w.id === warehouseId)?.name,
+              children: warehouseLabelOf(db.warehouses, warehouseId),
             },
             {
               key: "p",
@@ -1320,6 +1370,7 @@ export function InboundFormPage() {
                 {discountMode === "RP" ? (
                   <MoneyInput
                     style={{ flex: 1, minWidth: 160 }}
+                    aria-label={t("inboundForm.discount", "Discount")}
                     value={discount}
                     onChange={money(setDiscount)}
                   />
@@ -1479,7 +1530,7 @@ export function InboundFormPage() {
           </Button>
         )}
         {step === STEPS.length - 1 && (
-          <Button type="primary" onClick={() => save("ORDERED")}>
+          <Button type="primary" onClick={confirmAndSave}>
             {t("inboundForm.saveOrder", "Save order")}
           </Button>
         )}

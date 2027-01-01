@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "dev": "tsx watch src/main.ts",
-    "start": "tsx src/main.ts"
+    "start": "tsx src/main.ts",
+    "review": "tsx src/cli/chat-review.ts"
   },
   "devDependencies": {
     "typescript": "catalog:",
@@ -20,6 +21,8 @@
   "dependencies": {
     "@nusantara/agent": "workspace:^",
     "@nusantara/db": "workspace:^",
+    "@nusantara/domain": "workspace:*",
+    "@nusantara/instagram": "workspace:*",
     "@nusantara/logging": "workspace:^",
     "@nusantara/whatsapp": "workspace:^",
     "zod": "^4.4.3"
