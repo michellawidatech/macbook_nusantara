@@ -23,7 +23,11 @@
  *
  * The live bot comes first: a chat with a customer line waiting or a thread
  * under lease is skipped and read on a later tick; the rest of the night goes
- * on. A 429 or an overload pauses the run for ten minutes (the reporter's
+ * on. When only such chats are left, the report is written without them once
+ * the run is `REVIEW_LIVE_GRACE_MS` old (at once when asked for by hand), and
+ * they wait for the next night — their cursor never moves. A run the window
+ * closed on (paused past 05:00, say) is reported and finished on the next
+ * tick, whatever the hour. A 429 or an overload pauses the run for ten minutes (the reporter's
  * too); a token that cannot use the model fails it, and no other model is
  * tried behind anybody's back.
  *
@@ -85,6 +89,10 @@ export const REVIEW_PAUSE_MS = 10 * 60_000;
 export const REVIEW_MAX_LINES = 200;
 /** One review call's limit — a long chat thinks for a while. */
 export const REVIEW_CALL_TIMEOUT_MS = 120_000;
+/** Only live chats left this long after the run started: report without them. */
+export const REVIEW_LIVE_GRACE_MS = 30 * 60_000;
+/** An unreadable report is asked for this many times in all, a tick apart. */
+export const REPORT_ATTEMPTS = 3;
 /** The report's room: thinking plus every item and proposal. */
 export const REPORT_MAX_TOKENS = 16_000;
 /** At most this many findings go to the reporter, the worst first. */
@@ -151,6 +159,8 @@ export function inReviewWindow(d: Date): boolean {
 
 /** Until when a run waits after a 429 or an overload (this process only). */
 const pausedUntil = new Map<string, number>();
+/** Unreadable reporter answers so far, per run (this process only). */
+const reportMisses = new Map<string, number>();
 
 /** The guarded client, built once per credential. */
 const clients = new WeakMap<AnthropicEnv, AgentClient | null>();
@@ -214,6 +224,7 @@ async function finish(
     data: { status, finishedAt: at, reason },
   });
   pausedUntil.delete(runId);
+  reportMisses.delete(runId);
 }
 
 interface Answer {
@@ -413,6 +424,30 @@ async function pricesOf(
 
 const isFault = (f: ReviewFlagDraft) => f.severity !== "GOOD";
 
+/*
+ * Words that name a unit or a spec: a line or model (Air, Pro, mini, iMac…),
+ * a chip (M1–M4, i3–i9), a screen size, RAM/SSD (8/256, 16GB, 1TB), the
+ * battery, or a percentage. A quote with any of them is about more than a
+ * price, and the code check leaves it to the checker.
+ */
+const UNIT_OR_SPEC = new RegExp(
+  [
+    String.raw`\b(?:macbook|air|pro|max|mini|imac|ipad|studio|ultra)\b`,
+    String.raw`\bm[1-4]\b`,
+    String.raw`\bi[3579]\b`,
+    String.raw`\b\d{2}(?:[.,]\d)?\s*(?:"|''|inch|inci)`,
+    String.raw`\b\d{1,3}\s*\/\s*\d{3,4}\b`,
+    String.raw`\b\d+\s*(?:gb|tb)\b`,
+    String.raw`\bbat(?:erai|rai|re|tery)\b`,
+    String.raw`%`,
+  ].join("|"),
+  "i",
+);
+
+export function namesUnitOrSpec(quote: string): boolean {
+  return UNIT_OR_SPEC.test(quote);
+}
+
 type Check = { verdict: CheckVerdictCode; reason: string };
 
 const SEVERITY_RANK: Record<string, number> = { BAD: 0, IMPROVE: 1, GOOD: 2 };
@@ -571,19 +606,166 @@ async function writeReport(
   return { kind: "written" };
 }
 
+const idle = (status: ReviewPassStatus, runId?: string): ReviewPassResult => ({
+  status,
+  reviewed: 0,
+  flags: 0,
+  ...(runId ? { runId } : {}),
+});
+
+function pauseRun(logger: Logger, runId: string, at: Date, reason: string) {
+  pausedUntil.set(runId, at.getTime() + REVIEW_PAUSE_MS);
+  logger.warn(
+    { evt: "worker.review.paused", ctx: { runId, reason } },
+    "the chatbot review pauses for ten minutes",
+  );
+}
+
+/**
+ * When a RUNNING run is past saving: 05:00 WIB after the night it started
+ * in, or — a "Run now" started in the day — the 19:00 after it.
+ */
+export function runDeadline(startedAt: Date): Date {
+  const night = nightStart(startedAt).getTime();
+  return new Date(
+    inReviewWindow(startedAt)
+      ? night + (24 - REVIEW_WINDOW.startHour + REVIEW_WINDOW.endHour) * HOUR
+      : night + 24 * HOUR,
+  );
+}
+
+/**
+ * The end of a run: its report, when it read any chat and has none yet,
+ * then DONE. A retryable reporter error pauses it; an unreadable answer is
+ * asked again on the next ticks, `REPORT_ATTEMPTS` in all.
+ */
+async function closeRun(
+  deps: ReviewDeps,
+  client: AgentClient,
+  run: { id: string; model: string; chats: number; flags: number },
+  reasons: string[],
+): Promise<ReviewPassResult> {
+  const { db, logger } = deps;
+  const now = deps.now ?? (() => new Date());
+  const runId = run.id;
+  if (
+    run.chats > 0 &&
+    !(await db.chatReviewReport.findUnique({
+      where: { runId },
+      select: { id: true },
+    }))
+  ) {
+    const outcome = await writeReport(db, client, runId, run.model, now);
+    if (outcome.kind === "error") {
+      const v = verdictOf(outcome.err, false, run.model);
+      if (v.kind === "pause") {
+        pauseRun(logger, runId, now(), modelErrorReason(outcome.err));
+        return idle("paused", runId);
+      }
+      const status = v.kind === "fail" ? "FAILED" : "STOPPED";
+      await finish(
+        db,
+        runId,
+        status,
+        now(),
+        `${v.reason} The night's report was not written.`,
+      );
+      logger.warn(
+        {
+          evt:
+            status === "FAILED"
+              ? "worker.review.failed"
+              : "worker.review.stopped",
+          ctx: { runId, reason: modelErrorReason(outcome.err), report: true },
+        },
+        v.reason,
+      );
+      return idle(status === "FAILED" ? "failed" : "stopped", runId);
+    }
+    if (outcome.kind === "unreadable") {
+      const misses = (reportMisses.get(runId) ?? 0) + 1;
+      logger.warn(
+        {
+          evt: "worker.review.report_unreadable",
+          ctx: { runId, attempt: misses, of: REPORT_ATTEMPTS },
+        },
+        misses < REPORT_ATTEMPTS
+          ? "the reporter's answer could not be read — asking again next tick"
+          : "the reporter's answer could not be read — the night ends without a report",
+      );
+      if (misses < REPORT_ATTEMPTS) {
+        reportMisses.set(runId, misses);
+        return idle("working", runId);
+      }
+      reasons.push(
+        "The reporter's answer could not be read; no report was written.",
+      );
+    }
+  }
+  await finish(
+    db,
+    runId,
+    "DONE",
+    now(),
+    reasons.length ? reasons.join(" ") : null,
+  );
+  logger.info(
+    {
+      evt: "worker.review.done",
+      ctx: { runId, chats: run.chats, flags: run.flags },
+    },
+    "the chatbot review finished",
+  );
+  return idle("done", runId);
+}
+
 export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
   const { db, logger } = deps;
   const now = deps.now ?? (() => new Date());
   const at = now();
-  const idle = (
-    status: ReviewPassStatus,
-    runId?: string,
-  ): ReviewPassResult => ({
-    status,
-    reviewed: 0,
-    flags: 0,
-    ...(runId ? { runId } : {}),
-  });
+  const client =
+    deps.client === undefined ? clientFor(deps.anthropic) : deps.client;
+
+  // A run the window closed on — paused past 05:00, or waiting on a chat
+  // that never freed — still gets its report, at whatever hour: nothing
+  // else ever finds it again (the next night opens its own run, and its
+  // chats are behind the cursor).
+  const stale = (
+    await db.chatReviewRun.findMany({
+      where: { status: "RUNNING" },
+      orderBy: { startedAt: "asc" },
+      select: {
+        id: true,
+        model: true,
+        chats: true,
+        flags: true,
+        startedAt: true,
+      },
+    })
+  ).find((r) => at >= runDeadline(r.startedAt));
+  if (stale) {
+    const until = pausedUntil.get(stale.id);
+    if (until !== undefined && at.getTime() < until)
+      return idle("paused", stale.id);
+    pausedUntil.delete(stale.id);
+    if (!client) {
+      await finish(
+        db,
+        stale.id,
+        "FAILED",
+        at,
+        "The worker has no Anthropic credential.",
+      );
+      return idle("failed", stale.id);
+    }
+    logger.info(
+      { evt: "worker.review.stale", ctx: { runId: stale.id } },
+      "a review the window closed on is being finished",
+    );
+    return closeRun(deps, client, stale, [
+      "The review window closed before it finished.",
+    ]);
+  }
 
   if (!deps.ignoreWindow && !inReviewWindow(at)) return idle("outside");
 
@@ -600,8 +782,6 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
     if (!deps.ignoreWindow) return idle("ended", run.id);
     run = null;
   }
-  const client =
-    deps.client === undefined ? clientFor(deps.anthropic) : deps.client;
   // A run keeps the model it started with; a new one takes the choice made
   // on /audit (reviewModel.ts), Sonnet 5.5 when nobody chose.
   const model = run ? run.model : await loadReviewModel(db);
@@ -640,13 +820,7 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
   const until = pausedUntil.get(runId);
   if (until !== undefined && at.getTime() < until) return idle("paused", runId);
   pausedUntil.delete(runId);
-  const pause = (reason: string) => {
-    pausedUntil.set(runId, now().getTime() + REVIEW_PAUSE_MS);
-    logger.warn(
-      { evt: "worker.review.paused", ctx: { runId, reason } },
-      "the chatbot review pauses for ten minutes",
-    );
-  };
+  const pause = (reason: string) => pauseRun(logger, runId, now(), reason);
 
   const cap = deps.nightlyCap ?? REVIEW_NIGHTLY_CAP;
   const backfill = new Date(
@@ -658,71 +832,23 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
     : await candidates(db, backfill, at);
 
   if (todo.length === 0) {
-    // Only live chats left: they come back on a later tick.
-    if (live > 0) return idle("busy", runId);
+    // Only live chats left: they wait, but not for ever. After the grace (at
+    // once for "Run now" and the CLI) the report is written without them;
+    // nothing is written for them, so their cursor stays where it was and
+    // the next night reads them.
+    if (
+      live > 0 &&
+      !deps.ignoreWindow &&
+      at.getTime() - run.startedAt.getTime() < REVIEW_LIVE_GRACE_MS
+    )
+      return idle("busy", runId);
     const reasons: string[] = [];
     if (capped) reasons.push(`Reached the nightly limit of ${cap} chats.`);
-    // A night that read nothing writes no report; one that did writes it
-    // before it finishes.
-    if (
-      run.chats > 0 &&
-      !(await db.chatReviewReport.findUnique({
-        where: { runId },
-        select: { id: true },
-      }))
-    ) {
-      const outcome = await writeReport(db, client, runId, model, now);
-      if (outcome.kind === "error") {
-        const v = verdictOf(outcome.err, false, model);
-        if (v.kind === "pause") {
-          pause(modelErrorReason(outcome.err));
-          return idle("paused", runId);
-        }
-        const status = v.kind === "fail" ? "FAILED" : "STOPPED";
-        await finish(
-          db,
-          runId,
-          status,
-          now(),
-          `${v.reason} The night's report was not written.`,
-        );
-        logger.warn(
-          {
-            evt:
-              status === "FAILED"
-                ? "worker.review.failed"
-                : "worker.review.stopped",
-            ctx: { runId, reason: modelErrorReason(outcome.err), report: true },
-          },
-          v.reason,
-        );
-        return idle(status === "FAILED" ? "failed" : "stopped", runId);
-      }
-      if (outcome.kind === "unreadable") {
-        reasons.push(
-          "The reporter's answer could not be read; no report was written.",
-        );
-        logger.warn(
-          { evt: "worker.review.report_unreadable", ctx: { runId } },
-          "the reporter's answer could not be read — the night ends without a report",
-        );
-      }
-    }
-    await finish(
-      db,
-      runId,
-      "DONE",
-      now(),
-      reasons.length ? reasons.join(" ") : null,
-    );
-    logger.info(
-      {
-        evt: "worker.review.done",
-        ctx: { runId, chats: run.chats, flags: run.flags },
-      },
-      "the chatbot review finished",
-    );
-    return idle("done", runId);
+    if (live > 0)
+      reasons.push(
+        `${live} chat(s) a customer was still in wait for the next review.`,
+      );
+    return closeRun(deps, client, run, reasons);
   }
 
   const testers = new Set(await loadTesters(db).catch(() => [] as string[]));
@@ -731,6 +857,8 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
   let flagged = 0;
   let firstCall = run.chats === 0;
   let checkModel: string | null = null;
+  // A checker model the token refuses is not asked again this pass.
+  let checkRefused = false;
 
   for (const { from, cursor } of todo.slice(0, perTick)) {
     const lower = cursor && cursor > backfill ? cursor : backfill;
@@ -851,7 +979,11 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
     let checkPause: unknown = null;
     if (faults.length > 0) {
       // A price the bot's own lookup showed in that turn is not wrong,
-      // whatever the shelf says tonight.
+      // whatever the shelf says tonight — as long as the flagged words are
+      // only that price. Words naming a unit or a spec ("Air M1 12,9jt" to a
+      // customer who asked for an M2) may be wrong with the right price, so
+      // they go to the checker, which sees the lookup's units and their
+      // prices in `units` (every unit the window's bot replies named).
       const rowById = new Map(rows.map((r) => [r.id, r]));
       const priced = faults.flatMap((i) => {
         const row = rowById.get(flags[i]!.messageId);
@@ -868,12 +1000,13 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
           const price = prices.get(s);
           return price === undefined ? [] : [{ price: String(price) }];
         });
-        if (figureBackedByLookup(flags[p.i]!.quote, shown))
+        const quote = flags[p.i]!.quote;
+        if (!namesUnitOrSpec(quote) && figureBackedByLookup(quote, shown))
           checks.set(p.i, { verdict: "REJECTED", reason: CODE_CHECK_REASON });
       }
 
       const toCheck = faults.filter((i) => !checks.has(i));
-      if (toCheck.length > 0) {
+      if (toCheck.length > 0 && !checkRefused) {
         checkModel ??= await loadCheckModel(db);
         const ids = toCheck.map(String);
         const checkPrompt = buildCheckPrompt({
@@ -927,8 +1060,9 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
             },
             "the checker could not answer for one chat — its flags stay unchecked",
           );
-          if (verdictOf(err, false, checkModel).kind === "pause")
-            checkPause = err;
+          const v = verdictOf(err, false, checkModel);
+          if (v.kind === "pause") checkPause = err;
+          if (v.kind === "fail") checkRefused = true;
         }
       }
     }

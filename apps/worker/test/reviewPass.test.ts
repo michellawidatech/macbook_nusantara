@@ -7,7 +7,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PrismaClient, truncateAll } from "@nusantara/db";
 import { createLogger } from "@nusantara/logging";
 import type { AgentClient } from "@nusantara/agent";
-import { reviewPass, reviewTick } from "../src/reviewPass.js";
+import {
+  REVIEW_LIVE_GRACE_MS,
+  reviewPass,
+  reviewTick,
+} from "../src/reviewPass.js";
 
 const URL =
   process.env["TEST_DATABASE_URL"] ??
@@ -346,7 +350,7 @@ describe("the chatbot audit's nightly pass", () => {
     expect(calls).toHaveLength(1);
   });
 
-  it("skips a chat with a waiting line and reviews it on a later tick, without stopping the run", async () => {
+  it("skips a chat with a waiting line, reports without it after the grace, and reviews it the next night", async () => {
     await line(A, "halo", "Halo kak", 3);
     const waiting = await line(A, "kak?", null, 0.01, "bot", "BARU");
     await line(B, "garansi?", "Garansi 1 bulan kak", 2);
@@ -357,16 +361,26 @@ describe("the chatbot audit's nightly pass", () => {
     expect(fake.userOf(fake.of("review")[0]!)).toContain("garansi?");
     expect(fake.userOf(fake.of("review")[0]!)).not.toContain("halo");
 
-    // Only the live chat is left: the pass waits for it, the night goes on.
+    // Only the live chat is left: within the grace the run waits for it.
     const second = await run(fake.client, {
-      now: () => new Date(NIGHT.getTime() + 11 * 60_000),
+      now: () => new Date(NIGHT.getTime() + 29 * 60_000),
     });
     expect(second.status).toBe("busy");
     expect(fake.calls).toHaveLength(1);
-    expect((await owner.chatReviewRun.findFirstOrThrow()).status).toBe(
-      "RUNNING",
-    );
 
+    // Past it, the report is written without that chat and the night ends.
+    const third = await run(fake.client, {
+      now: () => new Date(NIGHT.getTime() + REVIEW_LIVE_GRACE_MS),
+    });
+    expect(third.status).toBe("done");
+    expect(fake.of("report")).toHaveLength(1);
+    expect(await owner.chatReviewReport.count()).toBe(1);
+    const night = await owner.chatReviewRun.findFirstOrThrow();
+    expect(night.status).toBe("DONE");
+    expect(night.reason).toMatch(/1 chat\(s\) a customer was still in/);
+    expect(await owner.chatReviewThread.count({ where: { from: A } })).toBe(0);
+
+    // The next night reads it — its cursor never moved past it.
     await owner.waMessage.update({
       where: { id: waiting.id },
       data: {
@@ -376,12 +390,78 @@ describe("the chatbot audit's nightly pass", () => {
         answeredAt: waiting.ts,
       },
     });
-    const third = await run(fake.client, {
-      now: () => new Date(NIGHT.getTime() + 12 * 60_000),
+    const nextNight = await run(fake.client, {
+      now: () => new Date(NIGHT.getTime() + 24 * 3_600_000),
     });
-    expect(third).toMatchObject({ status: "working", reviewed: 1 });
-    expect(fake.userOf(fake.of("review")[1]!)).toContain("halo");
-    expect(await owner.chatReviewThread.count()).toBe(2);
+    expect(nextNight).toMatchObject({ status: "working", reviewed: 1 });
+    const read = fake.userOf(fake.of("review")[1]!);
+    expect(read).toContain("halo");
+    expect(read).toContain("kak?");
+    expect(await owner.chatReviewThread.count({ where: { from: A } })).toBe(1);
+  });
+
+  it("writes the report at once with a live chat left when the review was asked for by hand", async () => {
+    await line(A, "halo", "Halo kak", 3);
+    await line(A, "kak?", null, 0.01, "bot", "BARU");
+    await line(B, "garansi?", "Garansi 1 bulan kak", 2);
+    const fake = byRole({ review: [answer([])], report: [emptyReport] });
+    const byHand = { ignoreWindow: true, now: () => NIGHT };
+    expect((await run(fake.client, byHand)).status).toBe("working");
+    expect((await run(fake.client, byHand)).status).toBe("done");
+    expect(await owner.chatReviewThread.count({ where: { from: A } })).toBe(0);
+    expect(await owner.chatReviewReport.count()).toBe(1);
+  });
+
+  it("reports and finishes last night's run the window closed on, at the next tick", async () => {
+    await line(A, "halo", "Halo kak", 3);
+    const fake = byRole({ review: [answer([])], report: [emptyReport] });
+    expect((await run(fake.client)).status).toBe("working");
+    expect((await owner.chatReviewRun.findFirstOrThrow()).status).toBe(
+      "RUNNING",
+    );
+    // 09:00 WIB the same morning: outside the window, and the run is past
+    // its 05:00.
+    const morning = new Date("2026-11-18T02:00:00.000Z");
+    const r = await run(fake.client, { now: () => morning });
+    expect(r.status).toBe("done");
+    expect(fake.of("report")).toHaveLength(1);
+    expect(await owner.chatReviewReport.count()).toBe(1);
+    const closed = await owner.chatReviewRun.findFirstOrThrow();
+    expect(closed).toMatchObject({ status: "DONE" });
+    expect(closed.finishedAt).toEqual(morning);
+    // Nothing more to do that day.
+    expect((await run(fake.client, { now: () => morning })).status).toBe(
+      "outside",
+    );
+  });
+
+  it("asks for an unreadable report on the next two ticks, then finishes without one", async () => {
+    await line(A, "halo", "Halo kak", 3);
+    const fake = byRole({ review: [answer([])], report: [json({ nope: 1 })] });
+    expect((await run(fake.client)).status).toBe("working");
+    expect((await run(fake.client)).status).toBe("working");
+    expect((await run(fake.client)).status).toBe("working");
+    expect((await owner.chatReviewRun.findFirstOrThrow()).status).toBe(
+      "RUNNING",
+    );
+    expect((await run(fake.client)).status).toBe("done");
+    expect(fake.of("report")).toHaveLength(3);
+    expect(await owner.chatReviewReport.count()).toBe(0);
+    const r = await owner.chatReviewRun.findFirstOrThrow();
+    expect(r.status).toBe("DONE");
+    expect(r.reason).toMatch(/reporter's answer could not be read/);
+  });
+
+  it("writes the report on a later try when the first answer could not be read", async () => {
+    await line(A, "halo", "Halo kak", 3);
+    const fake = byRole({
+      review: [answer([])],
+      report: [json({ nope: 1 }), emptyReport],
+    });
+    await run(fake.client);
+    expect((await run(fake.client)).status).toBe("working");
+    expect((await run(fake.client)).status).toBe("done");
+    expect(await owner.chatReviewReport.count()).toBe(1);
   });
 
   it("fails the night, with no other model, when the token is refused on the first call", async () => {
@@ -441,7 +521,10 @@ describe("the chatbot audit's nightly pass", () => {
         now: () => DAY,
         maxChats: 10,
       });
-    const { client, calls } = scripted(answer([]));
+    const { client, calls } = byRole({
+      review: [answer([])],
+      report: [emptyReport],
+    });
     // Nothing asked: the day is outside the window.
     expect((await tick(client)).status).toBe("outside");
     await owner.appSetting.create({
@@ -499,7 +582,7 @@ describe("the chatbot audit's nightly pass", () => {
             category: "WRONG_FACT",
             severity: "BAD",
             message: "m1",
-            quote: "Ada kak, 12,9jt",
+            quote: "12,9jt kak",
             suggestion: "The unit is sold; do not offer it.",
           },
         ]),
@@ -515,6 +598,77 @@ describe("the chatbot audit's nightly pass", () => {
     );
     expect(flag.checkedAt).not.toBeNull();
     expect((await owner.chatReviewThread.findFirstOrThrow()).flagCount).toBe(0);
+  });
+
+  it("sends a flagged quote naming a unit to the checker even when its price was the lookup's", async () => {
+    await seedUnit("C02XYZ12345", 12_900_000n);
+    await line(
+      A,
+      "air m2 ada?",
+      "Ada kak Air M1 12,9jt",
+      3,
+      "bot",
+      "DIJAWAB_AGEN",
+      {
+        units: ["C02XYZ12345"],
+      },
+    );
+    const fake = byRole({
+      review: [
+        answer([
+          {
+            category: "WRONG_FACT",
+            severity: "BAD",
+            message: "m1",
+            quote: "Ada kak Air M1 12,9jt",
+            suggestion: "The customer asked for an M2.",
+          },
+        ]),
+      ],
+      check: [
+        json({
+          verdicts: [
+            { flag: "f1", verdict: "CONFIRMED", reason: "Asked for M2." },
+          ],
+        }),
+      ],
+    });
+    const r = await run(fake.client);
+    expect(r).toMatchObject({ status: "working", flags: 1 });
+    expect(fake.of("check")).toHaveLength(1);
+    // The lookup's unit and its own price are the checker's evidence.
+    const evidence = fake.userOf(fake.of("check")[0]!);
+    expect(evidence).toContain("C02XYZ12345");
+    expect(evidence).toMatch(/12\.900\.000/);
+    expect(await owner.chatReviewFlag.findFirstOrThrow()).toMatchObject({
+      checkVerdict: "CONFIRMED",
+      checkReason: "Asked for M2.",
+    });
+  });
+
+  it("stops asking a checker model the token refuses, and leaves those flags unchecked", async () => {
+    await line(A, "mau cari macbook", "Air 2014, 2,3jt", 5);
+    await line(B, "mau cari macbook", "Air 2015, 2,9jt", 4);
+    const fake = byRole({
+      review: [
+        answer([
+          {
+            category: "MISSED_SALE",
+            severity: "BAD",
+            message: "m1",
+            quote: "Air",
+            suggestion: "Ask first.",
+          },
+        ]),
+      ],
+      check: [refuse(403)],
+    });
+    const r = await run(fake.client);
+    expect(r).toMatchObject({ status: "working", reviewed: 2, flags: 2 });
+    expect(fake.of("check")).toHaveLength(1);
+    const flags = await owner.chatReviewFlag.findMany();
+    expect(flags).toHaveLength(2);
+    for (const f of flags) expect(f.checkVerdict).toBeNull();
   });
 
   it("stores the checker's verdicts", async () => {
