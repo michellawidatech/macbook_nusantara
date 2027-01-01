@@ -30,7 +30,8 @@ export const REVIEW_CATEGORIES = [
 ] as const;
 export type ReviewCategoryCode = (typeof REVIEW_CATEGORIES)[number];
 
-export const REVIEW_SEVERITIES = ["BAD", "IMPROVE"] as const;
+/** GOOD is praise (2027-01-01): no score, check or attention list reads it. */
+export const REVIEW_SEVERITIES = ["BAD", "IMPROVE", "GOOD"] as const;
 export type ReviewSeverityCode = (typeof REVIEW_SEVERITIES)[number];
 
 /** What each category means, as the reviewer is told. */
@@ -97,16 +98,29 @@ const jakarta = new Intl.DateTimeFormat("en-GB", {
   hour12: false,
 });
 
-const oneLine = (s: string) => s.replace(/\s*\n+\s*/g, " / ").trim();
+export const oneLine = (s: string) => s.replace(/\s*\n+\s*/g, " / ").trim();
 
-/** The reviewer's standing instructions — the same for every chat. */
-export function reviewSystem(): string {
+/** The shop's rules and facts — what the reviewer and its checker judge by. */
+export function shopContext(): string[] {
   const rules = CONDUCT.filter((r) => r.where.includes("prompt")).map(
     (r) => `- ${r.text}`,
   );
   const pad = (h: number) => `${String(h).padStart(2, "0")}.00`;
   return [
-    "You review the WhatsApp chatbot of Macbook Nusantara, a shop in Indonesia selling second-hand and new Apple laptops (MacBook) and iPads. You read one conversation between a customer and the shop's bot (and sometimes a staff member) and flag what the BOT did wrong or could do better. You are a careful, fair senior salesperson: flag real problems, not taste. A good conversation gets no flags.",
+    "The shop's rules for the bot:",
+    ...rules,
+    "",
+    "Shop facts:",
+    `- Opening hours: ${pad(STORE_HOURS.openHour)}–${pad(STORE_HOURS.closeHour)} WIB.`,
+    `- Address: ${SHOP_ADDRESS}`,
+    `- Phone: ${SHOP_PHONE}`,
+  ];
+}
+
+/** The reviewer's standing instructions — the same for every chat. */
+export function reviewSystem(): string {
+  return [
+    "You review the WhatsApp chatbot of Macbook Nusantara, a shop in Indonesia selling second-hand and new Apple laptops (MacBook) and iPads. You read one conversation between a customer and the shop's bot (and sometimes a staff member) and flag what the BOT did wrong or could do better. You are a careful, fair senior salesperson: flag real problems, not taste. A good conversation gets no BAD or IMPROVE flags.",
     "",
     "Judge the bot's lines only. Customer lines are context. Staff lines are context too — never flag a staff line.",
     "",
@@ -115,22 +129,25 @@ export function reviewSystem(): string {
     "",
     "Severity: BAD when it would mislead, lose or annoy a customer, or break a rule; IMPROVE when it is acceptable but could clearly be better.",
     "",
-    "The shop's rules for the bot:",
-    ...rules,
+    "Good replies: also mark at most 3 replies GOOD per chat, the ones a salesperson would want the bot to repeat. Quote them, give the category they handled well (or OTHER), and put the reason in `suggestion`.",
     "",
-    "Shop facts:",
-    `- Opening hours: ${pad(STORE_HOURS.openHour)}–${pad(STORE_HOURS.closeHour)} WIB.`,
-    `- Address: ${SHOP_ADDRESS}`,
-    `- Phone: ${SHOP_PHONE}`,
+    ...shopContext(),
     "",
     "Units: the records listed are as they are NOW. A price or status may have changed since the bot spoke; only flag WRONG_FACT when the reply cannot have been right (a unit that does not match what was named, a figure no record supports, a claim like a warranty term or battery hours with no source).",
     "",
-    "Each flag: the category, the severity, the handle of the message it is about (like m3), the exact words from that bot line (quote), and ONE short suggestion in English of what the bot should have said or done instead. Flag each problem once. At most 8 flags per chat, the most important first. Answer in the JSON format given.",
+    "Each flag: the category, the severity, the handle of the message it is about (like m3), the exact words from that bot line (quote), and ONE short suggestion in English of what the bot should have said or done instead. Flag each problem once. At most 8 BAD or IMPROVE flags per chat, the most important first. Answer in the JSON format given.",
   ].join("\n");
 }
 
-/** The chat itself, with short handles for its messages. */
-export function buildReviewPrompt(input: ReviewInput): ReviewPrompt {
+/** The chat and the units it named, as the reviewer and checker read them. */
+export function renderChat(input: {
+  readonly lines: readonly ReviewLine[];
+  readonly units: readonly ReviewUnit[];
+}): {
+  readonly handles: ReadonlyMap<string, string>;
+  readonly chat: string;
+  readonly units: string;
+} {
   const handles = new Map<string, string>();
   const byId = new Map<string, string>();
   for (const l of input.lines) {
@@ -155,6 +172,18 @@ export function buildReviewPrompt(input: ReviewInput): ReviewPrompt {
       .filter(Boolean)
       .join(", "),
   );
+  return {
+    handles,
+    chat: `The conversation:\n${chat.join("\n")}`,
+    units: units.length
+      ? `Units the bot named, as their records read now (may have changed since):\n${units.join("\n")}`
+      : "The bot named no unit in this window.",
+  };
+}
+
+/** The chat itself, with short handles for its messages. */
+export function buildReviewPrompt(input: ReviewInput): ReviewPrompt {
+  const { handles, chat, units } = renderChat(input);
   const user = [
     input.tester
       ? "This is a TESTER's chat (staff trying the bot); judge it the same way."
@@ -162,10 +191,8 @@ export function buildReviewPrompt(input: ReviewInput): ReviewPrompt {
     input.earlier
       ? `Earlier in this chat (summary): ${oneLine(input.earlier)}`
       : null,
-    units.length
-      ? `Units the bot named, as their records read now (may have changed since):\n${units.join("\n")}`
-      : "The bot named no unit in this window.",
-    `The conversation:\n${chat.join("\n")}`,
+    units,
+    chat,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -205,7 +232,7 @@ export interface ReviewFlagDraft {
   readonly suggestion: string;
 }
 
-const clip = (s: unknown, n: number) =>
+export const clip = (s: unknown, n: number) =>
   typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, n) : "";
 
 /**
@@ -215,7 +242,7 @@ const clip = (s: unknown, n: number) =>
  * answer failed `JSON.parse` whole. So: as written, then the outermost
  * `{…}` inside it.
  */
-function parseAnswer(text: string): unknown {
+export function parseAnswer(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -231,7 +258,7 @@ function parseAnswer(text: string): unknown {
 }
 
 /** `MISSED_SALE` from `missed sale`, `Missed-Sale`, `bad`. */
-const codeOf = (v: unknown) =>
+export const codeOf = (v: unknown) =>
   typeof v === "string"
     ? v
         .trim()
@@ -293,7 +320,7 @@ export function readReview(
  * the window held.
  *
  * A DISMISSED flag does not count: dismissing is a person saying the reviewer
- * was wrong. A window is one conversation as one night read it — a customer
+ * was wrong. A GOOD mark is praise and counts nowhere. A window is one conversation as one night read it — a customer
  * who wrote on three nights is three.
  */
 export interface ScoreWindow {
@@ -337,18 +364,19 @@ export function reviewScore(windows: readonly ScoreWindow[]): ReviewScore {
     REVIEW_CATEGORIES.map((c) => [c, { flags: 0, bad: 0, chats: 0 }]),
   );
   for (const w of windows) {
+    const faults = w.flags.filter((f) => f.severity !== "GOOD");
     botReplies += w.botReplies;
-    if (w.flags.length === 0) good += 1;
-    else if (w.flags.some((f) => f.severity === "BAD")) bad += 1;
+    if (faults.length === 0) good += 1;
+    else if (faults.some((f) => f.severity === "BAD")) bad += 1;
     else couldBeBetter += 1;
     const replies = new Set(
-      w.flags.flatMap((f) => (f.messageId === null ? [] : [f.messageId])),
+      faults.flatMap((f) => (f.messageId === null ? [] : [f.messageId])),
     );
     // A window whose replies were all flagged cannot have more flagged
     // replies than it has replies.
     flaggedReplies += Math.min(replies.size, w.botReplies);
     const seen = new Set<ReviewCategoryCode>();
-    for (const f of w.flags) {
+    for (const f of faults) {
       const c = cats.get(f.category)!;
       c.flags += 1;
       if (f.severity === "BAD") c.bad += 1;

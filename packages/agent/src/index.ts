@@ -459,6 +459,29 @@ export {
   type ReviewUnit,
 } from "./review.js";
 export {
+  CHECK_SCHEMA,
+  CHECK_VERDICTS,
+  buildCheckPrompt,
+  figureBackedByLookup,
+  readCheck,
+  type CheckInput,
+  type CheckVerdictCode,
+} from "./reviewCheck.js";
+export {
+  PROPOSAL_KINDS,
+  REPORT_SCHEMA,
+  REVIEW_ITEM_KINDS,
+  buildReportPrompt,
+  readReport,
+  type ParsedReport,
+  type ProposalKindCode,
+  type ReportChat,
+  type ReportInput,
+  type ReportItemDraft,
+  type ReportPrompt,
+  type ReviewItemKindCode,
+} from "./reviewReport.js";
+export {
   REVIEW_MODELS,
   REVIEW_MODEL_SETTING_KEY,
   REVIEW_REQUEST_MAX_DAYS,

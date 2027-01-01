@@ -58,3 +58,23 @@ describe("the review score", () => {
     expect(reviewScore([])).toMatchObject({ chats: 0, good: 0, botReplies: 0 });
   });
 });
+
+describe("a GOOD mark in the score", () => {
+  it("counts nowhere: a window with only good marks is clean", () => {
+    const s = reviewScore([
+      {
+        flags: [{ category: "TONE", severity: "GOOD", messageId: "m1" }],
+        botReplies: 2,
+      },
+    ]);
+    expect(s).toMatchObject({
+      good: 1,
+      couldBeBetter: 0,
+      bad: 0,
+      flaggedReplies: 0,
+    });
+    expect(s.byCategory.every((c) => c.flags === 0 && c.chats === 0)).toBe(
+      true,
+    );
+  });
+});

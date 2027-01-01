@@ -1797,6 +1797,18 @@ function isBatteryFigure(text: string, start: number, end: number): boolean {
   );
 }
 
+/**
+ * The prices a reply states, as whole rupiah, read as `checkReply` reads them:
+ * a link's digits and a battery reading are not prices. For the nightly
+ * review's code check (reviewCheck.ts).
+ */
+export function priceFigures(reply: string): number[] {
+  const text = reply.replace(LINK_RE, " ");
+  return amountSpans(text)
+    .filter((a) => !isBatteryFigure(text, a.start, a.end))
+    .map((a) => Number(a.value));
+}
+
 export const covers = (fact: StockFact, tokens: readonly string[]) => {
   const own = new Set(modelTokens(fact.label));
   return tokens.every((t) => own.has(t));

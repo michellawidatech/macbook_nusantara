@@ -147,3 +147,24 @@ describe("reading the reviewer's answer", () => {
     expect(readReview('{"flags":[]}', prompt.handles)).toEqual([]);
   });
 });
+
+describe("good marks", () => {
+  it("are asked for, at most 3 a chat, and read like a flag", () => {
+    expect(prompt.system).toMatch(/at most 3 replies GOOD/);
+    const read = readReview(
+      JSON.stringify({
+        flags: [
+          {
+            category: "OTHER",
+            severity: "good",
+            message: "m1",
+            quote: "Air 2014",
+            suggestion: "Named the unit and its price.",
+          },
+        ],
+      }),
+      prompt.handles,
+    );
+    expect(read?.map((f) => f.severity)).toEqual(["GOOD"]);
+  });
+});
