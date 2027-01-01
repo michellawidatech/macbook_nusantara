@@ -57,6 +57,12 @@ const ITEMS = [
     answer: "Bisa lewat Shopee ya kak",
   }),
   item("rule", { proposalKind: "RULE", text: "Jangan tebak baterai" }),
+  item("kbMasked", {
+    proposalKind: "KB",
+    text: "Tambah nomor rekening",
+    question: "Rekening apa?",
+    answer: "Transfer ke BCA [number] ya kak",
+  }),
   item("pos", {
     proposalKind: "POS",
     text: "Harga Air M1 beda",
@@ -109,7 +115,9 @@ const FLAG = {
   dismissedAt: null,
 };
 
-function serve(opts: { report?: object; refuse?: string } = {}) {
+function serve(
+  opts: { report?: object; refuse?: string; failReport?: RegExp } = {},
+) {
   const posted: string[] = [];
   const asked: string[] = [];
   const report = structuredClone(opts.report ?? REPORT) as typeof REPORT;
@@ -140,7 +148,14 @@ function serve(opts: { report?: object; refuse?: string } = {}) {
         }[decide[2] as "apply" | "reject" | "done"];
         return reply({ item: found });
       }
-      if (url.startsWith("/api/audit/report")) return reply(report);
+      if (url.startsWith("/api/audit/report")) {
+        if (opts.failReport?.test(url))
+          return reply(
+            { error: { code: "KESALAHAN_SERVER", message: "Server sibuk" } },
+            500,
+          );
+        return reply(report);
+      }
       if (url.startsWith("/api/audit/replies"))
         return reply({
           replies: [
@@ -294,6 +309,58 @@ describe("the nightly report on /audit", () => {
     });
     fireEvent.click(options[1]!);
     await waitFor(() => expect(asked).toContain("/api/audit/report?runId=r1"));
+  });
+
+  it("will not apply an answer holding [number], and says why", async () => {
+    const { posted } = serve();
+    renderPage();
+    await screen.findByTestId("item-kbMasked");
+    expect(
+      row("kbMasked").getByRole("button", { name: "Apply" }),
+    ).toBeDisabled();
+    expect(
+      row("kbMasked").getByText(
+        "Holds [number] — write the real number in the Knowledge Base instead",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      row("kbMasked").getByRole("button", { name: "Reject" }),
+    ).toBeEnabled();
+    // Any other answer is applied as before.
+    expect(row("kb").getByRole("button", { name: "Apply" })).toBeEnabled();
+    expect(row("kb").queryByText(/Holds \[number\]/)).toBeNull();
+    expect(posted).toEqual([]);
+  });
+
+  it("keeps the last report and the picker under the error when a night fails to load", async () => {
+    serve({ failReport: /runId=r1/ });
+    renderPage();
+    await screen.findByTestId("item-kb");
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Report" }));
+    const options = await waitFor(() => {
+      const found = document.querySelectorAll(".ant-select-item-option");
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    fireEvent.click(options[1]!);
+    expect(
+      await screen.findByText("The report could not be loaded"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Server sibuk")).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: "Report" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("item-kb")).toBeInTheDocument();
+  });
+
+  it("shows the error alone when no report has ever loaded", async () => {
+    serve({ failReport: /^\/api\/audit\/report/ });
+    renderPage();
+    expect(
+      await screen.findByText("The report could not be loaded"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Report" })).toBeNull();
+    expect(screen.queryByText("Proposed for tomorrow")).toBeNull();
   });
 
   it("says so when no report has been written yet", async () => {

@@ -9,7 +9,7 @@ import { Writable } from "node:stream";
 import type { Express } from "express";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { PrismaClient, seed } from "@nusantara/db";
+import { CHATBOT_STORE, PrismaClient, seed } from "@nusantara/db";
 import { createLogger } from "@nusantara/logging";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
@@ -214,6 +214,13 @@ beforeAll(async () => {
   });
   await make("rule", 3, { kind: "PROPOSAL", proposalKind: "RULE" });
   await make("pos", 4, { kind: "PROPOSAL", proposalKind: "POS" });
+  // The reporter saw the shop's account number as [number] and wrote it back.
+  await make("kbMasked", 5, {
+    kind: "PROPOSAL",
+    proposalKind: "KB",
+    question: "Rekening apa?",
+    answer: "Transfer ke BCA [number] a.n. toko",
+  });
 });
 
 afterAll(async () => {
@@ -267,6 +274,7 @@ describe("/api/audit report", () => {
         "kbNew",
         "rule",
         "pos",
+        "kbMasked",
       ]);
       expect(res.body.items[1]).toEqual({
         id: item["kbChange"],
@@ -311,12 +319,20 @@ describe("/api/audit report", () => {
       const log = await db.auditLog.findFirstOrThrow({
         where: { entity: "AgentKnowledge", entityId: knowledgeId },
       });
-      expect(log).toMatchObject({ action: "UPDATE", staffId: ownerId });
+      expect(log).toMatchObject({
+        action: "UPDATE",
+        staffId: ownerId,
+        storeId: CHATBOT_STORE,
+      });
       expect(log.before).toContain("Garansi 1 minggu");
       expect(log.after).toContain("Garansi 1 bulan");
       expect(
         await db.storeChange.count({
-          where: { collection: "knowledge", rowKey: knowledgeId },
+          where: {
+            collection: "knowledge",
+            rowKey: knowledgeId,
+            storeId: CHATBOT_STORE,
+          },
         }),
       ).toBeGreaterThan(0);
     });
@@ -342,12 +358,35 @@ describe("/api/audit report", () => {
         await db.auditLog.findFirstOrThrow({
           where: { entity: "AgentKnowledge", entityId: id },
         }),
-      ).toMatchObject({ action: "CREATE", before: null });
+      ).toMatchObject({
+        action: "CREATE",
+        before: null,
+        storeId: CHATBOT_STORE,
+      });
       expect(
         await db.storeChange.count({
           where: { collection: "knowledge", rowKey: id },
         }),
       ).toBeGreaterThan(0);
+    });
+
+    it("refuses to apply an answer holding [number], leaving it open and the base untouched", async () => {
+      const before = await db.agentKnowledge.count();
+      const res = await decide(item["kbMasked"]!, "apply");
+      expect(res.status).toBe(409);
+      expect(res.body.error.message).toContain("[number]");
+      expect(res.body.error.message).not.toBe(
+        "Usulan ini tidak bisa diubah dari statusnya.",
+      );
+      expect(
+        await db.chatReviewItem.findUniqueOrThrow({
+          where: { id: item["kbMasked"]! },
+        }),
+      ).toMatchObject({ status: "OPEN", knowledgeId: null });
+      expect(await db.agentKnowledge.count()).toBe(before);
+      // Rejecting it is still possible.
+      const rejected = await decide(item["kbMasked"]!, "reject");
+      expect(rejected.body.item.status).toBe("REJECTED");
     });
 
     it("marks a rule note applied, then done — done only from applied", async () => {

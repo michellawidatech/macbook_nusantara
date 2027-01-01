@@ -35,6 +35,7 @@ import {
   REVIEW_REQUEST_MAX_DAYS,
   REVIEW_REQUEST_SETTING_KEY,
   formatReviewRequest,
+  hasMaskedNumber,
   loadReviewModel,
   pendingReviewRequest,
   reviewScore,
@@ -118,6 +119,18 @@ const itemOut = (
 const bad = (message: string) => new ApiError(400, "VALIDASI", message);
 const decided = () =>
   new ApiError(409, "KONFLIK", "Usulan ini tidak bisa diubah dari statusnya.");
+/**
+ * The reporter saw phone-shaped numbers (a bank account among them) only as
+ * `[number]`, so an answer it proposes may hold the placeholder — and the
+ * template bot sends an approved answer word for word. Such a proposal is
+ * rejected or rewritten in the Knowledge Base, never applied as it stands.
+ */
+const masked = () =>
+  new ApiError(
+    409,
+    "KONFLIK",
+    "Jawaban ini berisi [number] — tulis nomornya di Knowledge Base, jangan diterapkan apa adanya.",
+  );
 
 /** A run as the dashboard reads it — money as a string, never a number. */
 const runOut = (r: {
@@ -592,6 +605,10 @@ export function auditRouter(deps: {
         const kb = what === "apply" && item.proposalKind === "KB";
         const { question, answer } = item;
         if (kb && (!question || !answer)) throw decided();
+        if (kb && item.status === "OPEN") {
+          if (hasMaskedNumber(question) || hasMaskedNumber(answer))
+            throw masked();
+        }
 
         const now = new Date();
         const staffId = req.staff!.id;
@@ -651,13 +668,15 @@ export function auditRouter(deps: {
               select: { id: true },
             });
           }
-          // The knowledge base is the chatbot's store's, whoever presses.
+          // The knowledge base is the chatbot's store's, whoever presses —
+          // its change and its audit line both.
           await recordStoreChanges(tx, CHATBOT_STORE, [
             ["knowledge", knowledgeId],
           ]);
           await tx.auditLog.create({
             data: {
               ...audit,
+              storeId: CHATBOT_STORE,
               entity: "AgentKnowledge",
               entityId: knowledgeId,
               action: before ? "UPDATE" : "CREATE",

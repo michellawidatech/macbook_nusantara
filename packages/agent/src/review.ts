@@ -247,8 +247,19 @@ const PHONE = new RegExp(
   "g",
 );
 
+/** What a masked phone number reads as in a prompt, and so in an answer. */
+export const MASKED_NUMBER = "[number]";
+
 /** For the checker's and the reporter's prompts: no phone number goes in. */
-export const maskPhones = (s: string) => s.replace(PHONE, "[number]");
+export const maskPhones = (s: string) => s.replace(PHONE, MASKED_NUMBER);
+
+/**
+ * Whether a text carries the mask. The reporter only ever saw `[number]`, so a
+ * proposed answer holding it would send the placeholder to a customer word
+ * for word — such a proposal must not be applied as it stands.
+ */
+export const hasMaskedNumber = (s: string | null | undefined) =>
+  !!s && s.includes(MASKED_NUMBER);
 
 /**
  * The JSON in an answer. Sonnet 5.5 honours `output_config.format` and

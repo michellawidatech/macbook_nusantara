@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   REPORT_SCHEMA,
   buildReportPrompt,
+  hasMaskedNumber,
   maskPhones,
   readReport,
 } from "../src/index.js";
@@ -94,6 +95,13 @@ describe("masking phone numbers", () => {
     const out = maskPhones(`hubungi ${number} ya`);
     expect(out).toContain("[number]");
     expect(out).not.toMatch(/\d{3}/);
+  });
+
+  it("tells a text carrying the mask from one that does not", () => {
+    expect(hasMaskedNumber(maskPhones("rek BCA 8831234567 ya"))).toBe(true);
+    expect(hasMaskedNumber("Transfer ke BCA kak")).toBe(false);
+    expect(hasMaskedNumber(null)).toBe(false);
+    expect(hasMaskedNumber(undefined)).toBe(false);
   });
 
   it("leaves prices, specs and short numbers", () => {

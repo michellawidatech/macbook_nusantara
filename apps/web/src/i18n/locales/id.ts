@@ -6301,6 +6301,8 @@ export const id: Record<string, string> = {
   "audit.report.answer": "Jawaban",
   "audit.report.apply": "Terapkan",
   "audit.report.reject": "Tolak",
+  "audit.report.maskedNumber":
+    "Berisi [number] — tulis nomor aslinya di Knowledge Base saja",
   "audit.report.done": "Tandai selesai",
   "audit.report.status.applied": "Diterapkan",
   "audit.report.status.rejected": "Ditolak",

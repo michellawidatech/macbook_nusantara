@@ -6,7 +6,7 @@
  * or rejected here; an applied rule or POS item is marked done once somebody
  * has shipped or fixed it.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Alert,
@@ -23,6 +23,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "../../i18n/translate.js";
 import { fmtDate, fmtDateTime, fmtNone } from "../../lib/format.js";
 import {
+  type NightReport as NightReportData,
   useDecideItem,
   useNightReport,
   type ProposalDecision,
@@ -85,14 +86,20 @@ function ProposalActions({ item }: { item: ReportItem }) {
     );
   const busy = (what: ProposalDecision) =>
     decide.isPending && decide.variables?.what === what;
+  // The reporter saw phone-shaped numbers only as [number]; an answer holding
+  // the placeholder would be sent to a customer word for word. The server
+  // refuses it too — this says why before anybody presses.
+  const masked =
+    item.proposalKind === "KB" &&
+    [item.question, item.answer].some((s) => s?.includes("[number]"));
   if (item.status === "OPEN")
     return (
-      <Flex gap={SPACE.sm} wrap>
+      <Flex gap={SPACE.sm} wrap align="center">
         <Button
           type="primary"
           size="small"
           loading={busy("apply")}
-          disabled={decide.isPending}
+          disabled={decide.isPending || masked}
           onClick={() => press("apply")}
         >
           {t("audit.report.apply", "Apply")}
@@ -105,6 +112,14 @@ function ProposalActions({ item }: { item: ReportItem }) {
         >
           {t("audit.report.reject", "Reject")}
         </Button>
+        {masked ? (
+          <Typography.Text type="warning">
+            {t(
+              "audit.report.maskedNumber",
+              "Holds [number] — write the real number in the Knowledge Base instead",
+            )}
+          </Typography.Text>
+        ) : null}
       </Flex>
     );
   // A knowledge answer is in place the moment it is applied.
@@ -206,27 +221,34 @@ export function NightReport() {
   const { t } = useTranslation();
   const [picked, setPicked] = useState<string | null>(null);
   const report = useNightReport(picked);
-  const data = report.data;
-  if (report.isError)
-    return (
-      <Alert
-        type="error"
-        showIcon
-        message={t("audit.report.failed", "The report could not be loaded")}
-        description={report.error.message}
-      />
-    );
-  if (!data) return <Spin />;
+  // The last report that loaded: a failed refetch, or a night that fails to
+  // load, keeps it and the picker on screen under the error.
+  const lastGood = useRef<NightReportData | undefined>(undefined);
+  if (report.data) lastGood.current = report.data;
+  const data = report.data ?? lastGood.current;
+  const failed = report.isError ? (
+    <Alert
+      type="error"
+      showIcon
+      message={t("audit.report.failed", "The report could not be loaded")}
+      description={report.error.message}
+    />
+  ) : null;
+  if (!data) return failed ?? <Spin />;
   if (!data.runId || !data.startedAt)
     return (
-      <Typography.Text type="secondary">
-        {t("audit.report.none", "No nightly report yet.")}
-      </Typography.Text>
+      <Flex vertical gap={SPACE.md}>
+        {failed}
+        <Typography.Text type="secondary">
+          {t("audit.report.none", "No nightly report yet.")}
+        </Typography.Text>
+      </Flex>
     );
   const of = (kind: ReportItem["kind"]) =>
     data.items.filter((i) => i.kind === kind);
   return (
     <Flex vertical gap={SPACE.md}>
+      {failed}
       <Flex gap={SPACE.md} align="center" justify="space-between" wrap>
         <Typography.Title level={4} style={{ margin: 0 }}>
           {t("audit.report.nightOf", "Night of {{date}}", {
