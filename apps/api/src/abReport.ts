@@ -8,10 +8,21 @@
  * messages staff typed, and — the question the test exists for — how many
  * bought within 14 days at the POS (matched by phone) and for how much.
  *
+ * It also lists every sale since the test began, with the group of the chat
+ * that bought and whether the bot converted it.
+ *
+ * Only Gading Serpong's sales and customers are read: the chatbot is that
+ * store's, and it may see no other.
+ *
  * `summarise` is pure so a test can read the arithmetic; `loadAbReport`
  * fetches the rows.
  */
-import type { PrismaClient } from "@nusantara/db";
+import {
+  CHATBOT_STORE,
+  SOURCE_OF_PLATFORM,
+  type PrismaClient,
+  type SaleSource,
+} from "@nusantara/db";
 import type { AbConfig, ChatArm } from "@nusantara/domain";
 import { loadAbState } from "@nusantara/agent";
 
@@ -33,6 +44,29 @@ export interface ThreadFacts {
   readonly switchedOn: boolean;
   /** POS sales to this number within the window: their totals, in rupiah. */
   readonly sales: readonly bigint[];
+}
+
+/** A sale counts for a chat from its first message to 14 days after. */
+export function withinSaleWindow(firstAt: Date, at: Date): boolean {
+  return (
+    at >= firstAt &&
+    at.getTime() <= firstAt.getTime() + SALE_WINDOW_DAYS * DAY_MS
+  );
+}
+
+export interface AbPurchase {
+  readonly code: string;
+  readonly at: string;
+  /** Rupiah, as a string. */
+  readonly total: string;
+  readonly platform: SaleSource;
+  readonly group: ChatArm | "NOT_IN_TEST" | "NO_PHONE";
+  /** Whole days from the chat's first message; null outside the test. */
+  readonly daysFromFirstMessage: number | null;
+  readonly botReplied: boolean;
+  readonly handedOver: boolean;
+  /** Bot group, and bought within the sale window. */
+  readonly convertedByBot: boolean;
 }
 
 export interface ArmSummary {
@@ -167,6 +201,8 @@ export interface AbReport {
   readonly saleWindowDays: number;
   readonly arms: readonly ArmSummary[];
   readonly difference: ReturnType<typeof buyerDifference>;
+  /** Every sale since the test began, newest first. */
+  readonly purchases: readonly AbPurchase[];
 }
 
 function configOut(cfg: AbConfig | null): AbReport["config"] {
@@ -195,10 +231,11 @@ export async function loadAbReport(
       summariseArm(a, []),
     ),
     difference: null,
+    purchases: [],
   };
-  if (!state.cfg || froms.length === 0) return empty;
+  if (!state.cfg) return empty;
 
-  const [messages, phoneSends, customers] = await Promise.all([
+  const [messages, phoneSends, orders] = await Promise.all([
     db.waMessage.findMany({
       where: {
         from: { in: froms },
@@ -225,28 +262,30 @@ export async function loadAbReport(
       },
       select: { payload: true, sentAt: true },
     }),
-    db.customer.findMany({
-      where: { phone: { not: null } },
-      select: { id: true, phone: true },
+    db.order.findMany({
+      where: {
+        storeId: CHATBOT_STORE,
+        status: { not: "BATAL" },
+        ts: { gte: state.cfg.start },
+      },
+      orderBy: [{ ts: "desc" }, { code: "desc" }],
+      select: {
+        code: true,
+        ts: true,
+        total: true,
+        platform: true,
+        customer: { select: { phone: true } },
+      },
     }),
   ]);
 
-  const customerOf = new Map<string, string[]>();
-  for (const c of customers) {
-    const p = normalisePhone(c.phone);
-    if (p && state.arms.has(p))
-      customerOf.set(p, [...(customerOf.get(p) ?? []), c.id]);
-  }
-  const orders = customerOf.size
-    ? await db.order.findMany({
-        where: {
-          customerId: { in: [...customerOf.values()].flat() },
-          status: { not: "BATAL" },
-          ts: { gte: state.cfg.start },
-        },
-        select: { customerId: true, ts: true, total: true },
-      })
-    : [];
+  const sold = orders.map((o) => ({
+    ...o,
+    phone: normalisePhone(o.customer?.phone),
+  }));
+  const ordersOf = new Map<string, typeof sold>();
+  for (const o of sold)
+    if (o.phone) ordersOf.set(o.phone, [...(ordersOf.get(o.phone) ?? []), o]);
 
   const facts: ThreadFacts[] = [];
   const firstOf = new Map<string, Date>();
@@ -266,8 +305,6 @@ export async function loadAbReport(
       .filter((o) => (o.payload as { to?: string } | null)?.to === from)
       .map((o) => o.sentAt!)
       .filter(Boolean);
-    const ids = customerOf.get(from) ?? [];
-    const until = firstAt.getTime() + SALE_WINDOW_DAYS * DAY_MS;
     facts.push({
       from,
       arm,
@@ -280,23 +317,38 @@ export async function loadAbReport(
           .length + phone.length,
       handedOver: mine.some((m) => m.status === "PERLU_STAF"),
       switchedOn: state.switchedOn.has(from),
-      sales: orders
-        .filter(
-          (o) =>
-            o.customerId &&
-            ids.includes(o.customerId) &&
-            o.ts >= firstAt &&
-            o.ts.getTime() <= until,
-        )
+      sales: (ordersOf.get(from) ?? [])
+        .filter((o) => withinSaleWindow(firstAt, o.ts))
         .map((o) => o.total),
     });
   }
   const arms = (["BOT", "STAFF", "OVERFLOW"] as const).map((a) =>
     summariseArm(a, facts),
   );
+  const factsOf = new Map(facts.map((f) => [f.from, f]));
+  const purchases = sold.map((o): AbPurchase => {
+    const found = o.phone ? factsOf.get(o.phone) : undefined;
+    // A chat that only wrote in after the sale had nothing to do with it.
+    const chat = found && found.firstAt <= o.ts ? found : undefined;
+    return {
+      code: o.code,
+      at: o.ts.toISOString(),
+      total: o.total.toString(),
+      platform: SOURCE_OF_PLATFORM[o.platform],
+      group: chat ? chat.arm : o.phone ? "NOT_IN_TEST" : "NO_PHONE",
+      daysFromFirstMessage: chat
+        ? Math.floor((o.ts.getTime() - chat.firstAt.getTime()) / DAY_MS)
+        : null,
+      botReplied: (chat?.botReplies ?? 0) > 0,
+      handedOver: chat?.handedOver ?? false,
+      convertedByBot:
+        chat?.arm === "BOT" && withinSaleWindow(chat.firstAt, o.ts),
+    };
+  });
   return {
     ...empty,
     arms,
     difference: buyerDifference(arms[0]!, arms[1]!),
+    purchases,
   };
 }

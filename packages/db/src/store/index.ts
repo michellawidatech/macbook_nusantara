@@ -23,4 +23,6 @@ export {
   takeStoreLock,
   type ProjectContext,
   type StoreMode,
+  SOURCE_OF_PLATFORM,
+  type SaleSource,
 } from "./context.js";

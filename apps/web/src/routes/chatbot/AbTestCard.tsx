@@ -22,6 +22,7 @@ import {
   Tag,
   Typography,
 } from "antd";
+import { CheckCircleFilled, DownloadOutlined } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
 import {
   getAbReport,
@@ -29,9 +30,13 @@ import {
   stopAbTest,
   type AbArm,
   type AbArmSummary,
+  type AbPurchase,
   type AbReport,
 } from "../../lib/chatApi.js";
 import { fmtDateTime, fmtNone, fmtRp } from "../../lib/format.js";
+import { channelOf } from "../../lib/channels.js";
+import { exportXlsx } from "../../lib/tableExport.js";
+import { COLUMN } from "../../theme/tokens";
 
 export function abArmLabel(
   t: (k: string, d: string) => string,
@@ -57,6 +62,156 @@ function seconds(t: T, s: number | null) {
   if (s < 5400)
     return t("abTest.minutes", "{{n}} min", { n: Math.round(s / 60) });
   return t("abTest.hours", "{{n}} h", { n: Math.round(s / 360) / 10 });
+}
+
+const channelName = (source: string) => channelOf(source)?.label ?? source;
+
+function groupLabel(t: T, group: AbPurchase["group"]): string {
+  switch (group) {
+    case "BOT":
+      return t("abTest.group.bot", "Bot");
+    case "STAFF":
+      return t("abTest.group.staff", "Staff");
+    case "OVERFLOW":
+      return t("abTest.group.overflow", "Overflow");
+    case "NOT_IN_TEST":
+      return t("abTest.group.notInTest", "Not in test");
+    case "NO_PHONE":
+      return t("abTest.group.noPhone", "No phone");
+  }
+}
+
+const GROUP_COLOR: Partial<Record<AbPurchase["group"], string>> = {
+  BOT: "green",
+  STAFF: "gold",
+  OVERFLOW: "orange",
+};
+
+/** Every sale since the test began, and which of them the bot converted. */
+function AbPurchases({ purchases }: { purchases: AbPurchase[] }) {
+  const { t } = useTranslation();
+  const yesNo = (v: boolean) =>
+    v ? t("abTest.yes", "Yes") : t("abTest.no", "No");
+  const columns: Array<{
+    key: string;
+    title: string;
+    width: number;
+    numeric?: boolean;
+    /** What the .xlsx cell holds. */
+    value: (p: AbPurchase) => string | number;
+    /** What the screen draws, when it is not the same. */
+    render?: (p: AbPurchase) => React.ReactNode;
+  }> = [
+    {
+      key: "at",
+      title: t("abTest.col.date", "Date"),
+      width: COLUMN.date,
+      value: (p) => fmtDateTime(p.at),
+    },
+    {
+      key: "code",
+      title: t("abTest.col.sale", "Sale"),
+      width: COLUMN.code,
+      value: (p) => p.code,
+    },
+    {
+      key: "platform",
+      title: t("abTest.col.channel", "Channel"),
+      width: COLUMN.tag,
+      value: (p) => channelName(p.platform),
+    },
+    {
+      key: "total",
+      title: t("abTest.col.total", "Total"),
+      width: COLUMN.money,
+      numeric: true,
+      value: (p) => Number(p.total),
+      render: (p) => fmtRp(Number(p.total)),
+    },
+    {
+      key: "group",
+      title: t("abTest.col.group", "Group"),
+      width: COLUMN.status,
+      value: (p) => groupLabel(t, p.group),
+      render: (p) => (
+        <Tag color={GROUP_COLOR[p.group]}>{groupLabel(t, p.group)}</Tag>
+      ),
+    },
+    {
+      key: "days",
+      title: t("abTest.col.days", "Days after first message"),
+      width: COLUMN.qty,
+      numeric: true,
+      value: (p) => p.daysFromFirstMessage ?? fmtNone(),
+    },
+    {
+      key: "botReplied",
+      title: t("abTest.col.botReplied", "Bot replied"),
+      width: COLUMN.qty,
+      value: (p) => yesNo(p.botReplied),
+    },
+    {
+      key: "handedOver",
+      title: t("abTest.col.handedOver", "Handed to staff"),
+      width: COLUMN.qty,
+      value: (p) => yesNo(p.handedOver),
+    },
+    {
+      key: "converted",
+      title: t("abTest.col.converted", "Converted by bot"),
+      width: COLUMN.qty,
+      value: (p) => yesNo(p.convertedByBot),
+      render: (p) =>
+        p.convertedByBot ? (
+          <Tag
+            color="success"
+            icon={<CheckCircleFilled />}
+            aria-label={t("abTest.col.converted", "Converted by bot")}
+          >
+            {t("abTest.yes", "Yes")}
+          </Tag>
+        ) : (
+          t("abTest.no", "No")
+        ),
+    },
+  ];
+  const title = t("abTest.purchases", "Purchases since the test began");
+  return (
+    <Flex vertical gap={8}>
+      <Flex justify="space-between" align="center" gap={8} wrap>
+        <Typography.Text strong>{title}</Typography.Text>
+        <Button
+          icon={<DownloadOutlined />}
+          disabled={purchases.length === 0}
+          onClick={() =>
+            exportXlsx<AbPurchase>({
+              title,
+              sheetName: t("abTest.sheet", "Purchases"),
+              filename: "ab-purchases.xlsx",
+              columns,
+              rows: purchases,
+            })
+          }
+        >
+          {t("abTest.export", "Export .xlsx")}
+        </Button>
+      </Flex>
+      <Table<AbPurchase>
+        size="small"
+        rowKey="code"
+        dataSource={purchases}
+        scroll={{ x: columns.reduce((sum, c) => sum + c.width, 0) }}
+        pagination={{ defaultPageSize: 10, showSizeChanger: true }}
+        columns={columns.map((c) => ({
+          key: c.key,
+          title: c.title,
+          width: c.width,
+          render: (_: unknown, p: AbPurchase) =>
+            c.render ? c.render(p) : c.value(p),
+        }))}
+      />
+    </Flex>
+  );
 }
 
 export function AbTestCard({ isOwner }: { isOwner: boolean }) {
@@ -264,6 +419,7 @@ export function AbTestCard({ isOwner }: { isOwner: boolean }) {
                       )}
                 </Typography.Text>
               )}
+              <AbPurchases purchases={report.purchases} />
             </>
           )}
         </Flex>

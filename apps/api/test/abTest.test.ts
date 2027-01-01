@@ -272,6 +272,110 @@ describe("the report", () => {
   });
 });
 
+describe("the purchase list", () => {
+  it("lists every sale since the start with its chat's group and whether the bot converted it", async () => {
+    const DAY = 86_400_000;
+    const start = new Date(Date.now() - 30 * DAY);
+    const at = new Date();
+    for (const [key, value] of [
+      [AB_KEYS.start, start.toISOString()],
+      [AB_KEYS.pct, "99"],
+      [AB_KEYS.cap, "10"],
+    ] as const)
+      await db.appSetting.create({ data: { key, value, updatedAt: at } });
+    let bot = "";
+    for (let i = 0; ; i++) {
+      bot = `62812${String(3_000_000 + i)}`;
+      if (abBucket(bot, start.toISOString()) < 99) break;
+    }
+    const first = new Date(start.getTime() + 60_000);
+    const m = await say(bot, first);
+    await db.waMessage.update({
+      where: { id: m.id },
+      data: {
+        status: "DIJAWAB_AGEN",
+        replyText: "Halo kak",
+        answeredByAgent: true,
+        answeredAt: new Date(first.getTime() + 5_000),
+      },
+    });
+    const person = (name: string, phone: string | null) =>
+      db.customer.create({ data: { name, phone, createdAt: at } });
+    const chatted = await person("Budi", `0${bot.slice(2)}`);
+    const other = await person("Sari", "081377770000");
+    const silent = await person("Tono", null);
+    const seller = await db.staff.findFirstOrThrow({
+      where: { username: "ab-staff" },
+    });
+    await db.location.create({
+      data: {
+        id: "loc_ab",
+        code: "01",
+        name: "Toko",
+        kind: "TOKO",
+        active: true,
+        sortOrder: 1,
+      },
+    });
+    const sale = (
+      days: number,
+      customerId: string | null,
+      over: { status?: "LUNAS" | "BATAL"; platform?: "OFFLINE" | "WA" } = {},
+    ) =>
+      db.order.create({
+        data: {
+          ts: new Date(first.getTime() + days * DAY),
+          platform: over.platform ?? "OFFLINE",
+          fulfill: "PICKUP",
+          status: over.status ?? "LUNAS",
+          subtotal: 8_500_000n,
+          discount: 0n,
+          extra: 0n,
+          total: 8_500_000n,
+          paidTotal: 8_500_000n,
+          cogs: 7_000_000n,
+          tradeCredit: 0n,
+          belowFloor: false,
+          soldById: seller.id,
+          locationId: "loc_ab",
+          customerId,
+        },
+      });
+    await sale(3, chatted.id, { platform: "WA" });
+    await sale(20, chatted.id);
+    await sale(4, other.id);
+    await sale(5, silent.id);
+    await sale(6, null);
+    await sale(7, chatted.id, { status: "BATAL" });
+    // Before the chat's first message, though after the test began.
+    await sale(-0.0005, chatted.id);
+
+    const { purchases } = await loadAbReport(db);
+    expect(
+      purchases.map((p) => [
+        p.group,
+        p.daysFromFirstMessage,
+        p.convertedByBot,
+        p.botReplied,
+      ]),
+    ).toEqual([
+      ["BOT", 20, false, true],
+      ["NO_PHONE", null, false, false],
+      ["NO_PHONE", null, false, false],
+      ["NOT_IN_TEST", null, false, false],
+      ["BOT", 3, true, true],
+      ["NOT_IN_TEST", null, false, false],
+    ]);
+    expect(purchases[4]).toMatchObject({
+      total: "8500000",
+      platform: "WHATSAPP",
+      handedOver: false,
+      at: new Date(first.getTime() + 3 * DAY).toISOString(),
+    });
+    expect(purchases[4]!.code).toMatch(/^SI-/);
+  });
+});
+
 describe("the arithmetic", () => {
   const t0 = new Date("2026-12-29T03:00:00Z");
   const s = (sec: number) => new Date(t0.getTime() + sec * 1000);

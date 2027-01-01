@@ -539,6 +539,20 @@ export interface AbArmSummary {
   /** Rupiah, as a string. */
   revenue: string;
 }
+/** One sale since the test began, and its chat's group (2027-01-02). */
+export interface AbPurchase {
+  code: string;
+  at: string;
+  /** Rupiah, as a string. */
+  total: string;
+  /** The sale's channel, as `Order.source`. */
+  platform: string;
+  group: AbArm | "NOT_IN_TEST" | "NO_PHONE";
+  daysFromFirstMessage: number | null;
+  botReplied: boolean;
+  handedOver: boolean;
+  convertedByBot: boolean;
+}
 export interface AbReport {
   config: {
     start: string;
@@ -556,6 +570,7 @@ export interface AbReport {
     highPct: number;
     conclusive: boolean;
   } | null;
+  purchases: AbPurchase[];
 }
 export const getAbReport = () => api<AbReport>("/api/chat/ab");
 export const startAbTest = (pct: number, cap: number) =>
