@@ -33,7 +33,7 @@ import { summaryPass } from "./summarise.js";
 import { memoryPass } from "./memoryPass.js";
 import { followUpPass } from "./followUp.js";
 import { watchPass } from "./watchPass.js";
-import { stalePass } from "./stale.js";
+import { ANSWERABLE_RECENT_MS, answerableWaiting, stalePass } from "./stale.js";
 import { escalatePass } from "./escalatePass.js";
 import { reviewTick } from "./reviewPass.js";
 import { igSendPass } from "./igSend.js";
@@ -102,6 +102,34 @@ async function pass<T>(
     );
     return fallback;
   }
+}
+
+/**
+ * Is customer work waiting that a review call would hold up (2027-01-02)? A
+ * line the bot would answer (`answerableWaiting`, the watchdog's reading), or
+ * an Outbox row due to send — PENDING with its `nextAttemptAt` come, within
+ * `ANSWERABLE_RECENT_MS` so a row no pass can send (a channel not set up)
+ * does not hold the review off all night. The review is skipped for a tick
+ * while either is true: from 19:00 the shop is still open, and once the A/B
+ * test runs, a review ahead of a draft would also tilt the bot's first-reply
+ * figures.
+ */
+export async function customerWorkWaiting(
+  db: PrismaClient,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const due = await db.outbox.findFirst({
+    where: {
+      status: "PENDING",
+      nextAttemptAt: {
+        lte: now,
+        gte: new Date(now.getTime() - ANSWERABLE_RECENT_MS),
+      },
+    },
+    select: { id: true },
+  });
+  if (due) return true;
+  return answerableWaiting(db, now);
 }
 
 /**
@@ -360,14 +388,25 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
 
   // The chatbot audit (2026-11-18; 19:00 WIB since 2027-01-01): between
   // 19:00 and 05:00 WIB, or at once when somebody pressed "Run the review
-  // now" on /audit, a couple of chats a tick, skipping any chat a customer is
-  // in — the pass checks that itself (reviewPass.ts).
-  const review = await pass(
+  // now" on /audit, one chat a tick (`REVIEW_PER_TICK`), skipping any chat a
+  // customer is in — the pass checks that itself (reviewPass.ts).
+  // One chat a tick, and none while a customer line or a due send waits: a
+  // failed check lets the review run rather than stop it for good.
+  const noReview = { status: "outside" as const, reviewed: 0, flags: 0 };
+  const yieldReview = await pass(
     logger,
-    "review",
-    () => reviewTick({ db, logger, anthropic: config.anthropic }),
-    { status: "outside" as const, reviewed: 0, flags: 0 },
+    "reviewYield",
+    () => customerWorkWaiting(db),
+    false,
   );
+  const review = yieldReview
+    ? noReview
+    : await pass(
+        logger,
+        "review",
+        () => reviewTick({ db, logger, anthropic: config.anthropic }),
+        noReview,
+      );
 
   return {
     drafted: draft.drafted,

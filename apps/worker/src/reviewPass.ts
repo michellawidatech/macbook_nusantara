@@ -81,14 +81,25 @@ export const REVIEW_WINDOW = { startHour: 19, endHour: 5 } as const;
 export const REVIEW_BACKFILL_DAYS = 30;
 /** At most this many chats a night. */
 export const REVIEW_NIGHTLY_CAP = 300;
-/** Chats per tick, so a tick never holds a customer's reply for long. */
-export const REVIEW_PER_TICK = 2;
+/**
+ * Chats per tick, so a tick never holds a customer's reply for long — and the
+ * loop skips the review's tick altogether while a customer line or a due send
+ * is waiting (`customerWorkWaiting`, loop.ts).
+ */
+export const REVIEW_PER_TICK = 1;
 /** A 429 or an overload waits this long before the next call. */
 export const REVIEW_PAUSE_MS = 10 * 60_000;
 /** A window longer than this many answered lines is read in parts. */
 export const REVIEW_MAX_LINES = 200;
 /** One review call's limit — a long chat thinks for a while. */
 export const REVIEW_CALL_TIMEOUT_MS = 120_000;
+/**
+ * The reporter's limit: one call over up to `REPORT_MAX_FLAGS` findings with
+ * `REPORT_MAX_TOKENS` of room takes longer than a chat's review, and timing it
+ * out at the chat limit spent the night's attempts on a call that would have
+ * answered.
+ */
+export const REPORT_CALL_TIMEOUT_MS = 300_000;
 /** Only live chats left this long after the run started: report without them. */
 export const REVIEW_LIVE_GRACE_MS = 30 * 60_000;
 /** A run this long past its deadline is given up, report or no report. */
@@ -111,6 +122,8 @@ export interface ReviewDeps {
   readonly anthropic: AnthropicEnv;
   /** A scripted client in tests; the shop's token otherwise. */
   readonly client?: AgentClient | null;
+  /** The reporter's client in tests; defaults to `client` when that is given. */
+  readonly reportClient?: AgentClient | null;
   readonly now?: () => Date;
   /** The CLI's run: any hour, and a fresh run if tonight's has ended. */
   readonly ignoreWindow?: boolean;
@@ -164,17 +177,32 @@ const pausedUntil = new Map<string, number>();
 /** Unreadable reporter answers so far, per run (this process only). */
 const reportMisses = new Map<string, number>();
 
-/** The guarded client, built once per credential. */
-const clients = new WeakMap<AnthropicEnv, AgentClient | null>();
-function clientFor(env: AnthropicEnv): AgentClient | null {
+/**
+ * The two guarded clients over one base: `call` for a chat's review and
+ * check (`REVIEW_CALL_TIMEOUT_MS`), `report` for the reporter
+ * (`REPORT_CALL_TIMEOUT_MS`). `guard` is injectable for a test.
+ */
+export function reviewClients(
+  base: AgentClient,
+  guard: typeof guardClient = guardClient,
+): { call: AgentClient; report: AgentClient } {
+  return {
+    call: guard(base, { timeoutMs: REVIEW_CALL_TIMEOUT_MS, retries: 1 }),
+    report: guard(base, { timeoutMs: REPORT_CALL_TIMEOUT_MS, retries: 1 }),
+  };
+}
+
+/** The guarded clients, built once per credential. */
+const clients = new WeakMap<
+  AnthropicEnv,
+  { call: AgentClient; report: AgentClient } | null
+>();
+function clientsFor(
+  env: AnthropicEnv,
+): { call: AgentClient; report: AgentClient } | null {
   if (!clients.has(env)) {
     const base = hasCredential(env) ? anthropicClient(env) : null;
-    clients.set(
-      env,
-      base
-        ? guardClient(base, { timeoutMs: REVIEW_CALL_TIMEOUT_MS, retries: 1 })
-        : null,
-    );
+    clients.set(env, base ? reviewClients(base) : null);
   }
   return clients.get(env) ?? null;
 }
@@ -818,8 +846,17 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
   const { db, logger } = deps;
   const now = deps.now ?? (() => new Date());
   const at = now();
+  const built =
+    deps.client === undefined ? clientsFor(deps.anthropic) : undefined;
   const client =
-    deps.client === undefined ? clientFor(deps.anthropic) : deps.client;
+    deps.client === undefined ? (built?.call ?? null) : deps.client;
+  // The reporter's client: its own longer limit (`REPORT_CALL_TIMEOUT_MS`).
+  const reporter =
+    deps.reportClient !== undefined
+      ? deps.reportClient
+      : deps.client === undefined
+        ? (built?.report ?? null)
+        : deps.client;
 
   // A run the window closed on — paused past 05:00, or waiting on a chat
   // that never freed — still gets its report, at whatever hour: nothing
@@ -839,7 +876,7 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
     })
   ).filter((r) => at >= runDeadline(r.startedAt));
   for (const r of stale) {
-    const result = await handleStale(deps, client, r, at);
+    const result = await handleStale(deps, reporter, r, at);
     if (result) return result;
   }
   const staleIds = new Set(stale.map((r) => r.id));
@@ -929,7 +966,10 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
         `${live} chat(s) a customer was still in wait for the next review.`,
       );
     // Only a stale close answers null; tonight's always has a status.
-    return (await closeRun(deps, client, run, reasons)) ?? idle("done", runId);
+    return (
+      (await closeRun(deps, reporter ?? client, run, reasons)) ??
+      idle("done", runId)
+    );
   }
 
   const testers = new Set(await loadTesters(db).catch(() => [] as string[]));

@@ -8,8 +8,12 @@ import { PrismaClient, truncateAll } from "@nusantara/db";
 import { createLogger } from "@nusantara/logging";
 import { ModelTimeoutError, type AgentClient } from "@nusantara/agent";
 import {
+  REPORT_CALL_TIMEOUT_MS,
+  REVIEW_CALL_TIMEOUT_MS,
   REVIEW_LIVE_GRACE_MS,
+  REVIEW_PER_TICK,
   namesUnitOrSpec,
+  reviewClients,
   reviewPass,
   reviewTick,
 } from "../src/reviewPass.js";
@@ -1083,6 +1087,40 @@ describe("the chatbot audit's nightly pass", () => {
       expect(namesUnitOrSpec(q), q).toBe(true);
     for (const q of ["12,9jt kak", "Ada kak, 11,5jt", "Siap kak 😊"])
       expect(namesUnitOrSpec(q), q).toBe(false);
+  });
+
+  it("reads one chat a tick by default", () => {
+    expect(REVIEW_PER_TICK).toBe(1);
+  });
+
+  it("gives the reporter its own, longer limit than a chat's review", () => {
+    const seen: number[] = [];
+    const base = {
+      messages: { create: async () => ({}) },
+    } as unknown as AgentClient;
+    const made = reviewClients(base, (client, guard) => {
+      seen.push(guard?.timeoutMs ?? 0);
+      return client;
+    });
+    expect(made.call).toBe(base);
+    expect(seen).toEqual([REVIEW_CALL_TIMEOUT_MS, REPORT_CALL_TIMEOUT_MS]);
+    expect(REPORT_CALL_TIMEOUT_MS).toBeGreaterThan(REVIEW_CALL_TIMEOUT_MS);
+  });
+
+  it("asks the reporter's client for the report, the chat client for the rest", async () => {
+    await line(A, "halo", "Halo kak", 3);
+    const chats = byRole({ review: [answer([])] });
+    const reporter = byRole({ report: [emptyReport] });
+    expect(
+      (await run(chats.client, { reportClient: reporter.client })).status,
+    ).toBe("working");
+    expect(
+      (await run(chats.client, { reportClient: reporter.client })).status,
+    ).toBe("done");
+    expect(chats.of("report")).toHaveLength(0);
+    expect(reporter.of("report")).toHaveLength(1);
+    expect(reporter.of("review")).toHaveLength(0);
+    expect(await owner.chatReviewReport.count()).toBe(1);
   });
 
   it("records a failed night when there is no credential", async () => {

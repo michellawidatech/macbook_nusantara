@@ -84,6 +84,88 @@ export type StaleReason =
 /** Waiting messages already logged as "a person has it", not logged again. */
 const logged = new Set<string>();
 
+/**
+ * Which of these waiting threads a PERSON has, and why — the bot switched off
+ * for the chat (a person's switch-off, in the A/B BOT group), the A/B STAFF
+ * group, Instagram off, a staff alert number, or a colleague who typed a
+ * reply within `staffActiveMs`. Null: the bot would answer it. One reading,
+ * for the watchdog and for the review's "is a customer waiting?".
+ */
+async function whoHas(
+  db: PrismaClient,
+  froms: readonly string[],
+  now: Date,
+  staffActiveMs: number,
+) {
+  const [memories, staff, instagramOn, staffNumbers] = await Promise.all([
+    db.waThreadMemory.findMany({
+      where: { from: { in: [...froms] } },
+      select: {
+        from: true,
+        autoReply: true,
+        autoReplyById: true,
+        leaseUntil: true,
+      },
+    }),
+    staffActiveThreads(db, new Date(now.getTime() - staffActiveMs), froms),
+    loadInstagramBot(db),
+    // Staff and owner alert numbers (2026-12-20): a colleague answering an
+    // alert is not a customer, and gets no holding line.
+    alertOnlyNumbers(db),
+  ]);
+  // A chat in the A/B test's STAFF group (2026-12-28) is a person's, like a
+  // muted one: no holding line in the bot's name.
+  const ab = await abGroups(db, now);
+  const abStaff = new Set(ab.staff);
+  // In its BOT group only a person's switch-off leaves a chat to a person.
+  const botGroup = new Set(ab.botGroup);
+  const memoryOf = new Map(memories.map((m) => [m.from, m]));
+  const personReason = (
+    from: string,
+  ): "auto_reply_off" | "staff_active" | null =>
+    // The bot switched off for this customer, or for all of Instagram
+    // (owner, 2026-12-01): a person's, so no holding line in the bot's name.
+    botSwitchedOff(memoryOf.get(from) ?? null, botGroup.has(from)) ||
+    abStaff.has(from) ||
+    (!instagramOn && isInstagramThread(from)) ||
+    staffNumbers.includes(from)
+      ? "auto_reply_off"
+      : staff.has(from)
+        ? "staff_active"
+        : null;
+  return { memoryOf, personReason };
+}
+
+/** Lines waiting longer than this are the watchdog's, not a reason to wait. */
+export const ANSWERABLE_RECENT_MS = 15 * 60_000;
+
+/**
+ * Is a customer line waiting right now that the bot would answer — BARU, in
+ * a thread no person has (`whoHas`, the watchdog's reading)? The nightly
+ * review yields its tick to such a line (2027-01-02): the shop is still open
+ * from 19:00, and a review call of up to two minutes ahead of the next draft
+ * pass is a customer kept waiting. Only lines from the last
+ * `ANSWERABLE_RECENT_MS`: one older than that is stuck for a reason the
+ * watchdog reports, and must not hold the review off all night.
+ */
+export async function answerableWaiting(
+  db: PrismaClient,
+  now: Date = new Date(),
+  staffActiveMs: number = STAFF_ACTIVE_MS,
+): Promise<boolean> {
+  const since = new Date(now.getTime() - ANSWERABLE_RECENT_MS);
+  const rows = await db.waMessage.findMany({
+    where: { direction: "IN", status: "BARU", ts: { gte: since } },
+    distinct: ["from"],
+    select: { from: true },
+    take: 200,
+  });
+  if (rows.length === 0) return false;
+  const froms = rows.map((r) => r.from);
+  const { personReason } = await whoHas(db, froms, now, staffActiveMs);
+  return froms.some((f) => personReason(f) === null);
+}
+
 export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
   const { db, logger } = deps;
   const now = (deps.now ?? (() => new Date()))();
@@ -118,33 +200,12 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
   if (threads.length === 0) return { rescued: 0, withStaff: 0 };
 
   const froms = threads.map((t) => t.from);
-  const [memories, staff, instagramOn, staffNumbers] = await Promise.all([
-    db.waThreadMemory.findMany({
-      where: { from: { in: froms } },
-      select: {
-        from: true,
-        autoReply: true,
-        autoReplyById: true,
-        leaseUntil: true,
-      },
-    }),
-    staffActiveThreads(
-      db,
-      new Date(now.getTime() - (deps.staffActiveMs ?? STAFF_ACTIVE_MS)),
-      froms,
-    ),
-    loadInstagramBot(db),
-    // Staff and owner alert numbers (2026-12-20): a colleague answering an
-    // alert is not a customer, and gets no holding line.
-    alertOnlyNumbers(db),
-  ]);
-  // A chat in the A/B test's STAFF group (2026-12-28) is a person's, like a
-  // muted one: no holding line in the bot's name.
-  const ab = await abGroups(db, now);
-  const abStaff = new Set(ab.staff);
-  // In its BOT group only a person's switch-off leaves a chat to a person.
-  const botGroup = new Set(ab.botGroup);
-  const memoryOf = new Map(memories.map((m) => [m.from, m]));
+  const { memoryOf, personReason } = await whoHas(
+    db,
+    froms,
+    now,
+    deps.staffActiveMs ?? STAFF_ACTIVE_MS,
+  );
   const failures = deps.failures ?? processFailureLedger();
   const holder = deps.leaseHolder ?? leaseHolder();
 
@@ -155,20 +216,12 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
     const ageMs = now.getTime() - t.oldestAt.getTime();
     const failed = failuresSoFar(failures, t.from, now);
     const reason: StaleReason =
-      // The bot switched off for this customer, or for all of Instagram
-      // (owner, 2026-12-01): a person's, so no holding line in the bot's name.
-      botSwitchedOff(memory ?? null, botGroup.has(t.from)) ||
-      abStaff.has(t.from) ||
-      (!instagramOn && isInstagramThread(t.from)) ||
-      staffNumbers.includes(t.from)
-        ? "auto_reply_off"
-        : staff.has(t.from)
-          ? "staff_active"
-          : memory?.leaseUntil && memory.leaseUntil > now
-            ? "drafting"
-            : failed > 0
-              ? "drafting_failed"
-              : "not_drafted";
+      personReason(t.from) ??
+      (memory?.leaseUntil && memory.leaseUntil > now
+        ? "drafting"
+        : failed > 0
+          ? "drafting_failed"
+          : "not_drafted");
     const ctx = {
       from: t.from,
       reason,
