@@ -1355,6 +1355,7 @@ model Staff {
   changeRequestsMade       ChangeRequest[]       @relation("ChangeRequestRequestedBy")
   changeRequestsDecided    ChangeRequest[]       @relation("ChangeRequestDecidedBy")
   reviewFlagsDismissed     ChatReviewFlag[]      @relation("ChatReviewFlagDismissedBy")
+  reviewItemsDecided       ChatReviewItem[]      @relation("ChatReviewItemDecidedBy")
 }
 
 model StaffSession {
@@ -1842,6 +1843,7 @@ model WaMessage {
   memoryChunksFrom      ChatMemoryChunk[] @relation("ChatMemoryChunkFrom")
   memoryChunksTo        ChatMemoryChunk[] @relation("ChatMemoryChunkTo")
   reviewFlags           ChatReviewFlag[]
+  reviewItemThreads     ChatReviewItemThread[]
 
   // Declared here because they exist in the database. Both were hand-written
   // into 20260820002832 without a matching @@index, so every `migrate dev`
@@ -1904,6 +1906,7 @@ model ChatReviewRun {
   costMicros   BigInt          @default(0)
 
   threads ChatReviewThread[]
+  report  ChatReviewReport?
 
   @@index([startedAt])
 }
@@ -1943,6 +1946,10 @@ model ChatReviewFlag {
   createdAt     DateTime
   dismissedAt   DateTime?
   dismissedById String?
+  /// The checker's second reading of this flag. Null = not checked.
+  checkedAt     DateTime?
+  checkVerdict  CheckVerdict?
+  checkReason   String?
 
   thread      ChatReviewThread @relation(fields: [threadId], references: [id], onDelete: Restrict)
   message     WaMessage?       @relation(fields: [messageId], references: [id], onDelete: Restrict)
@@ -1950,6 +1957,61 @@ model ChatReviewFlag {
 
   @@index([threadId])
   @@index([createdAt])
+  @@index([messageId])
+}
+
+/// What one night's review run concluded, for staff to act on at /audit.
+model ChatReviewReport {
+  id        String   @id @default(cuid())
+  runId     String   @unique
+  insights  String
+  wentWell  String
+  wentWrong String
+  createdAt DateTime
+
+  run   ChatReviewRun    @relation(fields: [runId], references: [id], onDelete: Restrict)
+  items ChatReviewItem[]
+}
+
+/// One line of a report. A PROPOSAL waits for a person's decision.
+model ChatReviewItem {
+  id           String           @id @default(cuid())
+  reportId     String
+  sortOrder    Int
+  kind         ReviewItemKind
+  proposalKind ProposalKind?
+  text         String
+  /// A knowledge-base proposal's question and answer.
+  question     String?
+  answer       String?
+  /// The answer it became when applied.
+  knowledgeId  String?
+  status       ReviewItemStatus @default(OPEN)
+  decidedAt    DateTime?
+  decidedById  String?
+  recurred     Boolean?
+
+  report    ChatReviewReport       @relation(fields: [reportId], references: [id], onDelete: Restrict)
+  knowledge AgentKnowledge?        @relation(fields: [knowledgeId], references: [id], onDelete: SetNull)
+  decidedBy Staff?                 @relation("ChatReviewItemDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+  threads   ChatReviewItemThread[]
+
+  @@index([reportId])
+}
+
+/// A chat behind a report item.
+model ChatReviewItemThread {
+  id        String  @id @default(cuid())
+  itemId    String
+  /// The thread key, as WaMessage.from.
+  from      String
+  messageId String?
+
+  item    ChatReviewItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  message WaMessage?     @relation(fields: [messageId], references: [id], onDelete: Restrict)
+
+  @@index([itemId])
+  @@index([from])
   @@index([messageId])
 }
 
@@ -2318,6 +2380,7 @@ model AgentKnowledge {
   updatedAt   DateTime
 
   createdBy Staff @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  reviewItems ChatReviewItem[]
 }
 
 /// The agent's voice. Exactly one row is active, enforced by a partial unique
@@ -2792,6 +2855,33 @@ enum ReviewCategory {
 enum ReviewSeverity {
   BAD
   IMPROVE
+  GOOD
+}
+
+/// The checker's answer to a reviewer's flag.
+enum CheckVerdict {
+  CONFIRMED
+  REJECTED
+}
+
+enum ReviewItemKind {
+  INSIGHT
+  GOOD
+  WRONG
+  PROPOSAL
+}
+
+enum ProposalKind {
+  KB
+  RULE
+  POS
+}
+
+enum ReviewItemStatus {
+  OPEN
+  APPLIED
+  REJECTED
+  DONE
 }
 
 enum AgentRole {

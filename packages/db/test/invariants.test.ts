@@ -1911,3 +1911,110 @@ describe("the chatbot audit (2026-11-18)", () => {
     expect(rows[0]).toEqual({ flags: 0, threads: 0, msgs: 0, runs: 1 });
   });
 });
+
+describe("the nightly review report (2027-01-01)", () => {
+  const FROM = "628111000791";
+
+  /** One night's report, written as the worker writes it. */
+  async function report() {
+    await owner.query(
+      `INSERT INTO "WaMessage" (id, "waMessageId", "from", "msgType", ts, direction, status, entities, "answeredByAgent", "replyText", "answeredAt")
+       VALUES ('wm_nr1','wamid.nr1',$1,'text',now(),'IN','DIJAWAB_AGEN','{}',true,'halo kak', now())`,
+      [FROM],
+    );
+    await agent.query(
+      `INSERT INTO "ChatReviewRun" (id, "startedAt", model, status) VALUES ('rr_n', now(), 'claude-sonnet-5-5', 'DONE')`,
+    );
+    await agent.query(
+      `INSERT INTO "ChatReviewReport" (id, "runId", insights, "wentWell", "wentWrong", "createdAt")
+       VALUES ('rp_1','rr_n','i','w','x', now())`,
+    );
+    await agent.query(
+      `INSERT INTO "ChatReviewItem" (id, "reportId", "sortOrder", kind, "proposalKind", text)
+       VALUES ('ri_1','rp_1',0,'PROPOSAL','KB','Add an answer.')`,
+    );
+    await agent.query(
+      `INSERT INTO "ChatReviewItemThread" (id, "itemId", "from", "messageId")
+       VALUES ('ric_1','ri_1',$1,'wm_nr1')`,
+      [FROM],
+    );
+  }
+
+  it("is written by the agent, which also records the checker's verdict and a GOOD mark", async () => {
+    await report();
+    await agent.query(
+      `INSERT INTO "ChatReviewThread" (id, "runId", "from", "reviewedFrom", "reviewedTo", "createdAt")
+       VALUES ('rt_n','rr_n',$1, now(), now(), now())`,
+      [FROM],
+    );
+    await agent.query(
+      `INSERT INTO "ChatReviewFlag" (id, "threadId", "messageId", category, severity, quote, suggestion, "createdAt")
+       VALUES ('rf_n','rt_n','wm_nr1','TONE','GOOD','halo kak','Keep it.', now())`,
+    );
+    await agent.query(
+      `UPDATE "ChatReviewFlag" SET "checkedAt" = now(), "checkVerdict" = 'CONFIRMED', "checkReason" = 'ok' WHERE id = 'rf_n'`,
+    );
+    await agent.query(
+      `UPDATE "ChatReviewItem" SET recurred = true WHERE id = 'ri_1'`,
+    );
+  });
+
+  it("lets the app decide an item and nothing else", async () => {
+    await report();
+    await app.query(
+      `UPDATE "ChatReviewItem" SET status = 'APPLIED', "decidedAt" = now(), "decidedById" = $1, "knowledgeId" = NULL
+        WHERE id = 'ri_1'`,
+      [STAFF],
+    );
+    const { rows } = await app.query(
+      `SELECT i.status, i.text, r.insights, t."from"
+         FROM "ChatReviewItem" i
+         JOIN "ChatReviewReport" r ON r.id = i."reportId"
+         JOIN "ChatReviewItemThread" t ON t."itemId" = i.id`,
+    );
+    expect(rows).toEqual([
+      { status: "APPLIED", text: "Add an answer.", insights: "i", from: FROM },
+    ]);
+    await rejectsWith(
+      () => app.query(`UPDATE "ChatReviewItem" SET text = 'x' WHERE id = 'ri_1'`),
+      INSUFFICIENT_PRIVILEGE,
+    );
+    await rejectsWith(
+      () =>
+        app.query(
+          `INSERT INTO "ChatReviewItem" (id, "reportId", "sortOrder", kind, text) VALUES ('ri_2','rp_1',1,'GOOD','y')`,
+        ),
+      INSUFFICIENT_PRIVILEGE,
+    );
+  });
+
+  it("is deleted by neither role", async () => {
+    await report();
+    for (const role of [app, agent]) {
+      for (const table of [
+        "ChatReviewReport",
+        "ChatReviewItem",
+        "ChatReviewItemThread",
+      ]) {
+        await rejectsWith(
+          () => role.query(`DELETE FROM "${table}"`),
+          INSUFFICIENT_PRIVILEGE,
+        );
+      }
+    }
+  });
+
+  it("keeps the item but forgets the chat when a conversation is deleted", async () => {
+    await report();
+    await app.query(`SELECT wa_thread_delete($1, $2, now()::timestamp)`, [
+      FROM,
+      STAFF,
+    ]);
+    const { rows } = await owner.query(
+      `SELECT (SELECT count(*) FROM "ChatReviewItemThread")::int AS links,
+              (SELECT count(*) FROM "ChatReviewItem")::int AS items,
+              (SELECT count(*) FROM "WaMessage" WHERE id = 'wm_nr1')::int AS msgs`,
+    );
+    expect(rows[0]).toEqual({ links: 0, items: 1, msgs: 0 });
+  });
+});

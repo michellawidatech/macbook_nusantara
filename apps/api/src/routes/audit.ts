@@ -555,7 +555,10 @@ export function auditRouter(deps: {
         days: q.data.days,
         ...reviewScore(
           threads.map((t) => ({
-            flags: t.flags,
+            // A GOOD mark is praise, not a fault: it never counts here.
+            flags: t.flags.flatMap((f) =>
+              f.severity === "GOOD" ? [] : [{ ...f, severity: f.severity }],
+            ),
             botReplies: replies.get(t.id) ?? 0,
           })),
         ),
