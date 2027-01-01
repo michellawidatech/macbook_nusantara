@@ -246,6 +246,7 @@ export async function loadAbReport(
         from: true,
         ts: true,
         status: true,
+        intent: true,
         replyText: true,
         answeredAt: true,
         answeredByAgent: true,
@@ -315,7 +316,11 @@ export async function loadAbReport(
       staffReplies:
         [...turns.values()].filter((m) => !m.answeredByAgent && m.answeredById)
           .length + phone.length,
-      handedOver: mine.some((m) => m.status === "PERLU_STAF"),
+      // A staff reply moves the row off PERLU_STAF; the worker's `staf:`
+      // intent stays, so a hand-over staff have closed still counts.
+      handedOver: mine.some(
+        (m) => m.status === "PERLU_STAF" || m.intent?.startsWith("staf:"),
+      ),
       switchedOn: state.switchedOn.has(from),
       sales: (ordersOf.get(from) ?? [])
         .filter((o) => withinSaleWindow(firstAt, o.ts))
@@ -339,7 +344,17 @@ export async function loadAbReport(
       daysFromFirstMessage: chat
         ? Math.floor((o.ts.getTime() - chat.firstAt.getTime()) / DAY_MS)
         : null,
-      botReplied: (chat?.botReplies ?? 0) > 0,
+      // Before this sale: what the bot said afterwards sold nothing.
+      botReplied:
+        !!chat &&
+        messages.some(
+          (m) =>
+            m.from === chat.from &&
+            m.answeredByAgent &&
+            m.replyText &&
+            m.answeredAt &&
+            m.answeredAt <= o.ts,
+        ),
       handedOver: chat?.handedOver ?? false,
       convertedByBot:
         chat?.arm === "BOT" && withinSaleWindow(chat.firstAt, o.ts),

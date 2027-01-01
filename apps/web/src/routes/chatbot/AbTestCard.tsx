@@ -95,7 +95,10 @@ function AbPurchases({ purchases }: { purchases: AbPurchase[] }) {
   const columns: Array<{
     key: string;
     title: string;
+    /** Screen width, in pixels. */
     width: number;
+    /** Width in the .xlsx, in Excel characters. */
+    chars: number;
     numeric?: boolean;
     /** What the .xlsx cell holds. */
     value: (p: AbPurchase) => string | number;
@@ -106,24 +109,28 @@ function AbPurchases({ purchases }: { purchases: AbPurchase[] }) {
       key: "at",
       title: t("abTest.col.date", "Date"),
       width: COLUMN.date,
+      chars: 20,
       value: (p) => fmtDateTime(p.at),
     },
     {
       key: "code",
       title: t("abTest.col.sale", "Sale"),
       width: COLUMN.code,
+      chars: 22,
       value: (p) => p.code,
     },
     {
       key: "platform",
       title: t("abTest.col.channel", "Channel"),
       width: COLUMN.tag,
+      chars: 14,
       value: (p) => channelName(p.platform),
     },
     {
       key: "total",
       title: t("abTest.col.total", "Total"),
       width: COLUMN.money,
+      chars: 16,
       numeric: true,
       value: (p) => Number(p.total),
       render: (p) => fmtRp(Number(p.total)),
@@ -132,6 +139,7 @@ function AbPurchases({ purchases }: { purchases: AbPurchase[] }) {
       key: "group",
       title: t("abTest.col.group", "Group"),
       width: COLUMN.status,
+      chars: 14,
       value: (p) => groupLabel(t, p.group),
       render: (p) => (
         <Tag color={GROUP_COLOR[p.group]}>{groupLabel(t, p.group)}</Tag>
@@ -141,6 +149,7 @@ function AbPurchases({ purchases }: { purchases: AbPurchase[] }) {
       key: "days",
       title: t("abTest.col.days", "Days after first message"),
       width: COLUMN.qty,
+      chars: 24,
       numeric: true,
       value: (p) => p.daysFromFirstMessage ?? fmtNone(),
     },
@@ -148,18 +157,21 @@ function AbPurchases({ purchases }: { purchases: AbPurchase[] }) {
       key: "botReplied",
       title: t("abTest.col.botReplied", "Bot replied"),
       width: COLUMN.qty,
+      chars: 14,
       value: (p) => yesNo(p.botReplied),
     },
     {
       key: "handedOver",
       title: t("abTest.col.handedOver", "Handed to staff"),
       width: COLUMN.qty,
+      chars: 18,
       value: (p) => yesNo(p.handedOver),
     },
     {
       key: "converted",
       title: t("abTest.col.converted", "Converted by bot"),
       width: COLUMN.qty,
+      chars: 18,
       value: (p) => yesNo(p.convertedByBot),
       render: (p) =>
         p.convertedByBot ? (
@@ -188,7 +200,7 @@ function AbPurchases({ purchases }: { purchases: AbPurchase[] }) {
               title,
               sheetName: t("abTest.sheet", "Purchases"),
               filename: "ab-purchases.xlsx",
-              columns,
+              columns: columns.map((c) => ({ ...c, width: c.chars })),
               rows: purchases,
             })
           }

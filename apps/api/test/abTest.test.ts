@@ -376,6 +376,92 @@ describe("the purchase list", () => {
   });
 });
 
+describe("a hand-over staff have since answered", () => {
+  it("still counts as handed over, and a bot reply after the sale does not", async () => {
+    const start = new Date(Date.now() - 3 * 86_400_000);
+    const at = new Date();
+    for (const [key, value] of [
+      [AB_KEYS.start, start.toISOString()],
+      [AB_KEYS.pct, "99"],
+      [AB_KEYS.cap, "10"],
+    ] as const)
+      await db.appSetting.create({ data: { key, value, updatedAt: at } });
+    let n = "";
+    for (let i = 0; ; i++) {
+      n = `62812${String(4_000_000 + i)}`;
+      if (abBucket(n, start.toISOString()) < 99) break;
+    }
+    const first = new Date(start.getTime() + 60_000);
+    const later = (min: number) => new Date(first.getTime() + min * 60_000);
+    // The bot handed over; a colleague's reply then closed the row, which
+    // keeps the worker's `staf:` intent.
+    const m = await say(n, first);
+    await db.waMessage.update({
+      where: { id: m.id },
+      data: {
+        status: "DIJAWAB_STAF",
+        intent: "staf:negotiation",
+        replyText: "Bisa kak",
+        answeredByAgent: false,
+        answeredAt: later(5),
+      },
+    });
+    // The bot's only own reply comes after the sale.
+    const again = await say(n, later(120));
+    await db.waMessage.update({
+      where: { id: again.id },
+      data: {
+        status: "DIJAWAB_AGEN",
+        replyText: "Siap kak",
+        answeredByAgent: true,
+        answeredAt: later(121),
+      },
+    });
+    const cust = await db.customer.create({
+      data: { name: "Budi", phone: `0${n.slice(2)}`, createdAt: at },
+    });
+    const seller = await db.staff.findFirstOrThrow({
+      where: { username: "ab-staff" },
+    });
+    await db.location.create({
+      data: {
+        id: "loc_ab",
+        code: "01",
+        name: "Toko",
+        kind: "TOKO",
+        active: true,
+        sortOrder: 1,
+      },
+    });
+    await db.order.create({
+      data: {
+        ts: later(60),
+        platform: "OFFLINE",
+        fulfill: "PICKUP",
+        status: "LUNAS",
+        subtotal: 8_500_000n,
+        discount: 0n,
+        extra: 0n,
+        total: 8_500_000n,
+        paidTotal: 8_500_000n,
+        cogs: 7_000_000n,
+        tradeCredit: 0n,
+        belowFloor: false,
+        soldById: seller.id,
+        locationId: "loc_ab",
+        customerId: cust.id,
+      },
+    });
+    const report = await loadAbReport(db);
+    expect(report.purchases[0]).toMatchObject({
+      group: "BOT",
+      handedOver: true,
+      botReplied: false,
+    });
+    expect(report.arms.find((a) => a.arm === "BOT")!.handedOverPct).toBe(100);
+  });
+});
+
 describe("the arithmetic", () => {
   const t0 = new Date("2026-12-29T03:00:00Z");
   const s = (sec: number) => new Date(t0.getTime() + sec * 1000);

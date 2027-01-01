@@ -168,8 +168,14 @@ describe("the A/B test card", () => {
     );
     const sheet = exportXlsx.mock.calls[0]![0] as {
       rows: AbReport["purchases"];
-      columns: { value: (r: AbReport["purchases"][number]) => unknown }[];
+      columns: {
+        value: (r: AbReport["purchases"][number]) => unknown;
+        width?: number;
+      }[];
     };
+    // Excel reads these as characters, not the screen's pixels.
+    for (const c of sheet.columns)
+      expect(c.width ?? 16).toBeLessThanOrEqual(30);
     expect(sheet.rows).toHaveLength(2);
     expect(sheet.columns.map((c) => c.value(sheet.rows[1]!))).toContain(
       "No phone",
