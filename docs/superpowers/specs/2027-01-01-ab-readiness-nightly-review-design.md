@@ -163,7 +163,8 @@ what it is given):
    wrong. Each flag comes back CONFIRMED or REJECTED with a reason. Only
    confirmed flags count. Code checks run alongside: a flag claiming a wrong
    price or stock is checked by code against **what the bot's own lookup
-   returned in that turn** (`AgentRunStep`), not the shelf as it is at 19:00
+   returned in that turn** — the units saved on the answered row
+   (`WaMessage.entities.units`, with the price shown), not the shelf at 19:00
    — a unit correctly called available at 10:00 may be sold by the evening.
    Where the turn has no recorded lookup, the Checker's verdict stands.
 3. **Reporter** — one call at the end of the night over the confirmed flags
