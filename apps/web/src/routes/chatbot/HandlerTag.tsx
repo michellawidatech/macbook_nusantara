@@ -68,3 +68,13 @@ export function HandlerTag({
     </Tooltip>
   );
 }
+
+/** A bot-group chat that needs a person stays under Bot, marked (2027-01-01). */
+export function NeedsStaffTag() {
+  const { t } = useTranslation();
+  return (
+    <Tag color="error" style={{ marginInlineEnd: 0 }}>
+      {t("chat.needsStaff", "Needs staff")}
+    </Tag>
+  );
+}

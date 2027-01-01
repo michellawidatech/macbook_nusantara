@@ -39,7 +39,7 @@ import {
   UserOutlined,
 } from "@ant-design/icons";
 import { useTranslation } from "react-i18next";
-import { realName } from "@nusantara/domain";
+import { realName, type ChatArm } from "@nusantara/domain";
 import { fmtDateTime } from "../../lib/format.js";
 import {
   isInstagramKey,
@@ -55,19 +55,31 @@ import {
   type ChatCategory,
 } from "../../lib/chatCategory.js";
 import { CategoryTag } from "./CategoryTag.js";
-import { HandlerTag } from "./HandlerTag.js";
+import { HandlerTag, NeedsStaffTag } from "./HandlerTag.js";
 import {
   draftKey,
   usePersistentState,
 } from "../../hooks/usePersistentState.js";
 
 /**
- * Which chats the list shows (2026-12-28): the ones a person answers, the ones
- * the bot answers, or all. Kept on this device; staff open on their own.
+ * The list's two tabs (2027-01-01): the chats staff answer and the bot's.
+ * Kept on this device; staff open on their own.
  */
-export type HandlerView = "STAFF" | "BOT" | "ALL";
+export type HandlerView = "STAFF" | "BOT";
 const parseView = (v: unknown): HandlerView | undefined =>
-  v === "STAFF" || v === "BOT" || v === "ALL" ? v : undefined;
+  v === "STAFF" || v === "BOT" ? v : undefined;
+
+/**
+ * Which tab a chat is under. While an A/B test runs its group decides, so a
+ * bot-group chat that needs a person stays under Bot; else who answers now.
+ */
+export function threadTab(
+  t: { arm: ChatArm | null; handler: "BOT" | "STAFF" },
+  testOn: boolean,
+): HandlerView {
+  if (testOn) return t.arm === "BOT" ? "BOT" : "STAFF";
+  return t.handler;
+}
 
 /**
  * What the list calls a thread: the best name the server has, else the number.
@@ -200,14 +212,19 @@ export function ThreadList({
   const matched = searching
     ? threads.filter((c) => threadMatches(c, query))
     : threads;
+  // Read off every chat, not the searched ones: a search must not move a tab.
+  const testOn = threads.some((c) => c.arm != null);
   // A chat the server did not classify is a person's to look at.
-  const staffOf = (c: InboxThread) => c.handler !== "BOT";
-  const staffCount = matched.filter(staffOf).length;
-  const staffWaiting = matched.filter((c) => staffOf(c) && c.needsReply).length;
-  const found =
-    view === "ALL"
-      ? matched
-      : matched.filter((c) => staffOf(c) === (view === "STAFF"));
+  const tabOf = (c: InboxThread) =>
+    threadTab(
+      { arm: c.arm ?? null, handler: c.handler === "BOT" ? "BOT" : "STAFF" },
+      testOn,
+    );
+  const staffChats = matched.filter((c) => tabOf(c) === "STAFF");
+  const botChats = matched.filter((c) => tabOf(c) === "BOT");
+  const staffWaiting = staffChats.filter((c) => c.needsReply).length;
+  const botNeeds = botChats.filter((c) => c.needsStaff).length;
+  const found = view === "STAFF" ? staffChats : botChats;
   const counts = categoryCounts(found);
   // A chosen category stays offered while it is chosen, even emptied by a
   // refresh, or there would be no chip to press to undo it.
@@ -237,7 +254,9 @@ export function ThreadList({
               value: "STAFF",
               label: (
                 <span data-view="STAFF">
-                  {t("chat.handler.viewStaff", "Staff answers")} ({staffCount})
+                  {t("chat.tab.staff", "Staff ({{n}})", {
+                    n: staffChats.length,
+                  })}
                   {staffWaiting > 0 && (
                     <Badge
                       count={staffWaiting}
@@ -252,16 +271,12 @@ export function ThreadList({
               value: "BOT",
               label: (
                 <span data-view="BOT">
-                  {t("chat.handler.viewBot", "Bot answers")} (
-                  {matched.length - staffCount})
-                </span>
-              ),
-            },
-            {
-              value: "ALL",
-              label: (
-                <span data-view="ALL">
-                  {t("chat.category.all", "All")} ({matched.length})
+                  {botNeeds > 0
+                    ? t("chat.tab.botNeeds", "Bot ({{n}} · {{k}} need staff)", {
+                        n: botChats.length,
+                        k: botNeeds,
+                      })
+                    : t("chat.tab.bot", "Bot ({{n}})", { n: botChats.length })}
                 </span>
               ),
             },
@@ -423,6 +438,7 @@ export function ThreadList({
             </Flex>
             <Flex wrap gap={4} style={{ marginTop: 4 }}>
               <HandlerTag handler={c.handler} reason={c.handlerReason} />
+              {c.needsStaff && tabOf(c) === "BOT" && <NeedsStaffTag />}
               {categories.map((cat) => (
                 <CategoryTag key={cat} category={cat} />
               ))}

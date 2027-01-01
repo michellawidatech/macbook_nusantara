@@ -6333,8 +6333,10 @@ export const id: Record<string, string> = {
   "chat.handler.staffTag": "Staf",
   "chat.handler.botTag": "Bot",
   "chat.handler.view": "Siapa yang menjawab",
-  "chat.handler.viewStaff": "Dijawab staf",
-  "chat.handler.viewBot": "Dijawab bot",
+  "chat.tab.staff": "Staf ({{n}})",
+  "chat.tab.bot": "Bot ({{n}})",
+  "chat.tab.botNeeds": "Bot ({{n}} · {{k}} perlu staf)",
+  "chat.needsStaff": "Perlu staf",
   "chat.handler.noneForStaff":
     "Tidak ada chat yang perlu staf saat ini — sisanya dijawab bot.",
   "chat.handler.noneForBot": "Bot sedang tidak menjawab chat apa pun.",

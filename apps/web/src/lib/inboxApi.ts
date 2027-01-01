@@ -13,7 +13,7 @@
  * received — sitting in Postgres, written by the webhook — never appeared on
  * screen for anybody.
  */
-import type { ChatHandler, StaffReason } from "@nusantara/domain";
+import type { ChatHandler, StaffReason, ChatArm } from "@nusantara/domain";
 import { api } from "./api.js";
 import type { BotWait } from "./botWait.js";
 
@@ -76,6 +76,10 @@ export interface InboxThread {
   autoReply: boolean;
   /** The A/B test group this chat is in (2026-12-28), or null. */
   abArm?: "BOT" | "STAFF" | "OVERFLOW" | null;
+  /** The group while a test is running, else null. */
+  arm?: ChatArm | null;
+  /** A hand-over nobody has answered, or an open task. */
+  needsStaff?: boolean;
   /** Who answers this chat now (2026-12-28) — `chatHandler` in packages/domain. */
   handler?: ChatHandler;
   /** Why a person answers it; null while the bot does. */

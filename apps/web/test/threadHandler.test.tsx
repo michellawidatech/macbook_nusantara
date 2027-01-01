@@ -53,7 +53,7 @@ const rows = () =>
 describe("who answers each chat", () => {
   beforeEach(() => localStorage.clear());
 
-  it("opens on the chats staff answer, and switches to the bot's and to all", async () => {
+  it("opens on the chats staff answer, and switches to the bot's", async () => {
     render(
       <ThreadList
         threads={threads}
@@ -64,11 +64,9 @@ describe("who answers each chat", () => {
     );
     expect(rows()).toEqual(["628222", "628333"]);
     const staffOption = document.querySelector('[data-view="STAFF"]')!;
-    expect(staffOption.textContent).toContain("Staff answers (2)");
+    expect(staffOption.textContent).toContain("Staff (2)");
     await userEvent.click(document.querySelector('[data-view="BOT"]')!);
     expect(rows()).toEqual(["628111"]);
-    await userEvent.click(document.querySelector('[data-view="ALL"]')!);
-    expect(rows()).toEqual(["628111", "628222", "628333"]);
   });
 
   it("tags every row Staff or Bot", async () => {
@@ -80,14 +78,14 @@ describe("who answers each chat", () => {
         onPick={() => {}}
       />,
     );
-    await userEvent.click(document.querySelector('[data-view="ALL"]')!);
     const row = (phone: string) =>
       document.querySelector<HTMLElement>(`[data-phone="${phone}"]`)!;
-    expect(within(row("628111")).getByText("Bot")).toBeTruthy();
     expect(within(row("628222")).getByText("Staff")).toBeTruthy();
     expect(
       row("628333").querySelector('[data-handler="STAFF"]'),
     ).not.toBeNull();
     expect(screen.queryAllByText("Staff")).toHaveLength(2);
+    await userEvent.click(document.querySelector('[data-view="BOT"]')!);
+    expect(within(row("628111")).getByText("Bot")).toBeTruthy();
   });
 });
