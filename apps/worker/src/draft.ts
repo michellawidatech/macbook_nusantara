@@ -193,6 +193,7 @@ import { IMAGE_KINDS, REPLY_KINDS } from "@nusantara/domain";
 import {
   DEFAULT_PERSONA,
   abStaffThreads,
+  botGroupThreads,
   loadChatbotModel,
   loadNotifyNumbers,
   loadTesters,
@@ -505,6 +506,10 @@ interface Candidate {
  * memory row at all is a candidate, which is the majority of them and the same
  * answer the column's `DEFAULT true` gives.
  *
+ * In the A/B test's BOT group (`botGroup`, 2027-01-01) only a PERSON's
+ * switch-off counts: a row saying `autoReply = false` with nobody named on it
+ * is the column's default or a blanket switch-off (`botSwitchedOff`).
+ *
  * Excluded threads keep their rows at BARU. That is the same choice the
  * dormancy branch below makes and for the same reason: switching the bot back
  * on for this customer should answer the backlog, not find it already stamped
@@ -541,6 +546,8 @@ async function quietCandidates(
   skipInstagram = false,
   /** When the pass is running, for the A/B test's groups. */
   now: Date = new Date(),
+  /** The A/B test's BOT group right now (`botGroupThreads`). */
+  botGroup: readonly string[] = [],
 ): Promise<Candidate[]> {
   const paused = [
     ...(await staffActiveThreads(db, staffActiveSince)).keys(),
@@ -567,6 +574,8 @@ async function quietCandidates(
                FROM "WaThreadMemory" t
               WHERE t."from" = "WaMessage"."from"
                 AND t."autoReply" = false
+                AND NOT (t."from" = ANY(${botGroup}::text[])
+                         AND t."autoReplyById" IS NULL)
            )
        AND NOT ("from" = ANY(${paused}::text[]))
        AND NOT (${skipInstagram} AND "from" LIKE 'ig:%')
@@ -793,6 +802,9 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
   const earlySettings = chatbotSettings(client !== null);
 
   const at = now();
+  // The A/B test's BOT group, read once per pass: answered in full, whatever
+  // the default switch says and however many replies it has had.
+  const botGroup = await botGroupThreads(db, at);
   const candidates = await quietCandidates(
     db,
     new Date(at.getTime() - waits.minMs),
@@ -803,6 +815,7 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
     // muted thread, so switching it back on answers what is waiting.
     !(await loadInstagramBot(db)),
     at,
+    botGroup,
   );
 
   const due: Candidate[] = [];
@@ -955,13 +968,15 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
         return;
       }
       // The bot's replies for this conversation are used up (owner,
-      // 2026-12-20): a person takes the chat from here.
+      // 2026-12-20): a person takes the chat from here. Never in the A/B
+      // test's BOT group, which has no limit.
       if (
-        await handOverAtLimit(db, from, {
+        !botGroup.includes(from) &&
+        (await handOverAtLimit(db, from, {
           now: now(),
           maxBatch,
           limit: deps.replyLimit ?? BOT_REPLY_LIMIT,
-        })
+        }))
       ) {
         escalated += 1;
         logger.info(

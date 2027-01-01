@@ -21,6 +21,7 @@ import {
   ESCALATE_AFTER_MS,
   ESCALATE_LOOKBACK_MS,
   POS_PUBLIC_URL,
+  botGroupThreads,
   escalationNumber,
   escalationText,
 } from "@nusantara/agent";
@@ -47,6 +48,11 @@ export async function escalatePass(
   const cutoff = new Date(now.getTime() - afterMs);
   const floor = new Date(now.getTime() - ESCALATE_LOOKBACK_MS);
 
+  // The A/B test's BOT group: a default switch-off there is not one, so its
+  // unanswered lines are the bot's, not waiting on a person. A hand-over
+  // (PERLU_STAF) escalates as everywhere else.
+  const botGroup = await botGroupThreads(db, now);
+
   // The oldest waiting line per chat, and the newest one's words.
   const waiting = await db.$queryRaw<
     Array<{ from: string; oldestAt: Date; text: string | null }>
@@ -61,7 +67,9 @@ export async function escalatePass(
        AND (m."status" = 'PERLU_STAF'
             OR (m."status" = 'BARU' AND EXISTS (
                   SELECT 1 FROM "WaThreadMemory" t
-                   WHERE t."from" = m."from" AND t."autoReply" = false)))
+                   WHERE t."from" = m."from" AND t."autoReply" = false
+                     AND NOT (t."from" = ANY(${botGroup}::text[])
+                              AND t."autoReplyById" IS NULL))))
        AND m."ts" > (${floor}::timestamptz AT TIME ZONE 'UTC')
      GROUP BY m."from"
     HAVING MIN(m."ts") <= (${cutoff}::timestamptz AT TIME ZONE 'UTC')

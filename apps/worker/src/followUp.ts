@@ -51,6 +51,7 @@
  */
 
 import {
+  botGroupThreads,
   finishReply,
   followUps,
   isInstagramThread,
@@ -72,6 +73,7 @@ import {
 import type { Logger } from "@nusantara/logging";
 import { WINDOW_MS } from "@nusantara/whatsapp";
 import {
+  botSwitchedOff,
   isIgThread,
   jakartaClock,
   jakartaDay,
@@ -237,6 +239,7 @@ async function remindVisits(
   deps: FollowUpDeps,
   now: Date,
   max: number,
+  botGroup: ReadonlySet<string>,
 ): Promise<number> {
   const { db, logger } = deps;
   const visits = await db.reservation.findMany({
@@ -289,9 +292,9 @@ async function remindVisits(
     const to = waIdOf(v.phone!);
     const memory = await db.waThreadMemory.findUnique({
       where: { from: to },
-      select: { autoReply: true },
+      select: { autoReply: true, autoReplyById: true },
     });
-    if (memory?.autoReply === false) continue;
+    if (botSwitchedOff(memory, botGroup.has(to))) continue;
     const last = await lastInbound(db, to);
     const inWindow =
       last !== null &&
@@ -362,6 +365,7 @@ async function remindDpHolds(
   deps: FollowUpDeps,
   now: Date,
   max: number,
+  botGroup: ReadonlySet<string>,
 ): Promise<number> {
   const { db, logger } = deps;
   const holds = await db.reservation.findMany({
@@ -412,9 +416,9 @@ async function remindDpHolds(
     const to = waIdOf(h.phone!);
     const memory = await db.waThreadMemory.findUnique({
       where: { from: to },
-      select: { autoReply: true },
+      select: { autoReply: true, autoReplyById: true },
     });
-    if (memory?.autoReply === false) continue;
+    if (botSwitchedOff(memory, botGroup.has(to))) continue;
     const last = await lastInbound(db, to);
     // Never a stranger: a hold whose customer has never written to us is
     // staff's to phone, not the bot's to message.
@@ -526,11 +530,19 @@ async function nudgeLeads(
   deps: FollowUpDeps,
   now: Date,
   max: number,
+  botGroup: ReadonlySet<string>,
 ): Promise<number> {
   const { db, logger } = deps;
   const quietMs = deps.quietMs ?? LEAD_QUIET_MS;
   const leads = await db.waThreadMemory.findMany({
-    where: { leadAt: { not: null }, autoReply: true },
+    where: {
+      leadAt: { not: null },
+      // On, or the A/B BOT group's default switch-off (`botSwitchedOff`).
+      OR: [
+        { autoReply: true },
+        { autoReplyById: null, from: { in: [...botGroup] } },
+      ],
+    },
     select: {
       from: true,
       leadAt: true,
@@ -623,10 +635,13 @@ export async function followUpPass(
 ): Promise<FollowUpPassResult> {
   const now = (deps.now ?? (() => new Date()))();
   const max = deps.maxPerTick ?? 10;
+  // The A/B test's BOT group, read once per pass: only a person's switch-off
+  // keeps a follow-up from one of them.
+  const botGroup = new Set(await botGroupThreads(deps.db, now));
   let reminded = 0;
   let nudged = 0;
   try {
-    reminded = await remindVisits(deps, now, max);
+    reminded = await remindVisits(deps, now, max, botGroup);
   } catch (err) {
     deps.logger.error(
       {
@@ -640,7 +655,7 @@ export async function followUpPass(
   }
   let dpReminded = 0;
   try {
-    dpReminded = await remindDpHolds(deps, now, max);
+    dpReminded = await remindDpHolds(deps, now, max, botGroup);
   } catch (err) {
     deps.logger.error(
       {
@@ -653,7 +668,7 @@ export async function followUpPass(
     );
   }
   try {
-    nudged = await nudgeLeads(deps, now, max);
+    nudged = await nudgeLeads(deps, now, max, botGroup);
   } catch (err) {
     deps.logger.error(
       {

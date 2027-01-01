@@ -25,11 +25,13 @@
  */
 
 import { Prisma, type PrismaClient } from "@nusantara/db";
+import { botSwitchedOff } from "@nusantara/domain";
 import type { Logger } from "@nusantara/logging";
 import {
   BOT_STALE_MS,
   STAFF_ACTIVE_MS,
   abStaffThreads,
+  botGroupThreads,
   isInstagramThread,
   loadInstagramBot,
 } from "@nusantara/agent";
@@ -120,7 +122,12 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
   const [memories, staff, instagramOn, staffNumbers] = await Promise.all([
     db.waThreadMemory.findMany({
       where: { from: { in: froms } },
-      select: { from: true, autoReply: true, leaseUntil: true },
+      select: {
+        from: true,
+        autoReply: true,
+        autoReplyById: true,
+        leaseUntil: true,
+      },
     }),
     staffActiveThreads(
       db,
@@ -135,6 +142,8 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
   // A chat in the A/B test's STAFF group (2026-12-28) is a person's, like a
   // muted one: no holding line in the bot's name.
   const abStaff = new Set(await abStaffThreads(db, now));
+  // In its BOT group only a person's switch-off leaves a chat to a person.
+  const botGroup = new Set(await botGroupThreads(db, now));
   const memoryOf = new Map(memories.map((m) => [m.from, m]));
   const failures = deps.failures ?? processFailureLedger();
   const holder = deps.leaseHolder ?? leaseHolder();
@@ -148,7 +157,7 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
     const reason: StaleReason =
       // The bot switched off for this customer, or for all of Instagram
       // (owner, 2026-12-01): a person's, so no holding line in the bot's name.
-      memory?.autoReply === false ||
+      botSwitchedOff(memory ?? null, botGroup.has(t.from)) ||
       abStaff.has(t.from) ||
       (!instagramOn && isInstagramThread(t.from)) ||
       staffNumbers.includes(t.from)
