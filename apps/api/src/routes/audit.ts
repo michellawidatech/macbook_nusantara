@@ -3,18 +3,31 @@
  * docs/superpowers/specs/2026-11-18-chatbot-audit-design.md). Widatech only:
  * every route is behind `requireAuditor` (Staff.canViewAudit).
  *
- * A reader of what the worker's nightly review wrote, with three writes: a flag
+ * A reader of what the worker's nightly review wrote, with four writes: a
+ * proposal of the night's report can be applied, rejected or marked done
+ * (2027-01-01 — the app role holds UPDATE on the decision columns of
+ * "ChatReviewItem" alone; applying a knowledge answer writes
+ * "AgentKnowledge"), a flag
  * can be dismissed (and un-dismissed) — the app role holds UPDATE on those
  * two columns of "ChatReviewFlag" and nothing else — and the reviewer's
  * model can be picked (2026-11-20, `AppSetting chatbot.reviewModel`, read by
  * the worker at the start of each run) — and the review can be asked to
  * run now (`chatbot.reviewRequest`, the button form of `ops/run
  * chat-review`; the worker picks it up on its next tick).
+ *
+ * A flag is a FAULT only when it is BAD or IMPROVE and the checker did not
+ * reject it: a GOOD mark is praise, and an unchecked flag counts. Nothing
+ * here counts a flag any other way.
  */
 
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
-import type { Prisma, PrismaClient } from "@nusantara/db";
+import {
+  CHATBOT_STORE,
+  recordStoreChanges,
+  type Prisma,
+  type PrismaClient,
+} from "@nusantara/db";
 import {
   REVIEW_MODEL,
   REVIEW_MODELS,
@@ -69,7 +82,42 @@ const flagQuery = z.object({
 
 const idParam = z.object({ id: z.string().min(1).max(64) });
 
+/** The checker did not reject it: unchecked counts as confirmed. */
+const NOT_REJECTED = {
+  OR: [{ checkVerdict: null }, { checkVerdict: "CONFIRMED" }],
+} satisfies Prisma.ChatReviewFlagWhereInput;
+const FAULT = {
+  severity: { in: [...SEVERITIES] },
+  ...NOT_REJECTED,
+} satisfies Prisma.ChatReviewFlagWhereInput;
+
+const reportQuery = z.object({ runId: z.string().min(1).max(64).optional() });
+
+const ITEM_INCLUDE = {
+  decidedBy: { select: { name: true } },
+  threads: { select: { from: true, messageId: true }, orderBy: { id: "asc" } },
+} satisfies Prisma.ChatReviewItemInclude;
+
+const itemOut = (
+  i: Prisma.ChatReviewItemGetPayload<{ include: typeof ITEM_INCLUDE }>,
+) => ({
+  id: i.id,
+  kind: i.kind,
+  proposalKind: i.proposalKind,
+  text: i.text,
+  question: i.question,
+  answer: i.answer,
+  knowledgeId: i.knowledgeId,
+  status: i.status,
+  decidedAt: i.decidedAt,
+  decidedBy: i.decidedBy?.name ?? null,
+  recurred: i.recurred,
+  chats: i.threads.map((t) => ({ phone: t.from, messageId: t.messageId })),
+});
+
 const bad = (message: string) => new ApiError(400, "VALIDASI", message);
+const decided = () =>
+  new ApiError(409, "KONFLIK", "Usulan ini tidak bisa diubah dari statusnya.");
 
 /** A run as the dashboard reads it — money as a string, never a number. */
 const runOut = (r: {
@@ -107,7 +155,10 @@ export function auditRouter(deps: {
       const counts = runs.length
         ? await db.chatReviewFlag.groupBy({
             by: ["threadId", "category", "severity"],
-            where: { thread: { runId: { in: runs.map((r) => r.id) } } },
+            where: {
+              thread: { runId: { in: runs.map((r) => r.id) } },
+              ...FAULT,
+            },
             _count: { _all: true },
           })
         : [];
@@ -151,7 +202,8 @@ export function auditRouter(deps: {
       const f = q.data;
       const where: Prisma.ChatReviewFlagWhereInput = {
         ...(f.category.length ? { category: { in: f.category } } : {}),
-        ...(f.severity.length ? { severity: { in: f.severity } } : {}),
+        // Praise is never listed; a rejected flag is, with why.
+        severity: { in: f.severity.length ? f.severity : [...SEVERITIES] },
         ...(f.from || f.to
           ? {
               createdAt: {
@@ -200,6 +252,8 @@ export function auditRouter(deps: {
           severity: r.severity,
           quote: r.quote,
           suggestion: r.suggestion,
+          checkVerdict: r.checkVerdict,
+          checkReason: r.checkReason,
           createdAt: r.createdAt,
           dismissedAt: r.dismissedAt,
           dismissedBy: r.dismissedBy?.name ?? null,
@@ -289,7 +343,7 @@ export function auditRouter(deps: {
               reviewedFrom: true,
               reviewedTo: true,
               flags: {
-                where: { dismissedAt: null },
+                where: { dismissedAt: null, ...FAULT },
                 select: {
                   id: true,
                   messageId: true,
@@ -372,7 +426,12 @@ export function auditRouter(deps: {
       if (!p.success) return next(bad("Id tidak valid."));
       const t = await db.chatReviewThread.findUnique({
         where: { id: p.data.id },
-        include: { flags: { orderBy: { createdAt: "asc" } } },
+        include: {
+          flags: {
+            where: { severity: { in: [...SEVERITIES] } },
+            orderBy: { createdAt: "asc" },
+          },
+        },
       });
       if (!t) return next(notFound("Percakapan"));
       const rows = await db.waMessage.findMany({
@@ -427,6 +486,8 @@ export function auditRouter(deps: {
           severity: f.severity,
           quote: f.quote,
           suggestion: f.suggestion,
+          checkVerdict: f.checkVerdict,
+          checkReason: f.checkReason,
           dismissedAt: f.dismissedAt,
         })),
       });
@@ -460,6 +521,168 @@ export function auditRouter(deps: {
     };
   router.post("/flags/:id/dismiss", setDismissed(true));
   router.post("/flags/:id/undismiss", setDismissed(false));
+
+  // GET /api/audit/report?runId= — one night's report, the latest by
+  // default, and the nights there are to pick from.
+  router.get("/report", async (req, res, next) => {
+    try {
+      const q = reportQuery.safeParse(req.query);
+      if (!q.success) throw bad("Id tidak valid.");
+      const reports = await db.chatReviewReport.findMany({
+        orderBy: { run: { startedAt: "desc" } },
+        take: 30,
+        select: { runId: true, run: { select: { startedAt: true } } },
+      });
+      const runs = reports.map((r) => ({
+        runId: r.runId,
+        startedAt: r.run.startedAt,
+      }));
+      const runId = q.data.runId ?? runs[0]?.runId;
+      const report = runId
+        ? await db.chatReviewReport.findUnique({
+            where: { runId },
+            include: {
+              run: { select: { startedAt: true, model: true } },
+              items: {
+                orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+                include: ITEM_INCLUDE,
+              },
+            },
+          })
+        : null;
+      if (q.data.runId && !report) throw notFound("Laporan");
+      res.json({
+        runId: report?.runId ?? null,
+        startedAt: report?.run.startedAt ?? null,
+        model: report?.run.model ?? null,
+        insights: report?.insights ?? "",
+        wentWell: report?.wentWell ?? "",
+        wentWrong: report?.wentWrong ?? "",
+        items: report?.items.map(itemOut) ?? [],
+        runs,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // POST /api/audit/items/:id/apply | reject | done. OPEN → APPLIED or
+  // REJECTED; a rule note or POS item goes APPLIED → DONE once somebody has
+  // shipped or fixed it (a knowledge answer is in place the moment it is
+  // applied). The status is moved by a conditional UPDATE, so two presses
+  // cannot both win.
+  const decide =
+    (what: "apply" | "reject" | "done"): RequestHandler =>
+    async (req, res, next) => {
+      try {
+        const p = idParam.safeParse(req.params);
+        if (!p.success) throw bad("Id tidak valid.");
+        const item = await db.chatReviewItem.findUnique({
+          where: { id: p.data.id },
+        });
+        if (!item) throw notFound("Usulan");
+        const from = what === "done" ? "APPLIED" : "OPEN";
+        const to = {
+          apply: "APPLIED",
+          reject: "REJECTED",
+          done: "DONE",
+        } as const;
+        if (item.kind !== "PROPOSAL") throw decided();
+        if (what === "done" && item.proposalKind === "KB") throw decided();
+        const kb = what === "apply" && item.proposalKind === "KB";
+        const { question, answer } = item;
+        if (kb && (!question || !answer)) throw decided();
+
+        const now = new Date();
+        const staffId = req.staff!.id;
+        const audit = {
+          storeId: storeOfRequest(req),
+          at: now,
+          staffId,
+          requestId: req.get("x-request-id") ?? null,
+          ip: req.ip ?? null,
+        };
+        await db.$transaction(async (tx) => {
+          const moved = await tx.chatReviewItem.updateMany({
+            where: { id: item.id, status: from },
+            data: { status: to[what], decidedAt: now, decidedById: staffId },
+          });
+          if (moved.count === 0) throw decided();
+          if (!kb) {
+            await tx.auditLog.create({
+              data: {
+                ...audit,
+                entity: "ChatReviewItem",
+                entityId: item.id,
+                action: "UPDATE",
+                field: "status",
+                before: from,
+                after: to[what],
+              },
+            });
+            return;
+          }
+          const data = { question: question!, answer: answer!, updatedAt: now };
+          const before = item.knowledgeId
+            ? await tx.agentKnowledge.findUnique({
+                where: { id: item.knowledgeId },
+                select: { id: true, question: true, answer: true },
+              })
+            : null;
+          let knowledgeId: string;
+          if (before) {
+            // Whether it is switched on stays as staff left it.
+            await tx.agentKnowledge.update({ where: { id: before.id }, data });
+            knowledgeId = before.id;
+          } else {
+            const row = await tx.agentKnowledge.create({
+              data: {
+                ...data,
+                active: true,
+                createdById: staffId,
+                createdAt: now,
+              },
+              select: { id: true },
+            });
+            knowledgeId = row.id;
+            await tx.chatReviewItem.update({
+              where: { id: item.id },
+              data: { knowledgeId },
+              select: { id: true },
+            });
+          }
+          // The knowledge base is the chatbot's store's, whoever presses.
+          await recordStoreChanges(tx, CHATBOT_STORE, [
+            ["knowledge", knowledgeId],
+          ]);
+          await tx.auditLog.create({
+            data: {
+              ...audit,
+              entity: "AgentKnowledge",
+              entityId: knowledgeId,
+              action: before ? "UPDATE" : "CREATE",
+              before: before
+                ? JSON.stringify({
+                    question: before.question,
+                    answer: before.answer,
+                  })
+                : null,
+              after: JSON.stringify({ question, answer }),
+            },
+          });
+        });
+        const after = await db.chatReviewItem.findUniqueOrThrow({
+          where: { id: item.id },
+          include: ITEM_INCLUDE,
+        });
+        res.json({ item: itemOut(after) });
+      } catch (err) {
+        next(err);
+      }
+    };
+  router.post("/items/:id/apply", decide("apply"));
+  router.post("/items/:id/reject", decide("reject"));
+  router.post("/items/:id/done", decide("done"));
 
   // GET / PUT /api/audit/model — which model reviews the chats. The shop's
   // setup token is refused Sonnet 5.5, so the review could never run on it;
@@ -520,7 +743,7 @@ export function auditRouter(deps: {
 
   // GET /api/audit/score?days=7|30 — how good the bot was (owner,
   // 2026-11-23: "how many percent we get good, break it down"). Every window
-  // reviewed in the period, its OPEN flags (a dismissed one was a person
+  // reviewed in the period, its OPEN faults (a dismissed one was a person
   // saying the reviewer was wrong) and how many bot replies it held — those
   // in one query, not one per window. `reviewScore` does the arithmetic.
   router.get("/score", async (req, res, next) => {
@@ -535,7 +758,7 @@ export function auditRouter(deps: {
         select: {
           id: true,
           flags: {
-            where: { dismissedAt: null },
+            where: { dismissedAt: null, ...FAULT },
             select: { category: true, severity: true, messageId: true },
           },
         },
@@ -555,7 +778,7 @@ export function auditRouter(deps: {
         days: q.data.days,
         ...reviewScore(
           threads.map((t) => ({
-            // A GOOD mark is praise, not a fault: it never counts here.
+            // FAULT already left GOOD out; this says so to the types.
             flags: t.flags.flatMap((f) =>
               f.severity === "GOOD" ? [] : [{ ...f, severity: f.severity }],
             ),
