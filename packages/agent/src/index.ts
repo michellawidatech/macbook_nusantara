@@ -488,6 +488,7 @@ export {
   abExcluded,
   abNewThreads,
   abStaffThreads,
+  botGroupThreads,
   loadAbConfig,
   loadAbState,
   type AbState,

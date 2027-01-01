@@ -19,6 +19,7 @@ import {
   AB_KEYS,
   abRunning,
   assignArms,
+  botGroupActive,
   inAbWindow,
   parseAbConfig,
   type AbConfig,
@@ -92,6 +93,8 @@ export interface AbState {
   readonly running: boolean;
   /** The group of every thread in the test so far. */
   readonly arms: Map<string, ChatArm>;
+  /** When each of those threads first wrote in. */
+  readonly firstAt: ReadonlyMap<string, Date>;
   /** STAFF/OVERFLOW threads a colleague switched the bot back on for. */
   readonly switchedOn: Set<string>;
 }
@@ -102,9 +105,16 @@ export async function loadAbState(
 ): Promise<AbState> {
   const cfg = await loadAbConfig(db);
   if (!cfg) {
-    return { cfg, running: false, arms: new Map(), switchedOn: new Set() };
+    return {
+      cfg,
+      running: false,
+      arms: new Map(),
+      firstAt: new Map(),
+      switchedOn: new Set(),
+    };
   }
-  const arms = assignArms(await abNewThreads(db, cfg, now), cfg);
+  const threads = await abNewThreads(db, cfg, now);
+  const arms = assignArms(threads, cfg);
   const staffSide = [...arms].filter(([, a]) => a !== "BOT").map(([f]) => f);
   const switched =
     staffSide.length === 0
@@ -121,6 +131,7 @@ export async function loadAbState(
     cfg,
     running: abRunning(cfg, now),
     arms,
+    firstAt: new Map(threads.map((t) => [t.from, t.firstAt])),
     switchedOn: new Set(switched.map((s) => s.from)),
   };
 }
@@ -138,5 +149,22 @@ export async function abStaffThreads(
   if (!state.running) return [];
   return [...state.arms]
     .filter(([f, a]) => a !== "BOT" && !state.switchedOn.has(f))
+    .map(([f]) => f);
+}
+
+/**
+ * The bot's group right now: every BOT chat of a running test and, once it is
+ * stopped, those still inside the 14 days after their first message
+ * (`botGroupActive`).
+ */
+export async function botGroupThreads(
+  db: Db,
+  now: Date = new Date(),
+): Promise<string[]> {
+  const state = await loadAbState(db, now);
+  return [...state.arms]
+    .filter(([f, a]) =>
+      botGroupActive(a, state.firstAt.get(f), state.running, now),
+    )
     .map(([f]) => f);
 }

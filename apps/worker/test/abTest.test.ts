@@ -10,6 +10,7 @@ import { createLogger } from "@nusantara/logging";
 import { AB_KEYS, abBucket } from "@nusantara/domain";
 import {
   abStaffThreads,
+  botGroupThreads,
   loadAbState,
   TESTERS_SETTING_KEY,
 } from "@nusantara/agent";
@@ -177,6 +178,42 @@ describe("A/B groups", () => {
     expect(await abStaffThreads(agent, new Date(now.getTime() + MIN))).toEqual(
       [],
     );
+  });
+});
+
+describe("the bot group", () => {
+  const DAY = 24 * 60 * MIN;
+  const now = new Date(START.getTime() + 30 * DAY);
+
+  it("lists BOT chats of a running test, never STAFF ones", async () => {
+    const at = new Date(now.getTime() - 2 * DAY);
+    await setTest(25, 10, START);
+    const bot = numberIn(true);
+    const staff = numberIn(false);
+    await say(bot, at);
+    await say(staff, at);
+    expect(await botGroupThreads(agent, now)).toEqual([bot]);
+    const state = await loadAbState(agent, now);
+    expect(state.firstAt.get(bot)).toEqual(at);
+  });
+
+  it("keeps a BOT chat for 14 days after its first message once stopped", async () => {
+    await setTest(100, 10);
+    const old = "628100000008";
+    await say(old, new Date(now.getTime() - 21 * DAY));
+    const recent = "628100000007";
+    await say(recent, new Date(now.getTime() - 13 * DAY));
+    const end = new Date(now.getTime() - 12 * DAY);
+    await owner.appSetting.create({
+      data: { key: AB_KEYS.end, value: end.toISOString(), updatedAt: now },
+    });
+    expect(await botGroupThreads(agent, now)).toEqual([recent]);
+  });
+
+  it("is empty when no test was ever set up", async () => {
+    await say(numberIn(true), new Date(now.getTime() - DAY));
+    expect(await botGroupThreads(agent, now)).toEqual([]);
+    expect((await loadAbState(agent, now)).firstAt.size).toBe(0);
   });
 });
 
