@@ -137,34 +137,50 @@ export async function loadAbState(
 }
 
 /**
- * The threads the bot must leave to staff right now: the STAFF and OVERFLOW
+ * Both groups as they stand right now, from one read of the test — for a pass
+ * that needs the two of them.
+ *
+ * `staff`: the threads the bot must leave to staff — the STAFF and OVERFLOW
  * groups of a RUNNING test, less any a colleague switched the bot on for.
- * Empty when no test runs, so every caller can splice it in unconditionally.
+ *
+ * `botGroup`: every BOT chat of a running test and, once it is stopped, those
+ * still inside the 14 days after their first message (`botGroupActive`).
+ *
+ * Both are empty when no test was set up, so a caller can splice them in
+ * unconditionally.
  */
+export async function abGroups(
+  db: Db,
+  now: Date = new Date(),
+): Promise<{ staff: string[]; botGroup: string[] }> {
+  const state = await loadAbState(db, now);
+  const arms = [...state.arms];
+  return {
+    staff: state.running
+      ? arms
+          .filter(([f, a]) => a !== "BOT" && !state.switchedOn.has(f))
+          .map(([f]) => f)
+      : [],
+    botGroup: arms
+      .filter(([f, a]) =>
+        botGroupActive(a, state.firstAt.get(f), state.running, now),
+      )
+      .map(([f]) => f),
+  };
+}
+
+/** The threads the bot must leave to staff right now (`abGroups`). */
 export async function abStaffThreads(
   db: Db,
   now: Date = new Date(),
 ): Promise<string[]> {
-  const state = await loadAbState(db, now);
-  if (!state.running) return [];
-  return [...state.arms]
-    .filter(([f, a]) => a !== "BOT" && !state.switchedOn.has(f))
-    .map(([f]) => f);
+  return (await abGroups(db, now)).staff;
 }
 
-/**
- * The bot's group right now: every BOT chat of a running test and, once it is
- * stopped, those still inside the 14 days after their first message
- * (`botGroupActive`).
- */
+/** The bot's group right now (`abGroups`). */
 export async function botGroupThreads(
   db: Db,
   now: Date = new Date(),
 ): Promise<string[]> {
-  const state = await loadAbState(db, now);
-  return [...state.arms]
-    .filter(([f, a]) =>
-      botGroupActive(a, state.firstAt.get(f), state.running, now),
-    )
-    .map(([f]) => f);
+  return (await abGroups(db, now)).botGroup;
 }

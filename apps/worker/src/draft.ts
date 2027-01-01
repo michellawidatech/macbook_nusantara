@@ -192,8 +192,7 @@ import { isWithinWindow } from "@nusantara/whatsapp";
 import { IMAGE_KINDS, REPLY_KINDS } from "@nusantara/domain";
 import {
   DEFAULT_PERSONA,
-  abStaffThreads,
-  botGroupThreads,
+  abGroups,
   loadChatbotModel,
   loadNotifyNumbers,
   loadTesters,
@@ -544,17 +543,15 @@ async function quietCandidates(
   limit: number,
   /** The Instagram switch is off: no `ig:` thread is a candidate. */
   skipInstagram = false,
-  /** When the pass is running, for the A/B test's groups. */
-  now: Date = new Date(),
-  /** The A/B test's BOT group right now (`botGroupThreads`). */
-  botGroup: readonly string[] = [],
+  /** The A/B test's two groups right now (`abGroups`). */
+  ab: { staff: readonly string[]; botGroup: readonly string[] },
 ): Promise<Candidate[]> {
   const paused = [
     ...(await staffActiveThreads(db, staffActiveSince)).keys(),
     // The A/B test (owner, 2026-12-28): a new chat in the STAFF group is
     // never answered by the bot. Its rows stay BARU, which the inbox shows
     // as waiting for a person — exactly what a muted thread does.
-    ...(await abStaffThreads(db, now)),
+    ...ab.staff,
     // Staff alert numbers (2026-10-28): a colleague answering an alert with
     // "ok" is not a customer, and the bot never answers them — unless the
     // number is a tester too, whose chats ARE the bot's to answer.
@@ -574,7 +571,7 @@ async function quietCandidates(
                FROM "WaThreadMemory" t
               WHERE t."from" = "WaMessage"."from"
                 AND t."autoReply" = false
-                AND NOT (t."from" = ANY(${botGroup}::text[])
+                AND NOT (t."from" = ANY(${ab.botGroup}::text[])
                          AND t."autoReplyById" IS NULL)
            )
        AND NOT ("from" = ANY(${paused}::text[]))
@@ -802,9 +799,10 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
   const earlySettings = chatbotSettings(client !== null);
 
   const at = now();
-  // The A/B test's BOT group, read once per pass: answered in full, whatever
-  // the default switch says and however many replies it has had.
-  const botGroup = await botGroupThreads(db, at);
+  // The A/B test's groups, read once per pass. The BOT group is answered in
+  // full, whatever the default switch says and however many replies it had.
+  const ab = await abGroups(db, at);
+  const botGroup = ab.botGroup;
   const candidates = await quietCandidates(
     db,
     new Date(at.getTime() - waits.minMs),
@@ -814,8 +812,7 @@ export async function draftPass(deps: DraftDeps): Promise<DraftPassResult> {
     // Chatbot → Settings → Instagram (owner, 2026-12-01). Left at BARU like a
     // muted thread, so switching it back on answers what is waiting.
     !(await loadInstagramBot(db)),
-    at,
-    botGroup,
+    ab,
   );
 
   const due: Candidate[] = [];

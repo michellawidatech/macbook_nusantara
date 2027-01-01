@@ -30,8 +30,7 @@ import type { Logger } from "@nusantara/logging";
 import {
   BOT_STALE_MS,
   STAFF_ACTIVE_MS,
-  abStaffThreads,
-  botGroupThreads,
+  abGroups,
   isInstagramThread,
   loadInstagramBot,
 } from "@nusantara/agent";
@@ -141,9 +140,10 @@ export async function stalePass(deps: StaleDeps): Promise<StalePassResult> {
   ]);
   // A chat in the A/B test's STAFF group (2026-12-28) is a person's, like a
   // muted one: no holding line in the bot's name.
-  const abStaff = new Set(await abStaffThreads(db, now));
+  const ab = await abGroups(db, now);
+  const abStaff = new Set(ab.staff);
   // In its BOT group only a person's switch-off leaves a chat to a person.
-  const botGroup = new Set(await botGroupThreads(db, now));
+  const botGroup = new Set(ab.botGroup);
   const memoryOf = new Map(memories.map((m) => [m.from, m]));
   const failures = deps.failures ?? processFailureLedger();
   const holder = deps.leaseHolder ?? leaseHolder();

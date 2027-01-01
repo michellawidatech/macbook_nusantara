@@ -21,6 +21,11 @@
  *    *"Halo kak 😊 unit {unit} masih kami tahan sampai {tanggal} ya. Kalau
  *    mau dilunasi atau datang ambil, kabari kami aja kak 🙏"* — once per hold.
  *
+ * ## Never to the A/B test's STAFF group
+ *
+ * *"Staff is completely by human"* (owner): while a test runs, a STAFF or
+ * OVERFLOW chat gets no reminder and no nudge.
+ *
  * ## Never twice, never inside a transaction with the network
  *
  * Each message is an `Outbox` WA_REPLY whose payload carries `followUp` (and
@@ -51,7 +56,7 @@
  */
 
 import {
-  botGroupThreads,
+  abGroups,
   finishReply,
   followUps,
   isInstagramThread,
@@ -100,6 +105,12 @@ export interface FollowUpPassResult {
   readonly nudged: number;
   /** DP holds reminded a day before they run out (2026-10-27). */
   readonly dpReminded?: number;
+}
+
+/** The A/B test's groups, as one pass read them. */
+interface Groups {
+  readonly staff: ReadonlySet<string>;
+  readonly botGroup: ReadonlySet<string>;
 }
 
 /** Every visit, hold and unit a follow-up reads is Gading Serpong's (2026-12-04). */
@@ -239,7 +250,7 @@ async function remindVisits(
   deps: FollowUpDeps,
   now: Date,
   max: number,
-  botGroup: ReadonlySet<string>,
+  ab: Groups,
 ): Promise<number> {
   const { db, logger } = deps;
   const visits = await db.reservation.findMany({
@@ -290,11 +301,12 @@ async function remindVisits(
     const kind = dueReminder(v.scheduledFor!, v.createdAt, now);
     if (kind === null) continue;
     const to = waIdOf(v.phone!);
+    if (ab.staff.has(to)) continue;
     const memory = await db.waThreadMemory.findUnique({
       where: { from: to },
       select: { autoReply: true, autoReplyById: true },
     });
-    if (botSwitchedOff(memory, botGroup.has(to))) continue;
+    if (botSwitchedOff(memory, ab.botGroup.has(to))) continue;
     const last = await lastInbound(db, to);
     const inWindow =
       last !== null &&
@@ -365,7 +377,7 @@ async function remindDpHolds(
   deps: FollowUpDeps,
   now: Date,
   max: number,
-  botGroup: ReadonlySet<string>,
+  ab: Groups,
 ): Promise<number> {
   const { db, logger } = deps;
   const holds = await db.reservation.findMany({
@@ -414,11 +426,12 @@ async function remindDpHolds(
     const paidAt = dp.recordedAt ?? dp.paidAt;
     if (paidAt !== null && paidAt >= remindAt) continue;
     const to = waIdOf(h.phone!);
+    if (ab.staff.has(to)) continue;
     const memory = await db.waThreadMemory.findUnique({
       where: { from: to },
       select: { autoReply: true, autoReplyById: true },
     });
-    if (botSwitchedOff(memory, botGroup.has(to))) continue;
+    if (botSwitchedOff(memory, ab.botGroup.has(to))) continue;
     const last = await lastInbound(db, to);
     // Never a stranger: a hold whose customer has never written to us is
     // staff's to phone, not the bot's to message.
@@ -530,7 +543,7 @@ async function nudgeLeads(
   deps: FollowUpDeps,
   now: Date,
   max: number,
-  botGroup: ReadonlySet<string>,
+  ab: Groups,
 ): Promise<number> {
   const { db, logger } = deps;
   const quietMs = deps.quietMs ?? LEAD_QUIET_MS;
@@ -540,7 +553,7 @@ async function nudgeLeads(
       // On, or the A/B BOT group's default switch-off (`botSwitchedOff`).
       OR: [
         { autoReply: true },
-        { autoReplyById: null, from: { in: [...botGroup] } },
+        { autoReplyById: null, from: { in: [...ab.botGroup] } },
       ],
     },
     select: {
@@ -560,6 +573,7 @@ async function nudgeLeads(
   let queued = 0;
   for (const m of leads) {
     if (!instagramOn && isInstagramThread(m.from)) continue;
+    if (ab.staff.has(m.from)) continue;
     if (queued >= max) break;
     // Only a lead marked since the thread last started over (Clear chat or
     // a tester's /new, 2026-10-27) is nudged.
@@ -635,13 +649,18 @@ export async function followUpPass(
 ): Promise<FollowUpPassResult> {
   const now = (deps.now ?? (() => new Date()))();
   const max = deps.maxPerTick ?? 10;
-  // The A/B test's BOT group, read once per pass: only a person's switch-off
-  // keeps a follow-up from one of them.
-  const botGroup = new Set(await botGroupThreads(deps.db, now));
+  // The A/B test's groups, read once per pass. A STAFF or OVERFLOW chat gets
+  // nothing from the bot; in the BOT group only a person's switch-off keeps a
+  // follow-up from a customer.
+  const groups = await abGroups(deps.db, now);
+  const ab: Groups = {
+    staff: new Set(groups.staff),
+    botGroup: new Set(groups.botGroup),
+  };
   let reminded = 0;
   let nudged = 0;
   try {
-    reminded = await remindVisits(deps, now, max, botGroup);
+    reminded = await remindVisits(deps, now, max, ab);
   } catch (err) {
     deps.logger.error(
       {
@@ -655,7 +674,7 @@ export async function followUpPass(
   }
   let dpReminded = 0;
   try {
-    dpReminded = await remindDpHolds(deps, now, max, botGroup);
+    dpReminded = await remindDpHolds(deps, now, max, ab);
   } catch (err) {
     deps.logger.error(
       {
@@ -668,7 +687,7 @@ export async function followUpPass(
     );
   }
   try {
-    nudged = await nudgeLeads(deps, now, max, botGroup);
+    nudged = await nudgeLeads(deps, now, max, ab);
   } catch (err) {
     deps.logger.error(
       {

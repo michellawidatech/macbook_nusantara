@@ -166,6 +166,17 @@ describe("the draft pass", () => {
     expect((await row(fourth.id)).status).toBe("DIJAWAB_AGEN");
   });
 
+  it("keeps a default switch-off for a chat from before the test", async () => {
+    await switchedOff(BOT);
+    await say(BOT, new Date(START.getTime() - 60 * MIN), {
+      answeredAt: new Date(START.getTime() - 59 * MIN),
+    });
+    const m = await say(BOT, T0);
+    await pass(after(2));
+    expect((await row(m.id)).status).toBe("BARU");
+    expect(await sentTo(BOT)).toBe(0);
+  });
+
   it("still never answers the staff group", async () => {
     await switchedOff(STAFF);
     const m = await say(STAFF, T0);
@@ -227,10 +238,10 @@ describe("escalating to the owner", () => {
 
 describe("the follow-ups", () => {
   /** A visit tomorrow at this time: the day-before reminder is due. */
-  const visit = () =>
+  const visit = (phone = BOT) =>
     owner.reservation.create({
       data: {
-        phone: `+${BOT}`,
+        phone: `+${phone}`,
         status: "TERJADWAL",
         source: "AGEN",
         scheduledFor: new Date(after(30).getTime() + 23 * 60 * MIN),
@@ -262,8 +273,15 @@ describe("the follow-ups", () => {
     expect(await reminded()).toBe(0);
   });
 
-  /** A quiet hot lead who asked about a unit 21 hours ago. */
-  async function lead(byId: string | null): Promise<number> {
+  it("writes nothing to a staff-group visit with no memory row", async () => {
+    await say(STAFF, T0, { answeredAt: after(1) });
+    await visit(STAFF);
+    expect(await reminded()).toBe(0);
+    expect(await sentTo(STAFF)).toBe(0);
+  });
+
+  /** One unit on the shelf, or held. */
+  async function shelf(status: "TERSEDIA" | "DIRESERVASI") {
     await owner.location.create({
       data: {
         id: "loc_g",
@@ -312,7 +330,7 @@ describe("the follow-ups", () => {
         id: "u_g",
         serial: "SERG",
         skuId: "sku_g",
-        status: "TERSEDIA",
+        status,
         locationId: "loc_g",
         buy: 1n,
         landed: 1n,
@@ -321,14 +339,22 @@ describe("the follow-ups", () => {
         version: 1,
       },
     });
-    await switchedOff(BOT, byId);
-    const asked = await say(BOT, T0, { answeredAt: after(1) });
+  }
+
+  /** A quiet hot lead who asked about a unit 21 hours ago. */
+  async function lead(
+    from: string,
+    memory: () => Promise<unknown>,
+  ): Promise<number> {
+    await shelf("TERSEDIA");
+    await memory();
+    const asked = await say(from, T0, { answeredAt: after(1) });
     await owner.waMessage.update({
       where: { id: asked.id },
       data: { entities: { units: ["SERG"] } },
     });
     await owner.waThreadMemory.update({
-      where: { from: BOT },
+      where: { from },
       data: { leadScore: 80, leadAt: T0 },
     });
     return (
@@ -342,10 +368,89 @@ describe("the follow-ups", () => {
   }
 
   it("nudges a quiet bot-group lead", async () => {
-    expect(await lead(null)).toBe(1);
+    expect(await lead(BOT, () => switchedOff(BOT))).toBe(1);
   });
 
   it("does not nudge one a person switched off", async () => {
-    expect(await lead(PERSON)).toBe(0);
+    expect(await lead(BOT, () => switchedOff(BOT, PERSON))).toBe(0);
+  });
+
+  it("does not nudge a staff-group lead whose switch says on", async () => {
+    const on = () =>
+      owner.waThreadMemory.create({
+        data: {
+          from: STAFF,
+          summaryTurns: 0,
+          clarifyCount: 0,
+          autoReply: true,
+          updatedAt: START,
+        },
+      });
+    expect(await lead(STAFF, on)).toBe(0);
+  });
+
+  /** A DP hold that runs out in 20 hours, paid two days before the test. */
+  async function dpReminded(phone: string): Promise<number> {
+    await shelf("DIRESERVASI");
+    await owner.paymentMethod.create({
+      data: {
+        id: "pm_g",
+        code: "TRANSFER",
+        label: "Transfer",
+        builtIn: true,
+        forPo: true,
+        forSale: true,
+        active: true,
+        sortOrder: 1,
+        createdAt: START,
+      },
+    });
+    await owner.reservation.create({
+      data: {
+        id: "rv_g",
+        phone: `+${phone}`,
+        status: "TERJADWAL",
+        source: "STAF",
+        createdAt: START,
+        heldUntil: new Date(after(30).getTime() + 20 * 60 * MIN),
+        items: { create: { unitId: "u_g", skuId: "sku_g", qty: 1 } },
+      },
+    });
+    const paid = new Date(START.getTime() - 48 * 60 * MIN);
+    await owner.payment.create({
+      data: {
+        reservationId: "rv_g",
+        direction: "MASUK",
+        methodId: "pm_g",
+        amount: 500_000n,
+        status: "LUNAS",
+        paidAt: paid,
+        recordedAt: paid,
+        staffId: PERSON,
+      },
+    });
+    await say(phone, T0, { answeredAt: after(1) });
+    const result = await followUpPass({
+      db: agent,
+      logger,
+      transport: "cloud",
+      now: () => after(30),
+    });
+    return result.dpReminded ?? 0;
+  }
+
+  it("reminds a bot-group DP hold despite the default switch-off", async () => {
+    await switchedOff(BOT);
+    expect(await dpReminded(BOT)).toBe(1);
+  });
+
+  it("sends no DP reminder once a person switched the chat off", async () => {
+    await switchedOff(BOT, PERSON);
+    expect(await dpReminded(BOT)).toBe(0);
+  });
+
+  it("sends a staff-group DP hold no reminder", async () => {
+    expect(await dpReminded(STAFF)).toBe(0);
+    expect(await sentTo(STAFF)).toBe(0);
   });
 });
