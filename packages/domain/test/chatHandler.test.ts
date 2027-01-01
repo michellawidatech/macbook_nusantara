@@ -12,6 +12,7 @@ const bot: ChatHandlerFacts = {
   replyLimit: 3,
   openTasks: 0,
   staffActive: false,
+  botGroup: false,
 };
 
 describe("who answers a chat (2026-12-28)", () => {
@@ -50,5 +51,11 @@ describe("who answers a chat (2026-12-28)", () => {
       chatHandler({ ...bot, handedOver: true, botTurns: 5, openTasks: 2 })
         .reason,
     ).toBe("HANDED_OVER");
+  });
+
+  it("never hands a bot-group chat over for its reply count", () => {
+    const f = { ...bot, botGroup: true, botTurns: 9, replyLimit: 3 };
+    expect(chatHandler(f)).toEqual({ handler: "BOT", reason: null });
+    expect(chatHandler({ ...f, handedOver: true }).reason).toBe("HANDED_OVER");
   });
 });

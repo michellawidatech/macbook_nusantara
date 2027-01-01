@@ -12,7 +12,8 @@
  * - `INSTAGRAM_OFF` — an Instagram DM while the Instagram bot is off;
  * - `HUMAN_WINDOW` — Instagram past 24 hours: only a person may reply;
  * - `HANDED_OVER` — the bot handed a message to a person and nobody answered;
- * - `LIMIT` — the bot has sent its replies for this conversation (24 h);
+ * - `LIMIT` — the bot has sent its replies for this conversation (24 h),
+ *   unless the chat is in the A/B test's bot group, which has no limit;
  * - `TASK` — an open task (negotiation, closing, a DP to verify…);
  * - `STAFF_ACTIVE` — a colleague replied in the last 15 minutes, so the bot
  *   stays out.
@@ -35,7 +36,9 @@ export type StaffReason =
 export interface ChatHandlerFacts {
   /** The A/B test keeps the bot out of this chat. */
   readonly abStaff: boolean;
-  /** `WaThreadMemory.autoReply`, true when no row. */
+  /** An active BOT-group chat (`botGroupActive`): no reply limit. */
+  readonly botGroup: boolean;
+  /** `WaThreadMemory.autoReply` read through `botSwitchedOff`; true when no row. */
   readonly autoReply: boolean;
   readonly instagram: boolean;
   /** The Instagram switch on Chatbot → Settings. */
@@ -68,7 +71,7 @@ export function chatHandler(f: ChatHandlerFacts): ChatHandlerReading {
           ? "HUMAN_WINDOW"
           : f.handedOver
             ? "HANDED_OVER"
-            : f.botTurns >= f.replyLimit
+            : !f.botGroup && f.botTurns >= f.replyLimit
               ? "LIMIT"
               : f.openTasks > 0
                 ? "TASK"

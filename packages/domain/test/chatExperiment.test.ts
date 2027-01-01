@@ -4,6 +4,8 @@ import {
   abBucket,
   abRunning,
   assignArms,
+  botGroupActive,
+  botSwitchedOff,
   inAbWindow,
   abDay,
   parseAbConfig,
@@ -159,5 +161,41 @@ describe("assignArms", () => {
     expect(a.get("62a")).toBe("BOT");
     expect(a.get("62b")).toBe("OVERFLOW");
     expect(b.get("62a")).toBe("BOT");
+  });
+});
+
+describe("the bot group (2027-01-01)", () => {
+  const first = new Date("2027-01-02T03:00:00Z");
+
+  it("is active while the test runs, and 14 days after its first message once stopped", () => {
+    expect(
+      botGroupActive("BOT", first, true, new Date("2027-02-20T00:00:00Z")),
+    ).toBe(true);
+    expect(
+      botGroupActive("BOT", first, false, new Date("2027-01-15T00:00:00Z")),
+    ).toBe(true);
+    expect(
+      botGroupActive("BOT", first, false, new Date("2027-01-16T03:00:01Z")),
+    ).toBe(false);
+    expect(botGroupActive("STAFF", first, true, first)).toBe(false);
+    expect(botGroupActive("OVERFLOW", first, true, first)).toBe(false);
+    expect(botGroupActive(undefined, undefined, true, first)).toBe(false);
+    expect(botGroupActive("BOT", undefined, false, first)).toBe(false);
+  });
+
+  it("only a person's switch-off silences a bot-group chat", () => {
+    const byNobody = { autoReply: false, autoReplyById: null };
+    const byStaff = { autoReply: false, autoReplyById: "s1" };
+    expect(botSwitchedOff(byNobody, true)).toBe(false);
+    expect(botSwitchedOff(byStaff, true)).toBe(true);
+    expect(botSwitchedOff({ autoReply: true, autoReplyById: "s1" }, true)).toBe(
+      false,
+    );
+    expect(botSwitchedOff(byNobody, false)).toBe(true);
+    expect(
+      botSwitchedOff({ autoReply: true, autoReplyById: null }, false),
+    ).toBe(false);
+    expect(botSwitchedOff(null, false)).toBe(false);
+    expect(botSwitchedOff(null, true)).toBe(false);
   });
 });

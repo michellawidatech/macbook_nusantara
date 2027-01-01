@@ -482,6 +482,7 @@ async function handlersFor(
         t.phone,
         chatHandler({
           abStaff: t.abStaff,
+          botGroup: false,
           autoReply: t.autoReply,
           instagram: t.phone.startsWith("ig:"),
           instagramBotOn,

@@ -154,3 +154,42 @@ export function assignArms(
   }
   return arms;
 }
+
+/**
+ * How long a BOT-group chat stays the bot's after the test is stopped, counted
+ * from its first message, so a customer is not dropped mid-conversation.
+ */
+export const BOT_GROUP_GRACE_DAYS = 14;
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/**
+ * Is this chat the bot's group right now? A BOT chat is, for as long as the
+ * test runs, and once it is stopped until 14 days after its first message.
+ */
+export function botGroupActive(
+  arm: ChatArm | undefined,
+  firstAt: Date | undefined,
+  running: boolean,
+  now: Date,
+): boolean {
+  if (arm !== "BOT") return false;
+  if (running) return true;
+  return (
+    !!firstAt &&
+    now.getTime() - firstAt.getTime() < BOT_GROUP_GRACE_DAYS * DAY_MS
+  );
+}
+
+/**
+ * Has the bot been switched off for this chat? `m` is its `WaThreadMemory`,
+ * null when there is none. In a BOT-group chat only a person's switch-off
+ * counts: `autoReply` false with nobody named on it is not one.
+ */
+export function botSwitchedOff(
+  m: { autoReply: boolean; autoReplyById: string | null } | null,
+  inBotGroup: boolean,
+): boolean {
+  if (!m || m.autoReply) return false;
+  return !inBotGroup || m.autoReplyById !== null;
+}
