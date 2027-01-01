@@ -90,7 +90,6 @@ describe("only cash and transfer have an actual paid (owner, 2026-09-21)", () =>
       tillProblems({
         total: 10_000_000,
         source: "SHOPEE",
-        channel: "SHOPEE",
         phone: PHONE,
         parts: [{ method: "SHOPEE", paid: 99_000_000 }],
         ref: "241019ABCDEF",
@@ -242,7 +241,6 @@ describe("what stops a sale being recorded", () => {
       tillProblems({
         total: 10,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts: [],
         ref: "",
@@ -252,7 +250,6 @@ describe("what stops a sale being recorded", () => {
       tillProblems({
         total: 0,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts: [],
         ref: "",
@@ -265,7 +262,6 @@ describe("what stops a sale being recorded", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts: [{ method: "TUNAI", split: 11_000_000 }, { method: "TRANSFER" }],
         ref: "",
@@ -275,7 +271,6 @@ describe("what stops a sale being recorded", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts: [{ method: "TUNAI", paid: 11_000_000 }],
         ref: "",
@@ -293,7 +288,6 @@ describe("what stops a sale being recorded", () => {
       tillProblems({
         total: 1,
         source: "SHOPEE",
-        channel: "SHOPEE",
         phone: PHONE,
         parts: [{ method: "SHOPEE" }],
         ref: "  ",
@@ -374,7 +368,6 @@ describe("one order number per marketplace part (owner revision 2026-09-21)", ()
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts,
         ref: "",
@@ -392,7 +385,6 @@ describe("one order number per marketplace part (owner revision 2026-09-21)", ()
       tillProblems({
         total: 1,
         source: "TIKTOK",
-        channel: "TIKTOK",
         phone: PHONE,
         parts: [{ method: "TRANSFER" }],
         ref: "",
@@ -426,7 +418,6 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts: short,
         ref: "",
@@ -436,7 +427,6 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts: short,
         ref: "",
@@ -448,7 +438,6 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts: short,
         ref: "",
@@ -462,7 +451,6 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts: short,
         ref: "",
@@ -473,7 +461,6 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts: short,
         ref: "",
@@ -487,7 +474,6 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         parts: [{ method: "TUNAI" }],
         ref: "",
@@ -498,7 +484,6 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "SHOPEE",
-        channel: "SHOPEE",
         phone: PHONE,
         parts: [{ method: "SHOPEE", ref: "241019ABCDEF" }],
         ref: "",
@@ -513,7 +498,6 @@ describe("a debt names its debtor (owner ask 2026-09-24)", () => {
       tillProblems({
         total: 10_000_000,
         source: "OFFLINE",
-        channel: "OFFLINE",
         phone: PHONE,
         // Rp1jt paid on an Rp11jt split: the split overshoots the bill AND
         // Rp10jt is still owed, against nobody.
@@ -531,17 +515,16 @@ describe("a phone on every sale outside the marketplaces", () => {
   // The A/B report matches a purchase to a chat by phone number.
   const paidCash = {
     total: 10_000_000,
-    source: "OFFLINE",
     parts: [{ method: "TUNAI" as const }],
     ref: "",
   };
 
   it("asks for one on an ordinary channel, and not on a marketplace", () => {
     expect(
-      tillProblems({ ...paidCash, channel: "OFFLINE", phone: null }),
+      tillProblems({ ...paidCash, source: "OFFLINE", phone: null }),
     ).toContain("NO_PHONE");
-    for (const channel of ["SHOPEE", "TOKOPEDIA", "TIKTOK"]) {
-      expect(tillProblems({ ...paidCash, channel, phone: null })).not.toContain(
+    for (const source of ["SHOPEE", "TOKOPEDIA", "TIKTOK"]) {
+      expect(tillProblems({ ...paidCash, source, phone: null })).not.toContain(
         "NO_PHONE",
       );
     }
@@ -549,12 +532,12 @@ describe("a phone on every sale outside the marketplaces", () => {
 
   it("wants at least nine digits once a leading 0 reads as 62", () => {
     expect(
-      tillProblems({ ...paidCash, channel: "WHATSAPP", phone: "0812-34" }),
+      tillProblems({ ...paidCash, source: "WHATSAPP", phone: "0812-34" }),
     ).toContain("NO_PHONE");
     expect(
       tillProblems({
         ...paidCash,
-        channel: "WHATSAPP",
+        source: "WHATSAPP",
         phone: "0812 3456 789",
       }),
     ).not.toContain("NO_PHONE");
@@ -569,7 +552,7 @@ describe("a phone on every sale outside the marketplaces", () => {
     expect(
       tillProblems({
         ...paidCash,
-        channel: "OFFLINE",
+        source: "OFFLINE",
         phone: null,
         parts: [{ method: "TUNAI", paid: 1 }],
       }),

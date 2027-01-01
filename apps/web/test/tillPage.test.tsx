@@ -682,6 +682,50 @@ describe("paying a bill in more than one way", () => {
     expect(debtor).toMatchObject({ name: "", phone: "+62811000999" });
   });
 
+  it("takes the missing phone of a name-only customer at the counter, and finishes", async () => {
+    mutate((d) => {
+      d.customers = d.customers.filter((c) => c.id !== "c-nameonly");
+      d.customers.push({
+        id: "c-nameonly",
+        name: "Nama Saja",
+        phone: "",
+        createdAt: new Date().toISOString(),
+      });
+    });
+    renderTill();
+    await pickFirstMachine();
+    await goToPayment();
+    const card = within(document.getElementById("till-customer")!);
+    await chooseOption(card.getByRole("combobox"), "Nama Saja");
+    const box = card.getByLabelText("Their phone number");
+    const saveNumber = card.getByRole("button", { name: "Save number" });
+    const phoneOf = () =>
+      snapshot().customers.find((c) => c.id === "c-nameonly")!.phone;
+
+    await userEvent.type(box, "0812");
+    await userEvent.click(saveNumber);
+    expect(card.getByText(/at least 9 digits/)).toBeInTheDocument();
+    expect(phoneOf()).toBe("");
+
+    // Somebody else's number, typed the other way: refused, and named.
+    await userEvent.clear(box);
+    await userEvent.type(box, "0812-000-111");
+    await userEvent.click(saveNumber);
+    expect(
+      card.getByText("This number is already saved as Till Buyer."),
+    ).toBeInTheDocument();
+    expect(phoneOf()).toBe("");
+
+    await userEvent.clear(box);
+    await userEvent.type(box, "0813-9999-0001");
+    await userEvent.click(saveNumber);
+    expect(phoneOf()).toBe("0813-9999-0001");
+    expect(card.queryByLabelText("Their phone number")).toBeNull();
+
+    await payAndFinish();
+    expect(snapshot().orders[0]!.customerId).toBe("c-nameonly");
+  });
+
   it("picks the customer a number is already saved under instead of filing a second one (owner report 2026-12-01)", async () => {
     // PostgreSQL holds one customer per number. A second record was refused
     // on the server, and the sale naming it was refused after it.

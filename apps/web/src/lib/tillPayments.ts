@@ -324,8 +324,6 @@ export function tillProblems(input: {
    * something is owed. Absent or null is a walk-in.
    */
   readonly debtor?: CustomerContact | null;
-  /** The channel the sale was made on. */
-  readonly channel: string;
   /** The picked customer's phone number; absent or null is none. */
   readonly phone?: string | null;
 }): TillProblem[] {
@@ -355,7 +353,7 @@ export function tillProblems(input: {
   }
   // Last, because these are the problems not on the payment table: the box
   // that answers them is the customer's, and the toast names the first problem.
-  if (!phoneExempt(input.channel) && !phoneOk(input.phone)) {
+  if (!phoneExempt(input.source) && !phoneOk(input.phone)) {
     out.push("NO_PHONE");
   }
   if (owed > 0 && !(input.debtor && hasContact(input.debtor))) {

@@ -617,11 +617,16 @@ export function EditTransactionModal({
   };
 
   /**
-   * The till's rule, held on a correction too: a sale outside the marketplaces
-   * names a customer with a phone (`lib/tillPayments.ts`).
+   * The till's rule (`lib/tillPayments.ts`), held where a correction could get
+   * round it: a change of channel or customer may not leave a sale outside the
+   * marketplaces without a phone. An old sale's other facts save as before.
    */
+  const phoneRuled =
+    order !== null &&
+    (source !== order.source || customerId !== order.customerId) &&
+    !phoneExempt(source);
   const phoneMissing =
-    !phoneExempt(source) &&
+    phoneRuled &&
     !phoneOk(db.customers.find((c) => c.id === customerId)?.phone);
   const noPhoneText = t(
     "till.noPhone",
@@ -1187,7 +1192,7 @@ export function EditTransactionModal({
           </Form.Item>
           <Form.Item
             label={t("editSale.customer", "Customer")}
-            required={!phoneExempt(source)}
+            required={phoneRuled}
             validateStatus={phoneTried && phoneMissing ? "error" : undefined}
             help={phoneTried && phoneMissing ? noPhoneText : undefined}
             style={{ flex: "1 1 220px" }}

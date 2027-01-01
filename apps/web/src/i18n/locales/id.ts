@@ -4119,6 +4119,9 @@ export const id: Record<string, string> = {
   "till.noPhone":
     "Tambahkan nomor HP customer — setiap penjualan selain Shopee, Tokopedia dan TikTok wajib ada nomornya.",
   "pos.phoneNeeded": "Wajib diisi — nomor HP",
+  "till.theirPhone": "Nomor HP customer",
+  "till.savePhone": "Simpan nomor",
+  "till.phoneShort": "Ketik nomor lengkapnya — minimal 9 angka.",
   "pos.payNeedsDebtor":
     "{{amount}} belum dibayar — isi nama atau nomor telepon pelanggan (salah satu cukup).",
   "pos.customerNeeded": "Wajib diisi — ada sisa yang belum dibayar",

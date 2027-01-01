@@ -1,7 +1,8 @@
 /**
- * Every sale outside the marketplaces names a customer with a phone — on a
- * correction too, because the chatbot's A/B report matches a purchase to a
- * chat by number.
+ * Every sale outside the marketplaces names a customer with a phone, so Edit
+ * transaction must not be the second door: changing the channel or the
+ * customer into a sale without one is refused. Correcting an old walk-in
+ * sale's other facts is not that door, and saves as before.
  */
 import { App as AntdApp } from "antd";
 import { fireEvent, render, screen } from "@testing-library/react";
@@ -13,7 +14,11 @@ import type { Order } from "../src/mock/seed.js";
 
 vi.setConfig({ testTimeout: 90_000 });
 
-function walkInSale(id: string, source: Order["source"]): Order {
+function sale(
+  id: string,
+  source: Order["source"],
+  customerId: string | null,
+): Order {
   const unit = getDb().units.find((u) => u.status === "TERSEDIA")!;
   const at = new Date().toISOString();
   mutate((d) => {
@@ -21,7 +26,7 @@ function walkInSale(id: string, source: Order["source"]): Order {
       id,
       code: `SI-${id}`,
       ts: at,
-      customerId: null,
+      customerId,
       serials: [unit.serial],
       prices: { [unit.serial]: 8_000_000 },
       discount: 0,
@@ -43,36 +48,43 @@ function walkInSale(id: string, source: Order["source"]): Order {
   return getDb().orders.find((o) => o.id === id)!;
 }
 
-/** Open the dialog and change the price, so Save is pressable. */
-async function editAndSave(order: Order) {
+const renderEdit = (order: Order) =>
   render(
     <AntdApp>
       <EditTransactionModal open order={order} onClose={() => {}} />
     </AntdApp>,
   );
-  const price = screen.getByLabelText("Price");
-  await userEvent.clear(price);
-  await userEvent.type(price, "8100000");
-  fireEvent.blur(price);
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-}
+
+const save = () =>
+  userEvent.click(screen.getByRole("button", { name: "Save" }));
 
 const saved = (id: string) => getDb().orders.find((o) => o.id === id)!;
 
 describe("Edit transaction, the customer's phone", () => {
-  it("will not save an ordinary sale that names nobody", async () => {
-    const sale = walkInSale("o-phone-1", "OFFLINE");
-    await editAndSave(sale);
+  it("saves a price correction on an old walk-in sale with no phone", async () => {
+    const order = sale("o-phone-1", "OFFLINE", null);
+    renderEdit(order);
+    const price = screen.getByLabelText("Price");
+    await userEvent.clear(price);
+    await userEvent.type(price, "8100000");
+    fireEvent.blur(price);
+    await save();
+    expect(screen.queryByText(/Add the customer's phone number/)).toBeNull();
+    expect(saved(order.id).total).toBe(8_100_000);
+  });
+
+  it("will not save when the customer is cleared", async () => {
+    const order = sale("o-phone-2", "OFFLINE", "c-1");
+    renderEdit(order);
+    const clear = document.querySelector<HTMLElement>(
+      ".ant-modal .ant-select-clear",
+    )!;
+    await userEvent.click(clear);
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    await save();
     expect(
       await screen.findByText(/Add the customer's phone number/),
     ).toBeInTheDocument();
-    expect(saved(sale.id).total).toBe(8_000_000);
-  });
-
-  it("saves a marketplace sale without one", async () => {
-    const sale = walkInSale("o-phone-2", "TIKTOK");
-    await editAndSave(sale);
-    expect(screen.queryByText(/Add the customer's phone number/)).toBeNull();
-    expect(saved(sale.id).total).toBe(8_100_000);
+    expect(saved(order.id).customerId).toBe("c-1");
   });
 });

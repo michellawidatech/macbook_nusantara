@@ -189,6 +189,7 @@ import {
   tillPayments,
   tillProblems,
   phoneExempt,
+  phoneOk,
   tillRows,
   toggleTillMethod,
   type TillMethod,
@@ -1243,7 +1244,6 @@ export function StockOutPage() {
     ref: saleRef,
     // A debt needs somebody to collect it from (owner ask 2026-09-24).
     debtor: customer ?? null,
-    channel: source,
     phone: customer?.phone ?? null,
   });
   /**
@@ -1255,6 +1255,47 @@ export function StockOutPage() {
   );
   /** …and the customer box goes red once *Pay & finish* has asked. */
   const customerMissing = payChecked && customerProblem !== undefined;
+  /**
+   * A picked customer with no usable number, off the marketplaces: the card
+   * takes it there, at the counter, rather than sending staff to Customers.
+   */
+  const phoneWanted =
+    customer !== undefined && !phoneExempt(source) && !phoneOk(customer.phone);
+  /** What is typed into that box, and why it was refused. Per customer. */
+  const [phoneEntry, setPhoneEntry] = useState<{
+    id?: string;
+    value: string;
+    error?: string;
+  }>({ value: "" });
+  const phoneBox =
+    phoneEntry.id === customer?.id
+      ? phoneEntry
+      : { value: "", error: undefined };
+  const savePhone = () => {
+    if (!customer) return;
+    const value = phoneBox.value.trim();
+    // One number, one customer: PostgreSQL refuses the second.
+    const other = customerWithPhone(db.customers, value, customer.id);
+    const error = !phoneOk(value)
+      ? t("till.phoneShort", "Type the whole number — at least 9 digits.")
+      : other
+        ? t(
+            "customers.phoneTaken",
+            "This number is already saved as {{name}}.",
+            {
+              name: customerLabel(other),
+            },
+          )
+        : undefined;
+    if (error) {
+      setPhoneEntry({ id: customer.id, value: phoneBox.value, error });
+      return;
+    }
+    mutate((d) => {
+      const c = d.customers.find((x) => x.id === customer.id);
+      if (c) c.phone = value;
+    });
+  };
   /** A method, spelled for a person. Shopee and Tokopedia are names. */
   const methodLabel = (m: TillMethod): string =>
     m === "TRANSFER"
@@ -3639,6 +3680,38 @@ export function StockOutPage() {
               </Button>
             </Form.Item>
           </Flex>
+
+          {phoneWanted && (
+            <Flex gap={12} align="end" wrap>
+              <Form.Item
+                label={t("till.theirPhone", "Their phone number")}
+                htmlFor="till-customer-phone"
+                required
+                validateStatus={phoneBox.error ? "error" : undefined}
+                help={phoneBox.error}
+                style={{ flex: "1 1 320px", marginBottom: 12 }}
+              >
+                <Input
+                  id="till-customer-phone"
+                  inputMode="tel"
+                  placeholder="+62…"
+                  value={phoneBox.value}
+                  onChange={(e) =>
+                    setPhoneEntry({ id: customer.id, value: e.target.value })
+                  }
+                  onPressEnter={(e) => {
+                    e.preventDefault();
+                    savePhone();
+                  }}
+                />
+              </Form.Item>
+              <Form.Item style={{ marginBottom: 12 }}>
+                <Button onClick={savePhone}>
+                  {t("till.savePhone", "Save number")}
+                </Button>
+              </Form.Item>
+            </Flex>
+          )}
 
           {customer && (
             <Descriptions
