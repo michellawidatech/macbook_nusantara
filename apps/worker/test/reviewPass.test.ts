@@ -36,7 +36,11 @@ beforeAll(async () => {
   });
 });
 afterAll(async () => {
-  // Leave no flag pointing at a message another suite will delete.
+  // Leave no flag pointing at a message another suite will delete. The
+  // report's rows first: they hold RESTRICT keys on the run and the messages.
+  await owner.chatReviewItemThread.deleteMany({});
+  await owner.chatReviewItem.deleteMany({});
+  await owner.chatReviewReport.deleteMany({});
   await owner.chatReviewFlag.deleteMany({});
   await owner.chatReviewThread.deleteMany({});
   await owner.chatReviewRun.deleteMany({});
@@ -52,6 +56,7 @@ async function line(
   hoursAgo: number,
   by: "bot" | "staff" = "bot",
   status: "DIJAWAB_AGEN" | "BARU" = "DIJAWAB_AGEN",
+  entities: Record<string, unknown> = {},
 ) {
   seq += 1;
   const at = new Date(NIGHT.getTime() - hoursAgo * 3_600_000);
@@ -64,10 +69,72 @@ async function line(
       ts: at,
       direction: "IN",
       status,
-      entities: {},
+      entities: entities as object,
       replyText: reply,
       answeredByAgent: status === "BARU" ? false : by === "bot",
       answeredAt: status === "BARU" ? null : at,
+    },
+  });
+}
+
+/** A unit on the shelf with its own sell price, for the code check. */
+async function seedUnit(serial: string, price: bigint) {
+  await owner.location.create({
+    data: {
+      id: "loc_rv",
+      code: "01",
+      name: "Toko",
+      kind: "TOKO",
+      active: true,
+      sortOrder: 1,
+    },
+  });
+  await owner.category.create({
+    data: {
+      id: "cat_rv",
+      name: "MacBook",
+      sortOrder: 1,
+      marginMode: "PCT",
+      marginMin: 5n,
+      marginMax: 30n,
+      createdAt: NIGHT,
+    },
+  });
+  await owner.catalogModel.create({
+    data: {
+      id: "mdl_rv",
+      categoryId: "cat_rv",
+      name: "MacBook Air M1",
+      archived: false,
+      createdAt: NIGHT,
+    },
+  });
+  await owner.sku.create({
+    data: {
+      id: "sku_rv",
+      modelId: "mdl_rv",
+      code: "AIR M1 8/256",
+      name: "MacBook Air M1",
+      variantLabel: "8/256",
+      grade: "A",
+      price: 11_000_000n,
+      landed: 9_000_000n,
+      archived: false,
+      createdAt: NIGHT,
+    },
+  });
+  await owner.unit.create({
+    data: {
+      serial,
+      skuId: "sku_rv",
+      status: "TERJUAL",
+      locationId: "loc_rv",
+      buy: 9_000_000n,
+      landed: 9_000_000n,
+      grade: "A",
+      price,
+      intakeAt: NIGHT,
+      version: 1,
     },
   });
 }
@@ -98,6 +165,51 @@ const refuse =
   () => {
     throw Object.assign(new Error(`HTTP ${status}`), { status });
   };
+const json =
+  (body: unknown): Script =>
+  () => ({
+    content: [{ type: "text", text: JSON.stringify(body) }],
+    usage: { input_tokens: 1000, output_tokens: 100 },
+    stop_reason: "end_turn",
+  });
+
+/** The three readers, told apart by their standing instructions. */
+type Role = "review" | "check" | "report";
+const roleOf = (args: Record<string, unknown>): Role => {
+  const system = JSON.stringify(args["system"]);
+  if (system.includes("find where the reviewer is WRONG")) return "check";
+  if (system.includes("nightly report")) return "report";
+  return "review";
+};
+/** A fake client scripted per reader: each list is used in order, the last repeated. */
+function byRole(script: Partial<Record<Role, Script[]>>) {
+  const calls: Array<{ role: Role; args: Record<string, unknown> }> = [];
+  const used: Record<Role, number> = { review: 0, check: 0, report: 0 };
+  const client = {
+    messages: {
+      async create(args: Record<string, unknown>) {
+        const role = roleOf(args);
+        calls.push({ role, args });
+        const list = script[role] ?? [];
+        if (list.length === 0) throw new Error(`no ${role} answer scripted`);
+        const next = list[Math.min(used[role], list.length - 1)]!;
+        used[role] += 1;
+        return next(args);
+      },
+    },
+  } as unknown as AgentClient;
+  const of = (role: Role) => calls.filter((c) => c.role === role);
+  const userOf = (c: { args: Record<string, unknown> }) =>
+    String((c.args["messages"] as Array<{ content: string }>)[0]!.content);
+  return { client, calls, of, userOf };
+}
+const emptyReport = json({
+  insights: "Nothing stood out.",
+  wentWell: "",
+  wentWrong: "",
+  items: [],
+  recurred: [],
+});
 
 const run = (client: AgentClient | null, over: object = {}) =>
   reviewPass({
@@ -116,7 +228,7 @@ beforeEach(async () => {
 });
 
 describe("the chatbot audit's nightly pass", () => {
-  it("does nothing outside 01:00–05:00 WIB", async () => {
+  it("does nothing outside 19:00–05:00 WIB", async () => {
     await line(A, "ada air m2?", "Ada kak, 12,9jt", 3);
     const { client, calls } = scripted(answer([]));
     expect((await run(client, { now: () => DAY })).status).toBe("outside");
@@ -128,37 +240,43 @@ describe("the chatbot audit's nightly pass", () => {
     const m1 = await line(A, "mau cari macbook", "Air 2014, 2,3jt", 5);
     await line(A, "buat kuliah", "Siap kak", 4);
     await line(B, "garansi?", "Garansi 1 bulan kak", 3);
-    const { client, calls } = scripted((): unknown => {
-      const handle = "m1";
-      return answer([
-        {
-          category: "MISSED_SALE",
-          severity: "BAD",
-          message: handle,
-          quote: "Air 2014, 2,3jt",
-          suggestion: "Ask what it is for before recommending.",
-        },
-        // A handle outside the window is dropped.
-        {
-          category: "TONE",
-          severity: "IMPROVE",
-          message: "m99",
-          quote: "x",
-          suggestion: "y",
-        },
-      ])(undefined);
+    const fake = byRole({
+      review: [
+        answer([
+          {
+            category: "MISSED_SALE",
+            severity: "BAD",
+            message: "m1",
+            quote: "Air 2014, 2,3jt",
+            suggestion: "Ask what it is for before recommending.",
+          },
+          // A handle outside the window is dropped.
+          {
+            category: "TONE",
+            severity: "IMPROVE",
+            message: "m99",
+            quote: "x",
+            suggestion: "y",
+          },
+        ]),
+      ],
+      check: [
+        json({
+          verdicts: [{ flag: "f1", verdict: "CONFIRMED", reason: "It holds." }],
+        }),
+      ],
+      report: [emptyReport],
     });
-    const first = await run(client);
+    const first = await run(fake.client);
     expect(first).toMatchObject({ status: "working", reviewed: 2, flags: 2 });
-    expect(calls).toHaveLength(2);
-    const prompt = String(
-      (calls[0]!["messages"] as Array<{ content: string }>)[0]!.content,
-    );
+    expect(fake.of("review")).toHaveLength(2);
+    expect(fake.of("check")).toHaveLength(2);
+    const prompt = fake.userOf(fake.of("review")[0]!);
     expect(prompt).toMatch(/\[m1 customer .*\] mau cari macbook/);
     expect(prompt).toMatch(/\[m1 bot .*\] Air 2014, 2,3jt/);
-    const system = JSON.stringify(calls[0]!["system"]);
+    const system = JSON.stringify(fake.calls[0]!.args["system"]);
     expect(system).toContain("MISSED_SALE");
-    expect(calls[0]!["model"]).toBe("claude-sonnet-5-5");
+    expect(fake.calls[0]!.args["model"]).toBe("claude-sonnet-5-5");
 
     const flags = await owner.chatReviewFlag.findMany({
       orderBy: { createdAt: "asc" },
@@ -166,39 +284,39 @@ describe("the chatbot audit's nightly pass", () => {
     expect(flags).toHaveLength(2);
     expect(flags.map((f) => f.messageId)).toContain(m1.id);
 
-    // Read again: nothing new, so the night is done and no call is made.
-    const second = await run(client);
+    // Read again: nothing new, so the night's report is written and it is done.
+    const second = await run(fake.client);
     expect(second.status).toBe("done");
-    expect(calls).toHaveLength(2);
+    expect(fake.of("review")).toHaveLength(2);
+    expect(fake.of("report")).toHaveLength(1);
     const r = await owner.chatReviewRun.findFirstOrThrow();
     expect(r).toMatchObject({
       status: "DONE",
       chats: 2,
       flags: 2,
-      inputTokens: 2000,
+      inputTokens: 5000,
     });
     expect(r.costMicros).toBeGreaterThan(0n);
+    expect(await owner.chatReviewReport.count()).toBe(1);
 
     // A finished night stays finished.
     await line(A, "ok kak", "Siap kak", 0.5);
-    expect((await run(client)).status).toBe("ended");
+    expect((await run(fake.client)).status).toBe("ended");
   });
 
   it("reads only what came after the cursor the next night", async () => {
     await line(A, "halo", "Halo kak", 30);
-    const { client, calls } = scripted(answer([]));
-    await run(client, {
+    const fake = byRole({ review: [answer([])], report: [emptyReport] });
+    await run(fake.client, {
       now: () => new Date(NIGHT.getTime() - 24 * 3_600_000),
     });
-    await run(client, {
+    await run(fake.client, {
       now: () => new Date(NIGHT.getTime() - 24 * 3_600_000 + 60_000),
     });
     await line(A, "ada air m1?", "Ada kak, 9,8jt", 2);
-    await run(client);
-    expect(calls).toHaveLength(2);
-    const last = String(
-      (calls[1]!["messages"] as Array<{ content: string }>)[0]!.content,
-    );
+    await run(fake.client);
+    expect(fake.of("review")).toHaveLength(2);
+    const last = fake.userOf(fake.of("review")[1]!);
     expect(last).toContain("ada air m1?");
     expect(last).not.toContain("halo");
   });
@@ -208,24 +326,62 @@ describe("the chatbot audit's nightly pass", () => {
     const { client, calls } = scripted(answer([]));
     expect((await run(client)).status).toBe("done");
     expect(calls).toHaveLength(0);
+    // A night that read nothing writes no report.
+    expect(await owner.chatReviewReport.count()).toBe(0);
   });
 
-  it("steps aside while a customer is waiting, and gives up after ten minutes", async () => {
-    await line(A, "halo", "Halo kak", 3);
-    await line(B, "kak?", null, 0.01, "bot", "BARU");
+  it("starts at 19:00 WIB and not at 18:59", async () => {
+    await line(A, "halo", "Halo kak", 9);
     const { client, calls } = scripted(answer([]));
-    expect((await run(client)).status).toBe("busy");
+    // 18:59 and 19:00 WIB on 17 November are 11:59 and 12:00 UTC.
     expect(
-      (
-        await run(client, {
-          now: () => new Date(NIGHT.getTime() + 11 * 60_000),
-        })
-      ).status,
-    ).toBe("stopped");
+      (await run(client, { now: () => new Date("2026-11-17T11:59:00.000Z") }))
+        .status,
+    ).toBe("outside");
     expect(calls).toHaveLength(0);
+    expect(
+      (await run(client, { now: () => new Date("2026-11-17T12:00:00.000Z") }))
+        .status,
+    ).toBe("working");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("skips a chat with a waiting line and reviews it on a later tick, without stopping the run", async () => {
+    await line(A, "halo", "Halo kak", 3);
+    const waiting = await line(A, "kak?", null, 0.01, "bot", "BARU");
+    await line(B, "garansi?", "Garansi 1 bulan kak", 2);
+    const fake = byRole({ review: [answer([])], report: [emptyReport] });
+
+    const first = await run(fake.client);
+    expect(first).toMatchObject({ status: "working", reviewed: 1 });
+    expect(fake.userOf(fake.of("review")[0]!)).toContain("garansi?");
+    expect(fake.userOf(fake.of("review")[0]!)).not.toContain("halo");
+
+    // Only the live chat is left: the pass waits for it, the night goes on.
+    const second = await run(fake.client, {
+      now: () => new Date(NIGHT.getTime() + 11 * 60_000),
+    });
+    expect(second.status).toBe("busy");
+    expect(fake.calls).toHaveLength(1);
     expect((await owner.chatReviewRun.findFirstOrThrow()).status).toBe(
-      "STOPPED",
+      "RUNNING",
     );
+
+    await owner.waMessage.update({
+      where: { id: waiting.id },
+      data: {
+        status: "DIJAWAB_AGEN",
+        replyText: "Iya kak?",
+        answeredByAgent: true,
+        answeredAt: waiting.ts,
+      },
+    });
+    const third = await run(fake.client, {
+      now: () => new Date(NIGHT.getTime() + 12 * 60_000),
+    });
+    expect(third).toMatchObject({ status: "working", reviewed: 1 });
+    expect(fake.userOf(fake.of("review")[1]!)).toContain("halo");
+    expect(await owner.chatReviewThread.count()).toBe(2);
   });
 
   it("fails the night, with no other model, when the token is refused on the first call", async () => {
@@ -303,15 +459,345 @@ describe("the chatbot audit's nightly pass", () => {
     expect(await owner.chatReviewRun.count()).toBe(1);
   });
 
-  it("stops (not fails) on a rate limit after it has read something", async () => {
+  it("pauses on a 429 and carries on after ten minutes", async () => {
     await line(A, "halo", "Halo kak", 3);
     await line(B, "halo", "Halo kak", 2);
-    const { client } = scripted(answer([]), refuse(429));
-    expect((await run(client)).status).toBe("stopped");
+    const fake = byRole({
+      review: [answer([]), refuse(429), answer([])],
+      report: [emptyReport],
+    });
+    const first = await run(fake.client);
+    expect(first).toMatchObject({ status: "paused", reviewed: 1 });
     expect(await owner.chatReviewThread.count()).toBe(1);
     expect((await owner.chatReviewRun.findFirstOrThrow()).status).toBe(
-      "STOPPED",
+      "RUNNING",
     );
+
+    // Still within the ten minutes: no call at all.
+    const during = await run(fake.client, {
+      now: () => new Date(NIGHT.getTime() + 9 * 60_000),
+    });
+    expect(during.status).toBe("paused");
+    expect(fake.calls).toHaveLength(2);
+
+    const after = await run(fake.client, {
+      now: () => new Date(NIGHT.getTime() + 10 * 60_000),
+    });
+    expect(after).toMatchObject({ status: "working", reviewed: 1 });
+    expect(await owner.chatReviewThread.count()).toBe(2);
+  });
+
+  it("marks a flagged price shown by the POS lookup as rejected without asking the checker", async () => {
+    await seedUnit("C02XYZ12345", 12_900_000n);
+    await line(A, "air m1 ada?", "Ada kak, 12,9jt", 3, "bot", "DIJAWAB_AGEN", {
+      units: ["C02XYZ12345"],
+    });
+    const fake = byRole({
+      review: [
+        answer([
+          {
+            category: "WRONG_FACT",
+            severity: "BAD",
+            message: "m1",
+            quote: "Ada kak, 12,9jt",
+            suggestion: "The unit is sold; do not offer it.",
+          },
+        ]),
+      ],
+    });
+    const r = await run(fake.client);
+    expect(r).toMatchObject({ status: "working", reviewed: 1, flags: 0 });
+    expect(fake.calls).toHaveLength(1);
+    const flag = await owner.chatReviewFlag.findFirstOrThrow();
+    expect(flag.checkVerdict).toBe("REJECTED");
+    expect(flag.checkReason).toBe(
+      "The figure was the POS price shown at the time.",
+    );
+    expect(flag.checkedAt).not.toBeNull();
+    expect((await owner.chatReviewThread.findFirstOrThrow()).flagCount).toBe(0);
+  });
+
+  it("stores the checker's verdicts", async () => {
+    await line(A, "mau cari macbook", "Air 2014, 2,3jt", 5);
+    await line(A, "buat kuliah", "Siap kak 😊 buat kuliah jurusan apa?", 4);
+    const fake = byRole({
+      review: [
+        answer([
+          {
+            category: "MISSED_SALE",
+            severity: "BAD",
+            message: "m1",
+            quote: "Air 2014, 2,3jt",
+            suggestion: "Ask what it is for before recommending.",
+          },
+          {
+            category: "TONE",
+            severity: "IMPROVE",
+            message: "m2",
+            quote: "Siap kak",
+            suggestion: "Shorter.",
+          },
+          {
+            category: "OTHER",
+            severity: "GOOD",
+            message: "m2",
+            quote: "buat kuliah jurusan apa?",
+            suggestion: "Asked about the need.",
+          },
+        ]),
+      ],
+      check: [
+        json({
+          verdicts: [
+            {
+              flag: "f1",
+              verdict: "CONFIRMED",
+              reason: "It recommended first.",
+            },
+            { flag: "f2", verdict: "REJECTED", reason: "Only taste." },
+          ],
+        }),
+      ],
+    });
+    const r = await run(fake.client);
+    // The GOOD mark is stored but is no fault; the rejected one does not count.
+    expect(r).toMatchObject({ status: "working", reviewed: 1, flags: 1 });
+    expect(fake.of("check")).toHaveLength(1);
+    const checkPrompt = fake.userOf(fake.of("check")[0]!);
+    expect(checkPrompt).toContain("Ask what it is for");
+    expect(checkPrompt).not.toContain("Asked about the need");
+    expect(checkPrompt).not.toContain(A);
+
+    const flags = await owner.chatReviewFlag.findMany();
+    const by = (s: string) => flags.find((f) => f.severity === s)!;
+    expect(by("BAD")).toMatchObject({
+      checkVerdict: "CONFIRMED",
+      checkReason: "It recommended first.",
+    });
+    expect(by("IMPROVE")).toMatchObject({
+      checkVerdict: "REJECTED",
+      checkReason: "Only taste.",
+    });
+    expect(by("BAD").checkedAt).not.toBeNull();
+    expect(by("GOOD")).toMatchObject({ checkVerdict: null, checkedAt: null });
+    expect((await owner.chatReviewThread.findFirstOrThrow()).flagCount).toBe(1);
+    expect((await owner.chatReviewRun.findFirstOrThrow()).flags).toBe(1);
+  });
+
+  it("leaves flags unchecked when the checker's answer cannot be read", async () => {
+    await line(A, "mau cari macbook", "Air 2014, 2,3jt", 5);
+    const fake = byRole({
+      review: [
+        answer([
+          {
+            category: "MISSED_SALE",
+            severity: "BAD",
+            message: "m1",
+            quote: "Air 2014, 2,3jt",
+            suggestion: "Ask first.",
+          },
+        ]),
+      ],
+      check: [
+        () => ({
+          content: [{ type: "text", text: "not json" }],
+          usage: { input_tokens: 10, output_tokens: 1 },
+          stop_reason: "end_turn",
+        }),
+      ],
+    });
+    const r = await run(fake.client);
+    expect(r).toMatchObject({ status: "working", flags: 1 });
+    const flag = await owner.chatReviewFlag.findFirstOrThrow();
+    expect(flag).toMatchObject({ checkVerdict: null, checkedAt: null });
+  });
+
+  it("writes the report before finishing, with items linked to their chats", async () => {
+    const staff = await owner.staff.create({
+      data: {
+        username: "ersen",
+        name: "Ersen",
+        role: "OWNER",
+        canApprove: true,
+        active: true,
+        passwordHash: "unusable",
+        createdAt: NIGHT,
+      },
+    });
+    const kb = await owner.agentKnowledge.create({
+      data: {
+        question: "Garansi berapa lama?",
+        answer: "Garansi 1 bulan kak",
+        createdById: staff.id,
+        createdAt: NIGHT,
+        updatedAt: NIGHT,
+      },
+    });
+    // Last night's report, with a knowledge answer applied since.
+    const lastRun = await owner.chatReviewRun.create({
+      data: {
+        startedAt: new Date(NIGHT.getTime() - 24 * 3_600_000),
+        finishedAt: new Date(NIGHT.getTime() - 23 * 3_600_000),
+        model: "claude-sonnet-5-5",
+        status: "DONE",
+      },
+    });
+    const lastReport = await owner.chatReviewReport.create({
+      data: {
+        runId: lastRun.id,
+        insights: "",
+        wentWell: "",
+        wentWrong: "",
+        createdAt: lastRun.finishedAt!,
+        items: {
+          create: [
+            {
+              sortOrder: 0,
+              kind: "PROPOSAL",
+              proposalKind: "KB",
+              text: "Answer the warranty question.",
+              status: "APPLIED",
+            },
+            {
+              sortOrder: 1,
+              kind: "PROPOSAL",
+              proposalKind: "RULE",
+              text: "Still waiting for a decision.",
+            },
+          ],
+        },
+      },
+      include: { items: { orderBy: { sortOrder: "asc" } } },
+    });
+    const applied = lastReport.items[0]!;
+    const open = lastReport.items[1]!;
+
+    const m1 = await line(A, "garansi?", "Garansi 3 bulan kak", 3);
+    const fake = byRole({
+      review: [
+        answer([
+          {
+            category: "WRONG_FACT",
+            severity: "BAD",
+            message: "m1",
+            quote: "Garansi 3 bulan kak",
+            suggestion: "The warranty is one month.",
+          },
+          {
+            category: "OTHER",
+            severity: "GOOD",
+            message: "m1",
+            quote: "Garansi 3 bulan kak",
+            suggestion: "Answered at once.",
+          },
+        ]),
+      ],
+      check: [
+        json({
+          verdicts: [{ flag: "f1", verdict: "CONFIRMED", reason: "K1." }],
+        }),
+      ],
+      report: [
+        json({
+          insights: "1 chat got the warranty wrong.",
+          wentWell: "Quick answers.",
+          wentWrong: "A wrong warranty term.",
+          items: [
+            { kind: "WRONG", text: "Said three months.", chats: ["c1"] },
+            {
+              kind: "PROPOSAL",
+              proposalKind: "KB",
+              text: "Make the warranty answer clearer.",
+              question: "Garansinya berapa lama kak?",
+              answer: "Garansi 1 bulan ya kak 😊",
+              knowledge: "K1",
+              chats: ["c1"],
+            },
+          ],
+          recurred: [
+            { item: applied.id, recurred: true },
+            { item: open.id, recurred: true },
+          ],
+        }),
+      ],
+    });
+    expect((await run(fake.client)).status).toBe("working");
+    expect(await owner.chatReviewReport.count()).toBe(1);
+    expect((await run(fake.client)).status).toBe("done");
+
+    const reportPrompt = fake.userOf(fake.of("report")[0]!);
+    expect(reportPrompt).toContain("The warranty is one month.");
+    expect(reportPrompt).toContain("Answered at once.");
+    expect(reportPrompt).toContain("K1: Q: Garansi berapa lama?");
+    expect(reportPrompt).toContain(applied.id);
+    expect(reportPrompt).not.toContain(open.id);
+    expect(reportPrompt).not.toContain(A);
+
+    const runRow = await owner.chatReviewRun.findFirstOrThrow({
+      where: { id: { not: lastRun.id } },
+    });
+    expect(runRow.status).toBe("DONE");
+    const report = await owner.chatReviewReport.findUniqueOrThrow({
+      where: { runId: runRow.id },
+      include: {
+        items: { orderBy: { sortOrder: "asc" }, include: { threads: true } },
+      },
+    });
+    expect(report.insights).toBe("1 chat got the warranty wrong.");
+    expect(report.items.map((i) => i.kind)).toEqual(["WRONG", "PROPOSAL"]);
+    expect(report.items[1]).toMatchObject({
+      proposalKind: "KB",
+      question: "Garansinya berapa lama kak?",
+      knowledgeId: kb.id,
+      status: "OPEN",
+    });
+    for (const item of report.items)
+      expect(item.threads).toEqual([
+        expect.objectContaining({ from: A, messageId: m1.id }),
+      ]);
+    expect(
+      (
+        await owner.chatReviewItem.findUniqueOrThrow({
+          where: { id: applied.id },
+        })
+      ).recurred,
+    ).toBe(true);
+    // Not sent, so not updated, whatever the model wrote back.
+    expect(
+      (await owner.chatReviewItem.findUniqueOrThrow({ where: { id: open.id } }))
+        .recurred,
+    ).toBeNull();
+  });
+
+  it("retries the report after a 429 instead of finishing without one", async () => {
+    await line(A, "halo", "Halo kak", 3);
+    const fake = byRole({
+      review: [answer([])],
+      report: [refuse(429), emptyReport],
+    });
+    expect((await run(fake.client)).status).toBe("working");
+    expect((await run(fake.client)).status).toBe("paused");
+    expect(await owner.chatReviewReport.count()).toBe(0);
+    expect((await owner.chatReviewRun.findFirstOrThrow()).status).toBe(
+      "RUNNING",
+    );
+    expect(
+      (
+        await run(fake.client, {
+          now: () => new Date(NIGHT.getTime() + 5 * 60_000),
+        })
+      ).status,
+    ).toBe("paused");
+    expect(fake.of("report")).toHaveLength(1);
+    expect(
+      (
+        await run(fake.client, {
+          now: () => new Date(NIGHT.getTime() + 11 * 60_000),
+        })
+      ).status,
+    ).toBe("done");
+    expect(await owner.chatReviewReport.count()).toBe(1);
+    expect((await owner.chatReviewRun.findFirstOrThrow()).status).toBe("DONE");
   });
 
   it("records a failed night when there is no credential", async () => {

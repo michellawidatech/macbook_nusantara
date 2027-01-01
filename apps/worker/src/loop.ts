@@ -358,10 +358,10 @@ export async function tick(deps: TickDeps): Promise<TickResult> {
     { expired: 0, released: 0 },
   );
 
-  // The chatbot audit (2026-11-18): only between 01:00 and 05:00 WIB, or at
-  // once when somebody pressed "Run the review now" on /audit, a couple of
-  // chats a tick, and never while a customer is waiting — the pass checks
-  // that itself (reviewPass.ts).
+  // The chatbot audit (2026-11-18; 19:00 WIB since 2027-01-01): between
+  // 19:00 and 05:00 WIB, or at once when somebody pressed "Run the review
+  // now" on /audit, a couple of chats a tick, skipping any chat a customer is
+  // in — the pass checks that itself (reviewPass.ts).
   const review = await pass(
     logger,
     "review",

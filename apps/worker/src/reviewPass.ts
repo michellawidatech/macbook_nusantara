@@ -1,43 +1,66 @@
 /**
  * The chatbot audit's nightly review (2026-11-18,
- * docs/superpowers/specs/2026-11-18-chatbot-audit-design.md).
+ * docs/superpowers/specs/2026-11-18-chatbot-audit-design.md; moved to the
+ * evening and given a checker and a report on 2027-01-01,
+ * docs/superpowers/specs/2027-01-01-ab-readiness-nightly-review-design.md §5).
  *
- * Between 01:00 and 05:00 WIB, a few chats a tick, an AI reviewer (the
- * model picked on /audit — Sonnet 5.5 unless somebody chose another,
- * reviewModel.ts — on the shop's own token) reads every WhatsApp chat with bot replies it
- * has not read yet and writes what it flags. Nothing it does reaches a
- * customer: it only reads the chat tables and writes the three
+ * From 19:00 WIB until it is done (or 05:00), a few chats a tick, an AI
+ * reviewer (the model picked on /audit — Sonnet 5.5 unless somebody chose
+ * another, reviewModel.ts — on the shop's own token) reads every WhatsApp chat
+ * with bot replies it has not read yet and writes what it flags. Nothing it
+ * does reaches a customer: it only reads the chat tables and writes the
  * `ChatReview*` tables, as nusantara_agent.
  *
- * The live bot comes first. A tick is sequential, so the pass reads at most
- * `maxChats` chats per tick and never starts while a customer line is
- * waiting or a thread is under lease; ten minutes of that and it gives up
- * for the night. A 429 or an overload stops the night; a token that cannot
- * use the model fails it, and no other model is tried behind anybody's
- * back: a weaker reviewer is a choice a person makes on /audit, where the
- * model the run used is shown beside its flags.
+ * Three readers, each seeing only what it is given:
+ * 1. the REVIEWER flags the bot's replies (BAD / IMPROVE) and marks a few
+ *    GOOD ones — praise, which no count, no checker and no alert reads;
+ * 2. every BAD / IMPROVE flag is checked: a flagged price the bot's own
+ *    lookup showed in that turn is settled by code (`figureBackedByLookup`),
+ *    the rest go to one CHECKER call told to find where the reviewer is
+ *    wrong. Only flags not rejected count;
+ * 3. when no chat is left, one REPORTER call over the confirmed flags and the
+ *    good marks writes the night's report and its proposals.
  *
- * Network is never inside a transaction: the model call comes first, and
- * the chat's thread row, its flags and the run's totals are one write after.
+ * The live bot comes first: a chat with a customer line waiting or a thread
+ * under lease is skipped and read on a later tick; the rest of the night goes
+ * on. A 429 or an overload pauses the run for ten minutes (the reporter's
+ * too); a token that cannot use the model fails it, and no other model is
+ * tried behind anybody's back.
+ *
+ * Network is never inside a transaction: the model calls come first, and
+ * each chat's thread row, its flags with their verdicts and the run's totals
+ * are one write after; the report, its items and the `recurred` answers are
+ * another.
  */
 
 import {
+  CHECK_SCHEMA,
+  REPORT_SCHEMA,
   REVIEW_MAX_TOKENS,
   REVIEW_SCHEMA,
   anthropicClient,
+  buildCheckPrompt,
+  buildReportPrompt,
   buildReviewPrompt,
   costMicros,
+  figureBackedByLookup,
   guardClient,
   hasCredential,
+  isRetryableModelError,
   loadReviewModel,
   loadTesters,
   pendingReviewRequest,
   modelErrorReason,
+  readCheck,
+  readReport,
   readReview,
   reviewEffort,
+  reviewModelOf,
   usageOf,
   type AgentClient,
   type AnthropicEnv,
+  type CheckVerdictCode,
+  type ReviewFlagDraft,
   type ReviewLine,
   type ReviewUnit,
 } from "@nusantara/agent";
@@ -48,20 +71,29 @@ import type { Logger } from "@nusantara/logging";
 /** The units a reviewed chat named are Gading Serpong's (2026-12-04). */
 const GS = { storeId: CHATBOT_STORE } as const;
 
-/** The window, in Jakarta hours: [start, end). */
-export const REVIEW_WINDOW = { startHour: 1, endHour: 5 } as const;
+/** The window, in Jakarta hours: from `startHour` to `endHour` the next morning. */
+export const REVIEW_WINDOW = { startHour: 19, endHour: 5 } as const;
 /** How far back a thread never reviewed is read. */
 export const REVIEW_BACKFILL_DAYS = 30;
 /** At most this many chats a night. */
 export const REVIEW_NIGHTLY_CAP = 300;
 /** Chats per tick, so a tick never holds a customer's reply for long. */
 export const REVIEW_PER_TICK = 2;
-/** Customers waiting this long in a row ends the night. */
-export const REVIEW_BUSY_GIVE_UP_MS = 10 * 60_000;
+/** A 429 or an overload waits this long before the next call. */
+export const REVIEW_PAUSE_MS = 10 * 60_000;
 /** A window longer than this many answered lines is read in parts. */
 export const REVIEW_MAX_LINES = 200;
 /** One review call's limit — a long chat thinks for a while. */
 export const REVIEW_CALL_TIMEOUT_MS = 120_000;
+/** The report's room: thinking plus every item and proposal. */
+export const REPORT_MAX_TOKENS = 16_000;
+/** At most this many findings go to the reporter, the worst first. */
+export const REPORT_MAX_FLAGS = 600;
+/** The checker's model; absent means the reviewer's (`chatbot.reviewModel`). */
+export const CHECK_MODEL_SETTING_KEY = "chatbot.checkModel";
+/** What the code check writes on a flag the bot's own lookup disproves. */
+export const CODE_CHECK_REASON =
+  "The figure was the POS price shown at the time.";
 
 export interface ReviewDeps {
   readonly db: PrismaClient;
@@ -75,40 +107,50 @@ export interface ReviewDeps {
   readonly backfillDays?: number;
   readonly maxChats?: number;
   readonly nightlyCap?: number;
-  readonly busyGiveUpMs?: number;
 }
 
 export type ReviewPassStatus =
-  "outside" | "ended" | "busy" | "working" | "done" | "stopped" | "failed";
+  | "outside"
+  | "ended"
+  | "busy"
+  | "paused"
+  | "working"
+  | "done"
+  | "stopped"
+  | "failed";
 
 export interface ReviewPassResult {
   readonly status: ReviewPassStatus;
   readonly reviewed: number;
+  /** Faults written this tick that the check did not reject. */
   readonly flags: number;
   readonly runId?: string;
 }
 
+const HOUR = 3_600_000;
+
 /** The hour of the day in Jakarta (UTC+7, no daylight saving). */
 const jakartaHour = (d: Date) => (d.getUTCHours() + 7) % 24;
 
-/** 01:00 WIB of the Jakarta day `d` falls on. */
-function nightStart(d: Date): Date {
-  const local = new Date(d.getTime() + 7 * 3_600_000);
+/** The latest 19:00 WIB at or before `d`. */
+export function nightStart(d: Date): Date {
+  const local = new Date(d.getTime() + 7 * HOUR);
   const day = Date.UTC(
     local.getUTCFullYear(),
     local.getUTCMonth(),
     local.getUTCDate(),
   );
-  return new Date(day + (REVIEW_WINDOW.startHour - 7) * 3_600_000);
+  const start = day + (REVIEW_WINDOW.startHour - 7) * HOUR;
+  return new Date(start > d.getTime() ? start - 24 * HOUR : start);
 }
 
 export function inReviewWindow(d: Date): boolean {
   const h = jakartaHour(d);
-  return h >= REVIEW_WINDOW.startHour && h < REVIEW_WINDOW.endHour;
+  return h >= REVIEW_WINDOW.startHour || h < REVIEW_WINDOW.endHour;
 }
 
-/** When the pass first found the bot busy, per run (this process only). */
-const busySince = new Map<string, number>();
+/** Until when a run waits after a 429 or an overload (this process only). */
+const pausedUntil = new Map<string, number>();
 
 /** The guarded client, built once per credential. */
 const clients = new WeakMap<AnthropicEnv, AgentClient | null>();
@@ -130,32 +172,32 @@ const statusOf = (err: unknown): number | undefined => {
   return typeof s === "number" ? s : undefined;
 };
 
-/** What a refused call means for the night: fail it, or stop it. */
-function verdictOf(
-  err: unknown,
-  firstCall: boolean,
-  model: string,
-): { status: "FAILED" | "STOPPED"; reason: string } {
+type Verdict =
+  | { readonly kind: "fail"; readonly reason: string }
+  | { readonly kind: "pause"; readonly reason: string }
+  | { readonly kind: "stop"; readonly reason: string };
+
+/** What a refused call means for the night: fail it, pause it, or stop it. */
+function verdictOf(err: unknown, firstCall: boolean, model: string): Verdict {
   const code = statusOf(err);
   const why = modelErrorReason(err);
   if (code === 401 || code === 403 || code === 404)
     return {
-      status: "FAILED",
+      kind: "fail",
       reason: `The Anthropic token was refused for ${model} (${code}). Pick another reviewer model on the audit page.`,
     };
   if (code === 429 && firstCall)
     return {
-      status: "FAILED",
+      kind: "fail",
       reason: `The Anthropic token was refused for ${model} on its first call (429) — it may not be allowed this model, or its limit is used up. Pick another reviewer model on the audit page.`,
     };
-  if (code === 429)
+  if (isRetryableModelError(err))
     return {
-      status: "STOPPED",
-      reason:
-        "Anthropic's rate limit was reached (429); the rest waits for the next night.",
+      kind: "pause",
+      reason: `The model was rate limited or overloaded (${why}); the review waits ten minutes and carries on.`,
     };
   return {
-    status: "STOPPED",
+    kind: "stop",
     reason: `The reviewer could not reach the model (${why}); the rest waits for the next night.`,
   };
 }
@@ -171,15 +213,91 @@ async function finish(
     where: { id: runId },
     data: { status, finishedAt: at, reason },
   });
-  busySince.delete(runId);
+  pausedUntil.delete(runId);
 }
 
-/** Threads with bot replies the reviewer has not read, oldest first. */
+interface Answer {
+  readonly text: string;
+  readonly refused: boolean;
+  readonly usage: ReturnType<typeof usageOf>;
+}
+
+/** One structured call. Throws what the client throws. */
+async function ask(
+  client: AgentClient,
+  model: string,
+  prompt: { system: string; user: string },
+  schema: unknown,
+  maxTokens: number,
+): Promise<Answer> {
+  const t0 = Date.now();
+  const response = await client.messages.create({
+    model,
+    max_tokens: maxTokens,
+    system: [
+      {
+        type: "text",
+        text: prompt.system,
+        cache_control: { type: "ephemeral" },
+      },
+    ],
+    messages: [{ role: "user", content: prompt.user }],
+    output_config: {
+      ...reviewEffort(model),
+      format: {
+        type: "json_schema",
+        schema: schema as Record<string, unknown>,
+      },
+    },
+  });
+  return {
+    text: response.content
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .join(""),
+    refused: (response as { stop_reason?: string }).stop_reason === "refusal",
+    usage: usageOf(model, Date.now() - t0, response.usage),
+  };
+}
+
+/** What a set of calls adds to the run's totals. */
+function totals(usages: ReadonlyArray<Answer["usage"]>) {
+  let input = 0;
+  let output = 0;
+  let cost = 0n;
+  for (const u of usages) {
+    input += u.inputTokens + u.cachedTokens + u.cacheWriteTokens;
+    output += u.outputTokens;
+    cost += BigInt(costMicros(u));
+  }
+  return {
+    inputTokens: { increment: input },
+    outputTokens: { increment: output },
+    costMicros: { increment: cost },
+  };
+}
+
+/** The checker's model: `chatbot.checkModel`, else the reviewer's choice. */
+async function loadCheckModel(db: PrismaClient): Promise<string> {
+  const row = await db.appSetting.findUnique({
+    where: { key: CHECK_MODEL_SETTING_KEY },
+    select: { value: true },
+  });
+  return reviewModelOf(row?.value) ?? (await loadReviewModel(db));
+}
+
+/**
+ * Threads with bot replies the reviewer has not read, oldest first — less
+ * the ones the live bot is busy with (a customer line waiting, or a lease),
+ * which are counted in `live` and come back on a later tick.
+ */
 async function candidates(
   db: PrismaClient,
   since: Date,
   until: Date,
-): Promise<Array<{ from: string; cursor: Date | null }>> {
+): Promise<{
+  todo: Array<{ from: string; cursor: Date | null }>;
+  live: number;
+}> {
   const answered = await db.waMessage.groupBy({
     by: ["from"],
     where: {
@@ -190,24 +308,40 @@ async function candidates(
     },
     _max: { answeredAt: true },
   });
-  if (answered.length === 0) return [];
+  if (answered.length === 0) return { todo: [], live: 0 };
   const reviewed = await db.chatReviewThread.groupBy({
     by: ["from"],
     where: { from: { in: answered.map((a) => a.from) } },
     _max: { reviewedTo: true },
   });
   const cursor = new Map(reviewed.map((r) => [r.from, r._max.reviewedTo]));
-  return answered
-    .filter((a) => {
-      const c = cursor.get(a.from);
-      return a._max.answeredAt && (!c || a._max.answeredAt > c);
-    })
+  const pending = answered.filter((a) => {
+    const c = cursor.get(a.from);
+    return a._max.answeredAt && (!c || a._max.answeredAt > c);
+  });
+  if (pending.length === 0) return { todo: [], live: 0 };
+  const froms = pending.map((a) => a.from);
+  const [waiting, leased] = await Promise.all([
+    db.waMessage.findMany({
+      where: { from: { in: froms }, direction: "IN", status: "BARU" },
+      select: { from: true },
+      distinct: ["from"],
+    }),
+    db.waThreadMemory.findMany({
+      where: { from: { in: froms }, leaseUntil: { gt: until } },
+      select: { from: true },
+    }),
+  ]);
+  const busy = new Set([...waiting, ...leased].map((r) => r.from));
+  const todo = pending
+    .filter((a) => !busy.has(a.from))
     .sort(
       (a, b) =>
         (a._max.answeredAt?.getTime() ?? 0) -
         (b._max.answeredAt?.getTime() ?? 0),
     )
     .map((a) => ({ from: a.from, cursor: cursor.get(a.from) ?? null }));
+  return { todo, live: pending.length - todo.length };
 }
 
 const BATTERY_KEYS = ["baterai", "siklus", "kapasitas"];
@@ -260,6 +394,183 @@ const serialsOf = (entities: unknown): string[] => {
     : [];
 };
 
+/** Each serial's own sell price — what the bot quotes (`askingPrice`). */
+async function pricesOf(
+  db: PrismaClient,
+  serials: readonly string[],
+): Promise<Map<string, bigint>> {
+  if (serials.length === 0) return new Map();
+  const rows = await db.unit.findMany({
+    where: { ...GS, serial: { in: [...new Set(serials)] } },
+    select: { serial: true, price: true },
+  });
+  return new Map(
+    rows.flatMap((u) =>
+      u.price !== null && u.price > 0n ? [[u.serial, u.price] as const] : [],
+    ),
+  );
+}
+
+const isFault = (f: ReviewFlagDraft) => f.severity !== "GOOD";
+
+type Check = { verdict: CheckVerdictCode; reason: string };
+
+const SEVERITY_RANK: Record<string, number> = { BAD: 0, IMPROVE: 1, GOOD: 2 };
+
+type ReportOutcome =
+  | { readonly kind: "written" }
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "error"; readonly err: unknown };
+
+/**
+ * The reporter: one call over the run's confirmed flags and good marks, the
+ * knowledge base with its K handles, and the earlier changes in place whose
+ * recurrence nobody has judged; then the report, its items with their chats
+ * and the `recurred` answers in one write. A flag the checker never answered
+ * counts as confirmed.
+ */
+async function writeReport(
+  db: PrismaClient,
+  client: AgentClient,
+  runId: string,
+  model: string,
+  at: () => Date,
+): Promise<ReportOutcome> {
+  const flags = (
+    await db.chatReviewFlag.findMany({
+      where: {
+        thread: { runId },
+        dismissedAt: null,
+        OR: [
+          { severity: "GOOD" },
+          { checkVerdict: null },
+          { checkVerdict: "CONFIRMED" },
+        ],
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: {
+        messageId: true,
+        category: true,
+        severity: true,
+        quote: true,
+        suggestion: true,
+        thread: { select: { from: true } },
+      },
+    })
+  )
+    .map((f, i) => ({ f, i }))
+    .sort(
+      (a, b) =>
+        (SEVERITY_RANK[a.f.severity] ?? 3) -
+          (SEVERITY_RANK[b.f.severity] ?? 3) || a.i - b.i,
+    )
+    .slice(0, REPORT_MAX_FLAGS)
+    .map(({ f }) => ({
+      from: f.thread.from,
+      messageId: f.messageId,
+      category: f.category,
+      severity: f.severity,
+      quote: f.quote,
+      suggestion: f.suggestion,
+    }));
+  const knowledgeRows = await db.agentKnowledge.findMany({
+    where: { active: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { id: true, question: true, answer: true },
+  });
+  const knowledge = knowledgeRows.map((k, i) => ({
+    handle: `K${i + 1}`,
+    id: k.id,
+    question: k.question,
+    answer: k.answer,
+  }));
+  // A KB answer counts from when it was applied; a rule or POS item only
+  // once somebody marked it done (spec §5).
+  const earlier = await db.chatReviewItem.findMany({
+    where: {
+      recurred: null,
+      proposalKind: { not: null },
+      report: { runId: { not: runId } },
+      OR: [{ proposalKind: "KB", status: "APPLIED" }, { status: "DONE" }],
+    },
+    orderBy: [{ decidedAt: "asc" }, { id: "asc" }],
+    select: { id: true, proposalKind: true, text: true },
+  });
+  const prompt = buildReportPrompt({
+    flags,
+    knowledge,
+    earlierItems: earlier.flatMap((e) =>
+      e.proposalKind ? [{ id: e.id, kind: e.proposalKind, text: e.text }] : [],
+    ),
+  });
+
+  let answer: Answer;
+  try {
+    answer = await ask(client, model, prompt, REPORT_SCHEMA, REPORT_MAX_TOKENS);
+  } catch (err) {
+    return { kind: "error", err };
+  }
+  const parsed = answer.refused
+    ? null
+    : readReport(
+        answer.text,
+        prompt.chats,
+        new Map(knowledge.map((k) => [k.handle, k.id])),
+      );
+  if (!parsed) {
+    await db.chatReviewRun.update({
+      where: { id: runId },
+      data: totals([answer.usage]),
+    });
+    return { kind: "unreadable" };
+  }
+  const sent = new Set(earlier.map((e) => e.id));
+  const recurred = new Map<string, boolean>();
+  for (const r of parsed.recurred)
+    if (sent.has(r.itemId) && !recurred.has(r.itemId))
+      recurred.set(r.itemId, r.recurred);
+
+  const writtenAt = at();
+  await db.$transaction(async (tx) => {
+    await tx.chatReviewReport.create({
+      data: {
+        runId,
+        insights: parsed.insights,
+        wentWell: parsed.wentWell,
+        wentWrong: parsed.wentWrong,
+        createdAt: writtenAt,
+        items: {
+          create: parsed.items.map((item, i) => ({
+            sortOrder: i,
+            kind: item.kind,
+            proposalKind: item.proposalKind,
+            text: item.text,
+            question: item.question,
+            answer: item.answer,
+            knowledgeId: item.knowledgeId,
+            threads: {
+              create: item.threads.map((t) => ({
+                from: t.from,
+                messageId: t.messageId,
+              })),
+            },
+          })),
+        },
+      },
+    });
+    for (const [id, value] of recurred)
+      await tx.chatReviewItem.update({
+        where: { id },
+        data: { recurred: value },
+      });
+    await tx.chatReviewRun.update({
+      where: { id: runId },
+      data: totals([answer.usage]),
+    });
+  });
+  return { kind: "written" };
+}
+
 export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
   const { db, logger } = deps;
   const now = deps.now ?? (() => new Date());
@@ -279,7 +590,7 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
   // Tonight's run: carried on while RUNNING; once ended, nothing more tonight
   // (the CLI may start another).
   const since = deps.ignoreWindow
-    ? new Date(at.getTime() - 12 * 3_600_000)
+    ? new Date(at.getTime() - 12 * HOUR)
     : nightStart(at);
   let run = await db.chatReviewRun.findFirst({
     where: { startedAt: { gte: since } },
@@ -324,62 +635,94 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
     );
     return idle("failed", run.id);
   }
+  const runId = run.id;
 
-  // The live bot first: a customer waiting, or a thread being answered.
-  const [waiting, leased] = await Promise.all([
-    db.waMessage.count({ where: { direction: "IN", status: "BARU" } }),
-    db.waThreadMemory.count({ where: { leaseUntil: { gt: at } } }),
-  ]);
-  if (waiting > 0 || leased > 0) {
-    const first = busySince.get(run.id) ?? at.getTime();
-    busySince.set(run.id, first);
-    if (at.getTime() - first >= (deps.busyGiveUpMs ?? REVIEW_BUSY_GIVE_UP_MS)) {
-      await finish(
-        db,
-        run.id,
-        "STOPPED",
-        at,
-        "Customers kept the bot busy for ten minutes; the rest waits for the next night.",
-      );
-      logger.info(
-        {
-          evt: "worker.review.stopped",
-          ctx: { runId: run.id, reason: "busy" },
-        },
-        "the chatbot review gave way to customers for the night",
-      );
-      return idle("stopped", run.id);
-    }
-    return idle("busy", run.id);
-  }
-  busySince.delete(run.id);
+  const until = pausedUntil.get(runId);
+  if (until !== undefined && at.getTime() < until) return idle("paused", runId);
+  pausedUntil.delete(runId);
+  const pause = (reason: string) => {
+    pausedUntil.set(runId, now().getTime() + REVIEW_PAUSE_MS);
+    logger.warn(
+      { evt: "worker.review.paused", ctx: { runId, reason } },
+      "the chatbot review pauses for ten minutes",
+    );
+  };
 
   const cap = deps.nightlyCap ?? REVIEW_NIGHTLY_CAP;
-  if (run.chats >= cap) {
-    await finish(
-      db,
-      run.id,
-      "DONE",
-      at,
-      `Reached the nightly limit of ${cap} chats.`,
-    );
-    return idle("done", run.id);
-  }
-
   const backfill = new Date(
     at.getTime() - (deps.backfillDays ?? REVIEW_BACKFILL_DAYS) * 86_400_000,
   );
-  const todo = await candidates(db, backfill, at);
+  const capped = run.chats >= cap;
+  const { todo, live } = capped
+    ? { todo: [], live: 0 }
+    : await candidates(db, backfill, at);
+
   if (todo.length === 0) {
-    await finish(db, run.id, "DONE", at, null);
+    // Only live chats left: they come back on a later tick.
+    if (live > 0) return idle("busy", runId);
+    const reasons: string[] = [];
+    if (capped) reasons.push(`Reached the nightly limit of ${cap} chats.`);
+    // A night that read nothing writes no report; one that did writes it
+    // before it finishes.
+    if (
+      run.chats > 0 &&
+      !(await db.chatReviewReport.findUnique({
+        where: { runId },
+        select: { id: true },
+      }))
+    ) {
+      const outcome = await writeReport(db, client, runId, model, now);
+      if (outcome.kind === "error") {
+        const v = verdictOf(outcome.err, false, model);
+        if (v.kind === "pause") {
+          pause(modelErrorReason(outcome.err));
+          return idle("paused", runId);
+        }
+        const status = v.kind === "fail" ? "FAILED" : "STOPPED";
+        await finish(
+          db,
+          runId,
+          status,
+          now(),
+          `${v.reason} The night's report was not written.`,
+        );
+        logger.warn(
+          {
+            evt:
+              status === "FAILED"
+                ? "worker.review.failed"
+                : "worker.review.stopped",
+            ctx: { runId, reason: modelErrorReason(outcome.err), report: true },
+          },
+          v.reason,
+        );
+        return idle(status === "FAILED" ? "failed" : "stopped", runId);
+      }
+      if (outcome.kind === "unreadable") {
+        reasons.push(
+          "The reporter's answer could not be read; no report was written.",
+        );
+        logger.warn(
+          { evt: "worker.review.report_unreadable", ctx: { runId } },
+          "the reporter's answer could not be read — the night ends without a report",
+        );
+      }
+    }
+    await finish(
+      db,
+      runId,
+      "DONE",
+      now(),
+      reasons.length ? reasons.join(" ") : null,
+    );
     logger.info(
       {
         evt: "worker.review.done",
-        ctx: { runId: run.id, chats: run.chats, flags: run.flags },
+        ctx: { runId, chats: run.chats, flags: run.flags },
       },
       "the chatbot review finished",
     );
-    return idle("done", run.id);
+    return idle("done", runId);
   }
 
   const testers = new Set(await loadTesters(db).catch(() => [] as string[]));
@@ -387,6 +730,7 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
   let reviewed = 0;
   let flagged = 0;
   let firstCall = run.chats === 0;
+  let checkModel: string | null = null;
 
   for (const { from, cursor } of todo.slice(0, perTick)) {
     const lower = cursor && cursor > backfill ? cursor : backfill;
@@ -438,121 +782,217 @@ export async function reviewPass(deps: ReviewDeps): Promise<ReviewPassResult> {
           select: { summary: true },
         })
       : null;
+    const earlier = memory?.summary?.slice(0, 1_200) ?? null;
+    const units = await unitsNamed(db, serials);
     const prompt = buildReviewPrompt({
       lines,
-      units: await unitsNamed(db, serials),
-      earlier: memory?.summary?.slice(0, 1_200) ?? null,
+      units,
+      earlier,
       tester: testers.has(from),
     });
 
-    const t0 = Date.now();
-    let response;
+    let review: Answer;
     try {
-      response = await client.messages.create({
+      review = await ask(
+        client,
         model,
-        max_tokens: REVIEW_MAX_TOKENS,
-        system: [
-          {
-            type: "text",
-            text: prompt.system,
-            cache_control: { type: "ephemeral" },
-          },
-        ],
-        messages: [{ role: "user", content: prompt.user }],
-        output_config: {
-          ...reviewEffort(model),
-          format: {
-            type: "json_schema",
-            schema: REVIEW_SCHEMA as unknown as Record<string, unknown>,
-          },
-        },
-      });
+        prompt,
+        REVIEW_SCHEMA,
+        REVIEW_MAX_TOKENS,
+      );
     } catch (err) {
       const v = verdictOf(err, firstCall, model);
-      await finish(db, run.id, v.status, now(), v.reason);
+      if (v.kind === "pause") {
+        pause(modelErrorReason(err));
+        return { status: "paused", reviewed, flags: flagged, runId };
+      }
+      await finish(
+        db,
+        runId,
+        v.kind === "fail" ? "FAILED" : "STOPPED",
+        now(),
+        v.reason,
+      );
       logger.warn(
         {
           evt:
-            v.status === "FAILED"
+            v.kind === "fail"
               ? "worker.review.failed"
               : "worker.review.stopped",
-          ctx: { runId: run.id, reason: modelErrorReason(err) },
+          ctx: { runId, reason: modelErrorReason(err) },
         },
         v.reason,
       );
       return {
-        status: v.status === "FAILED" ? "failed" : "stopped",
+        status: v.kind === "fail" ? "failed" : "stopped",
         reviewed,
         flags: flagged,
-        runId: run.id,
+        runId,
       };
     }
     firstCall = false;
-    const usage = usageOf(model, Date.now() - t0, response.usage);
-    const text = response.content
-      .map((b) => (b.type === "text" ? b.text : ""))
-      .join("");
-    const refused =
-      (response as { stop_reason?: string }).stop_reason === "refusal";
-    const parsed = refused ? null : readReview(text, prompt.handles);
+    const usages = [review.usage];
+    const parsed = review.refused
+      ? null
+      : readReview(review.text, prompt.handles);
     const flags = parsed ?? [];
     if (parsed === null)
       logger.warn(
         {
           evt: "worker.review.unreadable",
-          ctx: { runId: run.id, from, refused },
+          ctx: { runId, from, refused: review.refused },
         },
         "the reviewer's answer for one chat could not be read — it is recorded with no flags",
       );
+
+    // The check. GOOD marks are praise and are never checked.
+    const checks = new Map<number, Check>();
+    const faults = flags.flatMap((f, i) => (isFault(f) ? [i] : []));
+    let checkPause: unknown = null;
+    if (faults.length > 0) {
+      // A price the bot's own lookup showed in that turn is not wrong,
+      // whatever the shelf says tonight.
+      const rowById = new Map(rows.map((r) => [r.id, r]));
+      const priced = faults.flatMap((i) => {
+        const row = rowById.get(flags[i]!.messageId);
+        return flags[i]!.category === "WRONG_FACT" && row?.answeredByAgent
+          ? [{ i, serials: serialsOf(row.entities) }]
+          : [];
+      });
+      const prices = await pricesOf(
+        db,
+        priced.flatMap((p) => p.serials),
+      );
+      for (const p of priced) {
+        const shown = p.serials.flatMap((s) => {
+          const price = prices.get(s);
+          return price === undefined ? [] : [{ price: String(price) }];
+        });
+        if (figureBackedByLookup(flags[p.i]!.quote, shown))
+          checks.set(p.i, { verdict: "REJECTED", reason: CODE_CHECK_REASON });
+      }
+
+      const toCheck = faults.filter((i) => !checks.has(i));
+      if (toCheck.length > 0) {
+        checkModel ??= await loadCheckModel(db);
+        const ids = toCheck.map(String);
+        const checkPrompt = buildCheckPrompt({
+          ...(earlier ? { earlier } : {}),
+          lines,
+          units,
+          flags: toCheck.map((i) => {
+            const f = flags[i]!;
+            return {
+              id: String(i),
+              category: f.category,
+              severity: f.severity as "BAD" | "IMPROVE",
+              quote: f.quote,
+              suggestion: f.suggestion,
+            };
+          }),
+        });
+        try {
+          const answer = await ask(
+            client,
+            checkModel,
+            checkPrompt,
+            CHECK_SCHEMA,
+            REVIEW_MAX_TOKENS,
+          );
+          usages.push(answer.usage);
+          const verdicts = answer.refused
+            ? new Map<string, Check>()
+            : readCheck(answer.text, ids);
+          for (const [id, v] of verdicts) checks.set(Number(id), v);
+          if (verdicts.size === 0)
+            logger.warn(
+              {
+                evt: "worker.review.check_unreadable",
+                ctx: { runId, from, refused: answer.refused },
+              },
+              "the checker's answer for one chat could not be read — its flags stay unchecked",
+            );
+        } catch (err) {
+          // The reviewer's answer is kept either way: its flags go in
+          // unchecked, and the report counts them as confirmed.
+          logger.warn(
+            {
+              evt: "worker.review.check_failed",
+              ctx: {
+                runId,
+                from,
+                model: checkModel,
+                reason: modelErrorReason(err),
+              },
+            },
+            "the checker could not answer for one chat — its flags stay unchecked",
+          );
+          if (verdictOf(err, false, checkModel).kind === "pause")
+            checkPause = err;
+        }
+      }
+    }
+    const counted = faults.filter(
+      (i) => checks.get(i)?.verdict !== "REJECTED",
+    ).length;
 
     const writtenAt = now();
     await db.$transaction(async (tx) => {
       await tx.chatReviewThread.create({
         data: {
-          runId: run.id,
+          runId,
           from,
           reviewedFrom,
           reviewedTo,
-          flagCount: flags.length,
+          flagCount: counted,
           createdAt: writtenAt,
           flags: {
-            create: flags.map((f) => ({
-              messageId: f.messageId,
-              category: f.category,
-              severity: f.severity,
-              quote: f.quote,
-              suggestion: f.suggestion,
-              createdAt: writtenAt,
-            })),
+            create: flags.map((f, i) => {
+              const check = checks.get(i);
+              return {
+                messageId: f.messageId,
+                category: f.category,
+                severity: f.severity,
+                quote: f.quote,
+                suggestion: f.suggestion,
+                createdAt: writtenAt,
+                ...(check
+                  ? {
+                      checkVerdict: check.verdict,
+                      checkReason: check.reason,
+                      checkedAt: writtenAt,
+                    }
+                  : {}),
+              };
+            }),
           },
         },
       });
       await tx.chatReviewRun.update({
-        where: { id: run.id },
+        where: { id: runId },
         data: {
           chats: { increment: 1 },
-          flags: { increment: flags.length },
-          inputTokens: {
-            increment:
-              usage.inputTokens + usage.cachedTokens + usage.cacheWriteTokens,
-          },
-          outputTokens: { increment: usage.outputTokens },
-          costMicros: { increment: BigInt(costMicros(usage)) },
+          flags: { increment: counted },
+          ...totals(usages),
         },
       });
     });
     reviewed += 1;
-    flagged += flags.length;
+    flagged += counted;
+    if (checkPause !== null) {
+      pause(modelErrorReason(checkPause));
+      return { status: "paused", reviewed, flags: flagged, runId };
+    }
   }
 
   logger.info(
     {
       evt: "worker.review.progress",
-      ctx: { runId: run.id, reviewed, flags: flagged },
+      ctx: { runId, reviewed, flags: flagged },
     },
     "the chatbot review read some chats",
   );
-  return { status: "working", reviewed, flags: flagged, runId: run.id };
+  return { status: "working", reviewed, flags: flagged, runId };
 }
 
 /**

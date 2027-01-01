@@ -1,15 +1,16 @@
 /**
  * The chatbot audit, run by hand (2026-11-18): one review now, whatever the
- * hour, instead of waiting for the 01:00–05:00 WIB window.
+ * hour, instead of waiting for the 19:00–05:00 WIB window.
  *
  *   sudo -u _nusantara /opt/nusantara/current/ops/run chat-review
  *   sudo -u _nusantara /opt/nusantara/current/ops/run chat-review --days 7
  *
  * Reads worker.env (the agent role and the shop's Anthropic token) through
- * ops/run, keeps going until every unreviewed chat is read, the nightly limit
- * is reached, or the model refuses — and says which. The live worker keeps
- * answering customers meanwhile; this run steps aside the same way the night
- * pass does (a customer waiting, a thread being answered).
+ * ops/run, keeps going until every unreviewed chat is read and the report is
+ * written, the nightly limit is reached, or the model refuses — and says
+ * which. The live worker keeps answering customers meanwhile; this run skips a
+ * chat the same way the night pass does (a customer waiting, a thread being
+ * answered) and waits out a rate limit (ten minutes) the same way too.
  */
 
 import { dirname, join } from "node:path";
@@ -68,6 +69,7 @@ async function main(): Promise<void> {
     }
     let reviewed = 0;
     let flags = 0;
+    let pausedSaid = false;
     for (;;) {
       const r = await reviewPass({
         db,
@@ -85,11 +87,21 @@ async function main(): Promise<void> {
         );
       if (r.status === "busy") {
         process.stdout.write(
-          "a customer is waiting — giving the bot a moment\n",
+          "only chats a customer is in are left — giving the bot a moment\n",
         );
         await sleep(15_000);
         continue;
       }
+      if (r.status === "paused") {
+        if (r.reviewed > 0 || !pausedSaid)
+          process.stdout.write(
+            "the model is rate limited or overloaded — waiting ten minutes\n",
+          );
+        pausedSaid = true;
+        await sleep(60_000);
+        continue;
+      }
+      pausedSaid = false;
       if (r.status === "working") continue;
       const run = r.runId
         ? await db.chatReviewRun.findUnique({ where: { id: r.runId } })
