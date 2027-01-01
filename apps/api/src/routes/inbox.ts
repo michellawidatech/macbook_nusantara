@@ -76,13 +76,13 @@ import {
   BOT_STALE_MS,
   STAFF_ACTIVE_MS,
   staffTypedReply,
-  abStaffThreads,
+  abGroups,
   loadAbState,
   loadInstagramBot,
   BOT_LIMIT_WINDOW_MS,
   BOT_REPLY_LIMIT,
 } from "@nusantara/agent";
-import { realName } from "@nusantara/domain";
+import { botGroupActive, botSwitchedOff, realName } from "@nusantara/domain";
 import type { Logger } from "@nusantara/logging";
 import { checkChatHealth, type ChatHealth } from "../chatHealth.js";
 
@@ -280,8 +280,10 @@ interface ThreadRow {
   lastReply: string | null;
   pending: number;
   lastInboundAt: Date | null;
-  /** False only where staff have taken this one thread off the bot. */
+  /** False where the bot is switched off for this thread. */
   autoReply: boolean;
+  /** Who switched it; null for the shop's default. */
+  autoReplyById: string | null;
   /** The newest open hand-over's row, if the bot gave this thread to a person. */
   handoffIntent: string | null;
   handoffEntities: unknown;
@@ -452,6 +454,42 @@ async function botTurnsByThread(
 }
 
 /**
+ * One chat as the A/B test reads it, from a state already loaded.
+ *
+ * - `arm`: its group while a test is RUNNING, else null — with no test running
+ *   the inbox goes by `handler` alone.
+ * - `inBotGroup`: the bot's to answer in full (`botGroupActive`), which
+ *   outlasts a stopped test by the grace days, so it is independent of `arm`.
+ * - `heldForStaff`: a STAFF or OVERFLOW chat of a running test that nobody
+ *   has switched the bot on for.
+ * - `autoReply`: false when the bot is switched off here (`botSwitchedOff`, so
+ *   a default switch-off does not count in the bot's group). Being held for
+ *   staff is `heldForStaff`, kept apart because `chatHandler` reads both.
+ */
+function abChat(
+  ab: Awaited<ReturnType<typeof loadAbState>>,
+  phone: string,
+  memory: { autoReply: boolean; autoReplyById: string | null } | null,
+  now: Date,
+) {
+  const group = ab.arms.get(phone);
+  const inBotGroup = botGroupActive(
+    group,
+    ab.firstAt.get(phone),
+    ab.running,
+    now,
+  );
+  const heldForStaff =
+    ab.running && (group ?? "BOT") !== "BOT" && !ab.switchedOn.has(phone);
+  return {
+    arm: ab.running ? (group ?? null) : null,
+    inBotGroup,
+    heldForStaff,
+    autoReply: !botSwitchedOff(memory, inBotGroup),
+  };
+}
+
+/**
  * Who answers each listed chat now — the bot or a person (2026-12-28) — so
  * staff can see which chats are theirs. `chatHandler` is the rule.
  */
@@ -461,6 +499,7 @@ async function handlersFor(
     phone: string;
     autoReply: boolean;
     abStaff: boolean;
+    botGroup: boolean;
     humanAgentOnly: boolean;
     handedOver: boolean;
     openTasks: number;
@@ -482,7 +521,7 @@ async function handlersFor(
         t.phone,
         chatHandler({
           abStaff: t.abStaff,
-          botGroup: false,
+          botGroup: t.botGroup,
           autoReply: t.autoReply,
           instagram: t.phone.startsWith("ig:"),
           instagramBotOn,
@@ -560,8 +599,9 @@ export function inboxRouter(
   router.get("/waiting", async (req, res, next) => {
     try {
       // A/B test (2026-12-28): a STAFF-group chat is waiting on a person
-      // exactly as a muted one is.
-      const abStaff = await abStaffThreads(db);
+      // exactly as a muted one is, and a BOT-group chat under a default
+      // switch-off is not — the bot answers it (2027-01-02).
+      const { staff: abStaff, botGroup } = await abGroups(db);
       const flagged = await db.$queryRaw<
         Array<{ from: string; lastWait: Date }>
       >(Prisma.sql`
@@ -571,7 +611,9 @@ export function inboxRouter(
          WHERE m."direction" = 'IN'
            AND (m."status" = 'PERLU_STAF'
                 OR (m."status" = 'BARU'
-                    AND (t."autoReply" = false
+                    AND ((t."autoReply" = false
+                          AND NOT (m."from" = ANY(${botGroup}::text[])
+                                   AND t."autoReplyById" IS NULL))
                          OR m."from" = ANY(${abStaff}::text[]))))
            AND (t."clearedAt" IS NULL OR m."ts" > t."clearedAt")
          GROUP BY m."from"
@@ -630,6 +672,7 @@ export function inboxRouter(
                -- no memory row at all, and no row means the bot answers —
                -- the same answer the column's DEFAULT gives.
                COALESCE(mem."autoReply", true) AS "autoReply",
+               mem."autoReplyById" AS "autoReplyById",
                esc."intent"    AS "handoffIntent",
                esc."entities"  AS "handoffEntities",
                esc."ts"        AS "handoffAt"
@@ -673,6 +716,9 @@ export function inboxRouter(
       // The A/B test's groups (2026-12-28): a STAFF-group chat lists with the
       // bot off, and every chat in the test says which group it is in.
       const ab = await loadAbState(db, now);
+      const abOf = new Map(
+        rows.map((r) => [r.phone, abChat(ab, r.phone, r, now)]),
+      );
       // Open action items per thread, so the list can say what is waiting.
       const open = await db.chatAction.groupBy({
         by: ["from", "kind", "topic"],
@@ -706,8 +752,6 @@ export function inboxRouter(
             ).map((c): [string, string | null] => [`ig:${c.igsid}`, c.username])
           : [],
       );
-      const rowOf = new Map(rows.map((r) => [r.phone, r]));
-      const r0 = (phone: string) => rowOf.get(phone);
       const threads = rows
         .map((r) => ({
           ...(() => {
@@ -737,14 +781,14 @@ export function inboxRouter(
           pending: r.pending,
           /** False means a person is handling this one, not the bot. */
           autoReply:
-            r.autoReply &&
-            !(
-              ab.running &&
-              (ab.arms.get(r.phone) ?? "BOT") !== "BOT" &&
-              !ab.switchedOn.has(r.phone)
-            ),
+            abOf.get(r.phone)!.autoReply && !abOf.get(r.phone)!.heldForStaff,
           /** The A/B group this chat was put in, or null when not in a test. */
           abArm: ab.arms.get(r.phone) ?? null,
+          /** The group while a test is running, else null (`abChat`). */
+          arm: abOf.get(r.phone)!.arm,
+          /** A hand-over nobody has answered, or an open task. */
+          needsStaff:
+            r.handoffAt !== null || (kindsOf.get(r.phone) ?? []).length > 0,
           /** The kinds of the thread's open action items (NEGOTIATION, PRICE…). */
           openActions: kindsOf.get(r.phone) ?? [],
           /** The topics of those action items ("video_call", "warranty_claim"…). */
@@ -785,11 +829,9 @@ export function inboxRouter(
         db,
         threads.map((t) => ({
           phone: t.phone,
-          autoReply: r0(t.phone)?.autoReply ?? true,
-          abStaff:
-            ab.running &&
-            (ab.arms.get(t.phone) ?? "BOT") !== "BOT" &&
-            !ab.switchedOn.has(t.phone),
+          autoReply: abOf.get(t.phone)!.autoReply,
+          abStaff: abOf.get(t.phone)!.heldForStaff,
+          botGroup: abOf.get(t.phone)!.inBotGroup,
           humanAgentOnly: t.humanAgentOnly,
           handedOver: t.handoff !== null,
           openTasks: t.openActions.length,
@@ -875,6 +917,7 @@ export function inboxRouter(
             coveredThroughAt: true,
             directive: true,
             autoReply: true,
+            autoReplyById: true,
             autoReplyAt: true,
             autoReplyBy: { select: { name: true } },
             leaseUntil: true,
@@ -1025,17 +1068,16 @@ export function inboxRouter(
         : null;
 
       const ab = await loadAbState(db);
+      const abThread = abChat(ab, phone.data, memory, new Date());
       const handler = (
         await handlersFor(
           db,
           [
             {
               phone: phone.data,
-              autoReply: memory?.autoReply ?? true,
-              abStaff:
-                ab.running &&
-                (ab.arms.get(phone.data) ?? "BOT") !== "BOT" &&
-                !ab.switchedOn.has(phone.data),
+              autoReply: abThread.autoReply,
+              abStaff: abThread.heldForStaff,
+              botGroup: abThread.inBotGroup,
               humanAgentOnly: window.tag === "HUMAN_AGENT",
               handedOver: messages.some(
                 (m) => m.direction === "IN" && m.status === "PERLU_STAF",
@@ -1099,13 +1141,7 @@ export function inboxRouter(
          * touched it.
          */
         autoReply: {
-          enabled:
-            (memory?.autoReply ?? true) &&
-            !(
-              ab.running &&
-              (ab.arms.get(phone.data) ?? "BOT") !== "BOT" &&
-              !ab.switchedOn.has(phone.data)
-            ),
+          enabled: abThread.autoReply && !abThread.heldForStaff,
           by: memory?.autoReplyBy?.name ?? null,
           at: memory?.autoReplyAt?.toISOString() ?? null,
         },

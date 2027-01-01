@@ -27,7 +27,7 @@ import {
   loadNotifyNumbers,
   loadTesters,
   escalationNumber,
-  abStaffThreads,
+  abGroups,
 } from "@nusantara/agent";
 import { callGateway, type GatewayTarget } from "./gatewayClient.js";
 
@@ -65,12 +65,14 @@ export async function checkChatHealth(
     loadTesters(db),
     loadInstagramBot(db),
   ]);
+  // The A/B test's groups (2026-12-28), read once.
+  const ab = await abGroups(db, now);
   // Staff alert numbers and the owner's escalation number (2026-12-20): their
   // own messages to the shop are never the bot's to answer.
   const ignored = [
     ...[...alerts, escalationNumber()].filter((n) => !testers.includes(n)),
     // The A/B test's STAFF group (2026-12-28): waiting on a person by design.
-    ...(await abStaffThreads(db, now)),
+    ...ab.staff,
   ];
 
   const [stale] = await db.$queryRaw<Array<{ oldest: Date | null }>>(
@@ -81,7 +83,11 @@ export async function checkChatHealth(
        WHERE m."direction" = 'IN'
          AND m."status" = 'BARU'
          AND m."ts" < (${staleBefore}::timestamptz AT TIME ZONE 'UTC')
-         AND (t."autoReply" IS NULL OR t."autoReply" = true)
+         AND (t."autoReply" IS NULL OR t."autoReply" = true
+              -- The A/B BOT group is the bot's under a default switch-off
+              -- (2027-01-02); only a person's switch-off leaves it to staff.
+              OR (m."from" = ANY(${ab.botGroup}::text[])
+                  AND t."autoReplyById" IS NULL))
          AND (t."clearedAt" IS NULL OR m."ts" > t."clearedAt")
          AND NOT (m."from" = ANY(${ignored}::text[]))
          -- The Instagram bot switched off (2026-12-01) leaves its DMs to
